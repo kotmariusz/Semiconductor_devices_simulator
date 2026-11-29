@@ -4132,6 +4132,7 @@ static int cont_path(Dev *d){
    gates first (carrier terminals held), then the terminals - the order of a
    real measurement.  Ramping both together drags e.g. an IGBT through
    channel formation and the onset of high injection at the same time. */
+static void report_currents(Dev *d, int ok_all);
 static int run_continuation(Dev *d){
     int nc=d->n_cons, gch=0, cch=0, ok_all;
     for(int c=0;c<nc;c++){
@@ -4148,6 +4149,12 @@ static int run_continuation(Dev *d){
         g_prog[4]=3.;
         if(ok_all) ok_all=cont_path(d);
     } else { g_prog[4]= gch ? 2. : 3.; ok_all=cont_path(d); }
+    report_currents(d,ok_all);
+    return ok_all;
+}
+/* the terminal currents of the present state (end of a solve, a set state) */
+static void report_currents(Dev *d, int ok_all){
+    int nc=d->n_cons;
     double I[NC_MAX],S[NC_MAX];
     terminal_currents(d,I,S);
     /* Terminal currents and their resolution floors.  The flux out of a
@@ -4169,7 +4176,6 @@ static int run_continuation(Dev *d){
         if(d->cons[c].bc!=2 && ncar>1 && fo<fv){ Iv=-(ks-I[c]); fv=fo; }
         d->cons[c].I=Iv; d->cons[c].Iflr=fv*scl+(ok_all ? d->ii_err : 0.);   /* (a failed point keeps its partial-state floor) */ d->cons[c].Iraw=I[c];
     }
-    return ok_all;
 }
 
 /* ============================================ unstructured (graph) transport
@@ -5037,6 +5043,9 @@ int api3_set_state(const double *phi, const double *phin, const double *phip){
     for(int c=0;c<d->n_cons;c++){ Va[c]=d->cons[c].V; d->cons[c].Vprev=Va[c]; }
     set_vrange(d,Va); apply_bc(d,Va); clamp_qf(d); rebuild_np(d); mob0_init(d); upd_mob(d);
     d->have_solution=1; d->e_n=0;
+    /* currents and display fields of the state, as at the end of a solve
+       (a state read back from a results file shows without solving) */
+    upd_J(d); mob_display(d); report_currents(d,1); d->converged=1;
     return 1;
 }
 /* profile: 0 Poisson, 1 continuity, 2 mobility, 3 currents, 4 Anderson, 5 MG setup (s) */

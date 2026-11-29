@@ -486,19 +486,117 @@ MCOLS = {"Si":("#3b9de8","#e85050"),"Ge":("#2ec08a","#f07030"),
          "SiO2":("#cbd5e1","#cbd5e1"),"Al2O3":("#e2e8f0","#e2e8f0"),
          "HfO2":("#fcd34d","#fcd34d"),"Si3N4":("#d6d3d1","#d6d3d1"),
          "Void":("#111827","#111827"),"Metal (incl.)":("#d4a017","#d4a017")}
-C={"bg":"#05090f","panel":"#0b1422","border":"#182436",
-   "accent":"#00a8f0","green":"#00cc80","yellow":"#f0c020",
-   "red":"#ff3050","purple":"#b060ff","orange":"#ff7820",
-   "text":"#dae8fb","sub":"#5a8aaa",
-   "Ec":"#38bdf8","Ev":"#f87171","Efn":"#86efac","Efp":"#fbbf24"}
+MCOLS_DEFAULT={k:tuple(v) for k,v in MCOLS.items()}
+# ── themes (Options → Theme).  C is the palette everything is drawn with;
+# switching the theme updates it in place (and recolours the open windows).
+# The "chrome" colours of each theme must be distinct from each other: the
+# switch maps every widget colour from the old value to the new one.
+THEMES={
+    "Dark":dict(bg="#05090f",panel="#0b1422",border="#182436",
+                accent="#00a8f0",green="#00cc80",yellow="#f0c020",
+                red="#ff3050",purple="#b060ff",orange="#ff7820",
+                text="#dae8fb",sub="#5a8aaa",
+                field="#07111e",select="#123a5c",selfg="#ffffff",status="#020508",deep="#020609",
+                dimtext="#9fb3c8",btnfg="#c9d8ec",tipbg="#16263b",tipfg="#e6f0ff",disabled="#6b7c90",
+                disfg2="#46566b",oddrow="#0e1a2b",pink="#f0abfc",light="#e2e8f0",
+                code="#86efac",pre="#cbd5e1",hitbg="#6b5a00",hitfg="#ffffff",
+                Ec="#38bdf8",Ev="#f87171",Efn="#86efac",Efp="#fbbf24",
+                sce_lo="#38bdf8",sce_hi="#f87171",ins="#334155",metal="#94a3b8",outline="#ffffff"),
+    "Light":dict(bg="#fcfdfe",panel="#eef2f6",border="#c4cfdb",
+                 accent="#0a74c2",green="#0a9a5c",yellow="#a06e00",
+                 red="#cf2340",purple="#7a3fd0",orange="#c9580c",
+                 text="#132235",sub="#4d627a",
+                 field="#ffffff",select="#cde3fa",selfg="#0b1a2b",status="#e3e9f0",deep="#e8edf3",
+                 dimtext="#3b4b5e",btnfg="#1d2b3c",tipbg="#fff8db",tipfg="#1a2838",disabled="#9aa6b3",
+                 disfg2="#97a3b0",oddrow="#f3f6f9",pink="#9d2496",light="#33445a",
+                 code="#13703a",pre="#2d3b4e",hitbg="#ffe37a",hitfg="#000000",
+                 Ec="#0369a1",Ev="#c0262d",Efn="#15803d",Efp="#b45309",
+                 sce_lo="#0284c7",sce_hi="#dc2626",ins="#94a3b8",metal="#cbd5e1",outline="#ffffff"),
+}
+CHROME_KEYS=("bg","panel","border","accent","green","yellow","red","purple","orange","text","sub","field",
+             "select","status","deep","dimtext","btnfg","tipbg","tipfg","disabled","disfg2","oddrow","pink","light")
+THEME_NOW=["Dark"]
+C=dict(THEMES["Dark"])
 TCOLS=["#00a8f0","#00cc80","#b060ff","#f0c020","#ff7820","#ff3050",
        "#06b6d4","#8b5cf6","#10b981","#ec4899","#14b8a6","#f59e0b","#ef4444","#6366f1"]
-plt.rcParams.update({
-    "figure.facecolor":C["bg"],"axes.facecolor":C["bg"],"axes.edgecolor":C["border"],
-    "axes.labelcolor":C["sub"],"xtick.color":C["sub"],"ytick.color":C["sub"],
-    "text.color":C["text"],"grid.color":C["border"],"grid.alpha":0.45,
-    "legend.facecolor":C["panel"],"legend.edgecolor":C["border"],
-    "legend.labelcolor":C["text"],"legend.fontsize":7})
+def _mpl_theme():
+    plt.rcParams.update({
+        "figure.facecolor":C["bg"],"axes.facecolor":C["bg"],"axes.edgecolor":C["border"],
+        "axes.labelcolor":C["sub"],"xtick.color":C["sub"],"ytick.color":C["sub"],
+        "text.color":C["text"],"grid.color":C["border"],"grid.alpha":0.45,
+        "legend.facecolor":C["panel"],"legend.edgecolor":C["border"],
+        "legend.labelcolor":C["text"],"legend.fontsize":7,"savefig.facecolor":C["bg"]})
+def apply_theme(name):
+    """Make theme `name` the palette (C, in place) and matplotlib's defaults;
+    the plot colours that follow the theme are put back too.  Returns the
+    previous palette."""
+    old=dict(C); name=name if name in THEMES else "Dark"
+    C.update(THEMES[name]); THEME_NOW[0]=name; _mpl_theme(); apply_plot_colors()
+    return old
+def _lum(col):
+    """Relative luminance (0 black ... 1 white) of a colour."""
+    from matplotlib.colors import to_rgb
+    try: r,g,b=to_rgb(col)
+    except Exception: return 0.
+    f=lambda c: c/12.92 if c<=0.04045 else ((c+0.055)/1.055)**2.4
+    return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b)
+def text_on(bg):
+    """White or near-black text, whichever reads better on `bg`."""
+    return "#ffffff" if _lum(bg)<0.45 else "#0b1422"
+
+# ── plot colours (Options → Plot colours…; saved in the settings file):
+# colour maps per kind of map, the curve palette, band edges, the
+# short-channel grid's two V_D curves and the materials of the structure.
+CMAP_KEYS=[("phi","Potential φ","RdBu_r"),("n","Electron density (slices)","Blues"),
+           ("p","Hole density (slices)","Reds"),("Ec","Conduction band E_c","plasma"),
+           ("Ev","Valence band E_v","viridis"),("Efn","Electron quasi-Fermi level","Greens"),
+           ("Efp","Hole quasi-Fermi level","Oranges"),("J","Current density |J| (slices)","hot"),
+           ("mob","Mobility","YlOrRd"),("dop","Doping and charge (± maps)","RdBu_r"),
+           ("gen","Avalanche and tunnelling","inferno"),("trap","Traps, quantum potential","magma"),
+           ("R","Recombination","PuOr"),("flow","Current tab maps","viridis"),
+           ("E","Electric field |E| (comparison grid)","inferno"),
+           ("sce","Carrier density (grid maps)","inferno")]
+CMAP_DEFAULT={k:d for k,_,d in CMAP_KEYS}
+CMAPS=dict(CMAP_DEFAULT)
+CMAP_CHOICES=["viridis","plasma","inferno","magma","cividis","turbo","coolwarm","RdBu_r","RdBu","bwr","seismic",
+              "Spectral_r","PuOr","BrBG","PiYG","RdYlBu_r","Blues","Reds","Greens","Oranges","Purples","Greys",
+              "YlOrRd","YlGnBu","hot","afmhot","gist_heat","copper","bone","jet"]
+def cmap_for(key):
+    """Name of the colour map chosen for a kind of map (falls back to the default)."""
+    import matplotlib
+    name=CMAPS.get(key) or CMAP_DEFAULT.get(key,"viridis")
+    try: matplotlib.colormaps[name]; return name
+    except Exception: return CMAP_DEFAULT.get(key,"viridis")
+LINE_PALETTES={
+    "SemiSim bright":list(TCOLS),
+    "Colour-blind safe (Okabe-Ito)":["#56B4E9","#E69F00","#009E73","#F0E442","#0072B2","#D55E00","#CC79A7","#999999"],
+    "Tableau 10":["#4E79A7","#F28E2B","#E15759","#76B7B2","#59A14F","#EDC948","#B07AA1","#FF9DA7","#9C755F","#BAB0AC"],
+    "Classic (matplotlib)":["#1f77b4","#ff7f0e","#2ca02c","#d62728","#9467bd","#8c564b","#e377c2","#7f7f7f",
+                            "#bcbd22","#17becf"],
+}
+THEME_LINES={"Dark":"SemiSim bright","Light":"Classic (matplotlib)"}
+SCE_LINE={"lo":"#38bdf8","hi":"#f87171"}           # the short-channel grid's V_D = 0.05 V / 0.7 V curves
+PLOT_USER={}                                        # the user's choices (settings key 'plot_colors')
+def apply_plot_colors(user=None):
+    """Put the plot colours - the user's choices over the theme's defaults -
+    into what the plots read: CMAPS, TCOLS, C['Ec'...], SCE_LINE, MCOLS.
+    user: the settings dict (None: keep the last one)."""
+    if user is not None:
+        PLOT_USER.clear(); PLOT_USER.update(copy.deepcopy(user) if isinstance(user,dict) else {})
+    u=PLOT_USER; th=THEMES[THEME_NOW[0]]
+    CMAPS.clear(); CMAPS.update(CMAP_DEFAULT)
+    CMAPS.update({k:str(v) for k,v in (u.get("cmaps") or {}).items() if k in CMAP_DEFAULT and v})
+    ln=u.get("lines")
+    cols=[str(c) for c in ln] if isinstance(ln,list) and ln else LINE_PALETTES.get(ln if isinstance(ln,str) else "")
+    TCOLS[:]=list(cols or LINE_PALETTES[THEME_LINES.get(THEME_NOW[0],"SemiSim bright")])
+    bd=u.get("bands") or {}
+    for k in ("Ec","Ev","Efn","Efp"): C[k]=str(bd.get(k) or th[k])
+    sc=u.get("sce") or {}
+    SCE_LINE.update(lo=str(sc.get("lo") or th["sce_lo"]),hi=str(sc.get("hi") or th["sce_hi"]))
+    MCOLS.clear(); MCOLS.update(MCOLS_DEFAULT)
+    for m,v in (u.get("materials") or {}).items():
+        if m in MCOLS and isinstance(v,(list,tuple)) and len(v)==2: MCOLS[m]=(str(v[0]),str(v[1]))
+_mpl_theme()
 
 def _cur_unit(m):
     """(scale, unit) that puts a current of magnitude m (A) between 1 and 1000."""
@@ -549,14 +647,16 @@ def mfig(p,fs=(11,5.5)):
     small initial size lets the layout, not the figure, decide the size."""
     fig=Figure(figsize=(5,3.5),facecolor=C["bg"])
     cv=FigureCanvasTkAgg(fig,p)
-    tf=tk.Frame(p,bg="#020609"); tf.pack(side=tk.BOTTOM,fill=tk.X)
+    tf=tk.Frame(p,bg=C["deep"]); tf.pack(side=tk.BOTTOM,fill=tk.X)
     try:
         tb=NavigationToolbar2Tk(cv,tf,pack_toolbar=False); tb.pack(side=tk.LEFT,fill=tk.X)
     except TypeError:
         tb=NavigationToolbar2Tk(cv,tf)
-    tb.config(bg="#020609"); tb.update()
+    tb.config(bg=C["deep"]); tb.update()
     cv.get_tk_widget().pack(side=tk.TOP,fill=tk.BOTH,expand=True)
+    _TOOLBARS.append(tb)
     return fig,cv
+_TOOLBARS=[]                   # every matplotlib toolbar (a theme switch redraws their icons)
 
 # ══════════════════════════════════════════════════════════════
 #  DATA CLASSES
@@ -2843,6 +2943,175 @@ def T_fowler_nordheim():
     return _nmos_leak([("SiO2",8.0)],4.15,5e17,4.,10.,25,
                       "Fowler-Nordheim tunnelling through 8nm SiO2 - sweep V_G 4-10V, plot I_G")
 
+# ══════════════════════════════════════════════════════════════
+#  SHORT-CHANNEL EFFECTS: planar vs FinFET vs GAA at three gate lengths
+#  (the Analysis → Short-channel effects grid runs and compares these nine)
+# ══════════════════════════════════════════════════════════════
+SCE_L=(100.,30.,12.)                       # gate lengths of the grid's rows (nm)
+SCE_ARCH=("planar","finfet","gaa")         # its columns
+SCE_VDD,SCE_VDL=0.7,0.05                   # high / low drain voltage (V)
+SCE_STACK=[("SiO2",0.5),("HfO2",2.5)]      # every gate: EOT 0.94 nm
+SCE_TOX_EOT=0.5+2.5*3.9/22.
+SCE_TSI=8.                                 # fin width = wire diameter (nm)
+SCE_NAMES={(a,L):f"SCE {dict(planar='planar',finfet='FinFET',gaa='GAA')[a]}, L = {L:g} nm"
+           for a in SCE_ARCH for L in SCE_L}
+_SCE_MODELS=lambda: M_DEFAULT|M_QC|M_LB     # quantum confinement + surface mobility; no gate tunnelling
+
+def sce_lambda(arch):
+    """Natural length (nm) of a column: how far the source and drain reach
+    into the channel.  Double gate (the tall fin): t_eff/pi, gate all around:
+    d_eff/4.81 (evanescent mode; Oh, Monroe, Hergenrother 2000), with
+    t_eff = t_Si + 2 (eps_Si/eps_ox) EOT; bulk planar: the single-gate
+    sqrt(eps_Si/eps_ox t_Si EOT) of Yan, Ourmazd, Lee (1992) with the gate's
+    depletion depth W_dep as t_Si - an estimate."""
+    r=11.7/3.9
+    if arch=="finfet": return (SCE_TSI+2*r*SCE_TOX_EOT)/np.pi
+    if arch=="gaa": return (SCE_TSI+2*r*SCE_TOX_EOT)/4.810
+    Na=1e18; ni=1e10; phiF=0.02585*np.log(Na/ni)
+    W=np.sqrt(2*11.7*8.854e-14*2*phiF/(1.602e-19*Na))*1e7
+    return float(np.sqrt(r*SCE_TOX_EOT*W))
+
+_SCE_DOC_COMMON="""
+    One of the nine devices of the short-channel grid (Analysis →
+    Short-channel effects): planar, FinFET and gate-all-around n-FETs with
+    the same gate stack (0.5 nm SiO2 + 2.5 nm HfO2, EOT 0.94 nm), abrupt n+
+    (1e20) source/drain at the gate edges, V_DD = 0.7 V, at L = 100, 30 and
+    12 nm.  The default sweep is I_D(V_G) 0 -> 0.7 V at V_D = 0.7 V (set
+    Drain = 0.05 V and sweep again for DIBL).  Quantum confinement (MLDA) and
+    surface mobility are on, gate tunnelling off (clean off-currents).
+
+    Why the short channel hurts: the source and drain are n+ regions whose
+    potential reaches into the channel over a natural length lambda set by
+    how the gate surrounds the silicon.  While L is many lambda the gate
+    alone sets the barrier that keeps electrons in the source; once L is a
+    few lambda the drain's field reaches the source end and lowers that
+    barrier (DIBL), V_th rolls off and the subthreshold swing degrades."""
+
+def _sce_planar(L,fine=False):
+    s0=40.; s1=s0+L; xj=20.
+    Lx,Ly,Lz=s1+40.,120.,20.
+    f=1.6 if fine else 1.
+    Nx,Ny,Nz=int(f*min(90,34+0.35*L)),int(f*40),3
+    regs=[Reg("Si",0,0,0,Lx,Ly,Lz,"p",1e18,"p-body"),
+          Reg("Si",0,0,0,s0,xj,Lz,"n",1e20,"n+ source"),
+          Reg("Si",s1,0,0,Lx,xj,Lz,"n",1e20,"n+ drain")]
+    cons=[Con(0,0.,xj/Ly,0.,1.,0,0.,4.05,"Source"),
+          Con(1,0.,xj/Ly,0.,1.,0,SCE_VDD,4.05,"Drain"),
+          con_part(2,s0/Lx,s1/Lx,0.,1.,2,SCE_VDD,"Gate",4.30,stack=SCE_STACK),
+          con_full(3,0,0.,"Body")]
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
+                ivc=2,ivS=0.,ivE=SCE_VDD,ivN=15,ivnet="Gate",ivout="Drain",models=_SCE_MODELS(),
+                dense_x=[s0,s1],dense_y=[0.,xj],dense_z=[],wl=Lz/L,view=("XY",Lz/2),
+                sce=dict(arch="planar",L=L,g0=s0,g1=s1,zc=Lz/2,ylim=(-5.,70.),W=Lz,
+                         gate_bar=(-4.,0.),side_gate=None,si=(0.,Ly)),
+                desc=f"Short-channel grid: bulk planar n-FET, L = {L:g} nm, p-body 1e18, x_j 20 nm, EOT 0.94 nm")
+
+def _sce_finfet(L,fine=False):
+    g0=30.; g1=g0+L; Lx=g1+30.; W=SCE_TSI
+    zf0=15.; zf1=zf0+W+0.05
+    zl_i,zl_m=zf0-0.55,zf0-3.05
+    zr_i,zr_m=zf1+0.5,zf1+3.0
+    Lz=zr_m+zl_m; Ly=110.
+    ytop,ysti,ypts,ybase=5.,40.,42.,70.
+    yi,ym=4.45,1.95
+    f=1.6 if fine else 1.
+    Nx,Ny,Nz=int(f*min(70,24+0.3*L)),int(f*30),int(f*16)
+    regs=[
+        Reg("SiO2",0,0,0,Lx,Ly,Lz,           "i",0.,  "oxide: spacer, STI"),
+        Reg("Si",0,ybase,0,Lx,Ly,Lz,         "p",1e18,"p substrate"),
+        Reg("Si",0,ytop,zf0,Lx,ybase,zf1,    "p",1e15,"fin (undoped)"),
+        Reg("Si",0,ypts,zf0,Lx,ybase,zf1,    "p",3e18,"punch-through stopper"),
+        Reg("Si",0,ytop,zf0,g0,ysti,zf1,     "n",1e20,"n+ source fin"),
+        Reg("Si",g1,ytop,zf0,Lx,ysti,zf1,    "n",1e20,"n+ drain fin"),
+        Reg("HfO2",g0,ym,zl_m,g1,yi,zr_m+0.01,   "i",0.,"HfO2 (top)"),
+        Reg("HfO2",g0,ym,zl_m,g1,ysti,zl_i,      "i",0.,"HfO2 (left)"),
+        Reg("HfO2",g0,ym,zr_i,g1,ysti,zr_m+0.01, "i",0.,"HfO2 (right)"),
+        Reg("SiO2",g0,yi,zl_i,g1,ytop,zr_i,      "i",0.,"interfacial SiO2 (top)"),
+        Reg("SiO2",g0,yi,zl_i,g1,ysti,zf0,       "i",0.,"interfacial SiO2 (left)"),
+        Reg("SiO2",g0,yi,zf1,g1,ysti,zr_i,       "i",0.,"interfacial SiO2 (right)"),
+    ]
+    Lv=(Lx,Ly,Lz)
+    cons=[
+        Con(0,ytop/Ly,ysti/Ly,zf0/Lz,zf1/Lz,0,0.,4.05,"Source"),
+        Con(1,ytop/Ly,ysti/Ly,zf0/Lz,zf1/Lz,0,SCE_VDD,4.05,"Drain"),
+        con_box(g0,0.,0.,g1,ym+0.01,Lz,Lv,2,SCE_VDD,"Gate top",4.50,net="Gate"),
+        con_box(g0,0.,0.,g1,ysti,zl_m+0.01,Lv,2,SCE_VDD,"Gate left",4.50,net="Gate"),
+        con_box(g0,0.,zr_m-0.01,g1,ysti,Lz,Lv,2,SCE_VDD,"Gate right",4.50,net="Gate"),
+        con_full(3,0,0.,"Body"),
+    ]
+    nodes=dict(y=[ym,3.2,4.4,4.5,4.9,5.0],
+               z=[zl_m,zl_m+1.25,zl_i-0.05,zl_i+0.05,zf0-0.1,zf0,
+                  zf1-0.05,zf1+0.05,zr_i,zr_i+0.1,zr_i+1.25,zr_m])
+    clear=dict(y=[(ym,5.0)],z=[(zl_m,zf0),(zf1-0.05,zr_m)])
+    refine=[("y",ytop,+1),("z",zf0,+1),("z",zf1-0.05,-1)]
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
+                ivc=2,ivS=0.,ivE=SCE_VDD,ivN=15,ivnet="Gate",ivout="Drain",models=_SCE_MODELS(),
+                nodes=nodes,clear=clear,refine=refine,view=("XY",(zf0+zf1)/2),wl=(2*(ysti-ytop)+W)/L,
+                cut="X",extrude="x",dense_x=[g0,g1],dense_y=[ytop,ysti,ypts,ybase],dense_z=[zf0,zf1-0.05],
+                sce=dict(arch="finfet",L=L,g0=g0,g1=g1,zc=(zf0+zf1)/2,ylim=(0.,62.),W=2*(ysti-ytop)+W,
+                         gate_bar=None,side_gate=(ytop,ysti),si=(ytop,Ly)),
+                desc=f"Short-channel grid: bulk tri-gate n-FinFET, L = {L:g} nm, fin 8 nm x 35 nm, EOT 0.94 nm")
+
+def _sce_gaa(L,fine=False):
+    g0=30.; g1=g0+L; Lx=g1+30.
+    R=SCE_TSI/2.; uc=vc=R+6.; Ly=Lz=2*uc
+    f=1.6 if fine else 1.
+    Nx,Ny,Nz=int(f*min(70,24+0.3*L)),int(f*30),int(f*30)
+    wire=SM.Shape.circle("x",uc,vc,R)
+    il,hk=wire.offset(0.6),wire.offset(2.5)
+    regs=[
+        Reg("SiO2",0,0,0,Lx,Ly,Lz,       "i",0.,  "spacer oxide"),
+        Reg("HfO2",g0,0,0,g1,Ly,Lz,      "i",0.,  "HfO2",            shape=hk),
+        Reg("SiO2",g0,0,0,g1,Ly,Lz,      "i",0.,  "interfacial SiO2",shape=il),
+        Reg("Si",0,0,0,Lx,Ly,Lz,         "p",1e15,"channel (wire)",  shape=wire),
+        Reg("Si",0,0,0,g0,Ly,Lz,         "n",1e20,"n+ source",       shape=wire),
+        Reg("Si",g1,0,0,Lx,Ly,Lz,        "n",1e20,"n+ drain",        shape=wire),
+    ]
+    Lv=(Lx,Ly,Lz)
+    f0,f1=(uc-R)/Ly,(uc+R)/Ly
+    cons=[
+        Con(0,f0,f1,f0,f1,0,0.,4.05,"Source"),
+        Con(1,f0,f1,f0,f1,0,SCE_VDD,4.05,"Drain"),
+        con_box(g0,0.,0.,g1,Ly,Lz,Lv,2,SCE_VDD,"Gate",4.50,shape=hk.outside()),
+    ]
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
+                ivc=2,ivS=0.,ivE=SCE_VDD,ivN=15,ivnet="Gate",ivout="Drain",models=_SCE_MODELS(),
+                mesh="tri",extrude="x",view=("XY",vc),wl=np.pi*SCE_TSI/L,cut="X",
+                dense_x=[g0,g1],dense_y=[],dense_z=[],
+                sce=dict(arch="gaa",L=L,g0=g0,g1=g1,zc=vc,ylim=(0.,Ly),W=np.pi*SCE_TSI,
+                         gate_bar=None,side_gate=None,si=(uc-R,uc+R)),
+                desc=f"Short-channel grid: gate-all-around Si nanowire n-FET, L = {L:g} nm, 8 nm wire, EOT 0.94 nm")
+
+_SCE_DOC_ARCH=dict(
+    planar="""Bulk planar n-FET: one gate on top of a p-body (1e18, needed to
+    keep the source and drain apart), n+ source/drain 20 nm deep with
+    contacts on their end faces, body contact at the bottom.  The source and
+    drain junctions' depletion regions reach under the gate; with a high
+    drain voltage the drain's depletion region spreads towards the source.
+    At L = 30 nm the two meet below the surface, where the gate has least
+    control, and electrons leak through the body (punch-through).""",
+    finfet="""Bulk tri-gate n-FinFET: an 8 nm wide, 35 nm tall undoped fin with
+    the gate on top and on both sidewalls, a 3e18 punch-through stopper in
+    the sub-fin below the gate's reach, n+ source/drain fins.  The fin is so
+    thin that it is fully depleted: the sidewall gates hold its potential
+    from both sides, and the drain reaches only lambda ~ t_eff/pi ~ 4 nm
+    into it.  Fine at L = 30 nm; at 12 nm (L ~ 3 lambda) the drain lowers the
+    barrier in the middle of the fin, furthest from the gates.""",
+    gaa="""Gate-all-around Si nanowire n-FET: an 8 nm round wire wrapped
+    completely by the gate stack and the gate (triangular prism mesh), n+
+    source/drain wire sections.  With the gate on every side the drain's
+    reach shrinks to lambda ~ d_eff/4.81 ~ 3 nm - the same silicon thickness
+    as the fin, a third less than its lambda - so even L = 12 nm keeps a
+    gate-controlled barrier.""")
+
+def _sce_template(arch,L):
+    build=dict(planar=_sce_planar,finfet=_sce_finfet,gaa=_sce_gaa)[arch]
+    def T(): return build(L)
+    T.__doc__=(f"{SCE_NAMES[(arch,L)]}.\n\n    "+_SCE_DOC_ARCH[arch]+"\n"+_SCE_DOC_COMMON)
+    T.__name__=f"T_sce_{arch}_{int(L)}"
+    return T
+SCE_TEMPLATES={SCE_NAMES[(a,L)]:_sce_template(a,L) for L in SCE_L for a in SCE_ARCH}
+
 TEMPLATES = {
     # ── textbook / idealised structures ──────────────────────────
     "PN Diode":T_pn,"PIN Diode":T_pin,"Schottky":T_schottky,
@@ -2895,6 +3164,8 @@ TEMPLATES = {
     "BJT effects: Early effect (output curve)":    T_fx_early,
     "Avalanche: Si p+n diode breakdown":           T_fx_avalanche_diode,
     "Avalanche: NPN BV_CBO, BV_CES, BV_CEO":       T_fx_bv_bjt,
+    # ── short-channel effects grid (planar / FinFET / GAA x 3 gate lengths) ──
+    **SCE_TEMPLATES,
 }
 # Template variants for the A/B compare (I-V tab): label -> template dict
 TEMPLATE_VARIANTS = {
@@ -2930,6 +3201,7 @@ TEMPLATE_GROUPS = [
     ("MOSFETs, CMOS & FinFET", ["NMOS","PMOS","CMOS Inverter (0.25um)","FinFET (bulk tri-gate)",
         "FinFET (tapered, rounded fin)","GAA nanowire FET (round)",
         "n-JFET"]),
+    ("Short-channel effects (planar / FinFET / GAA)", list(SCE_TEMPLATES)),
     ("Gate dielectrics & tunnelling", ["Gate leakage: 1.2nm SiO2 NMOS","Gate leakage: HfO2 high-k NMOS",
         "Fowler-Nordheim: 8nm SiO2 MOS"]),
     ("Power switches", ["VDMOS","LDMOS","Si Trench MOS","SiC Trench MOS","IGBT",
@@ -4011,6 +4283,705 @@ def set_state(state):
     arrs=[np.ascontiguousarray(a,dtype=np.float64) for a in state]
     return bool(api_setstate(*[a.ctypes.data_as(DP) for a in arrs]))
 
+# ── results files (GUI-independent; the GUI, the short-channel grid and validate.py use these) ──
+# One .npz (NumPy's zip of arrays, readable with numpy.load) holding the
+# device file, the mesh's fingerprint, one or more solved states (psi, phi_n,
+# phi_p of every node and the contact voltages they solve), sweeps (the
+# run_sweep arrays) and tool data.  Opening one rebuilds the mesh from the
+# device and puts the state back into the core: every view works, and a run
+# continues from it, with nothing solved again.
+RESULTS_FORMAT="semisim3d-results"; RESULTS_VERSION=1
+DATA_DIR=os.path.join(os.path.dirname(os.path.abspath(__file__)),"data")    # results that come with the program
+
+def mesh_fingerprint():
+    """dict(nodes, kind, hash) of the mesh now in the core: a state fits a mesh only if all match."""
+    import hashlib
+    if _PRISM is not None and api_isgraph():
+        N=int(_PRISM.N); lines=[np.asarray(c,float) for c in _PRISM.lines]; kind="tri"
+    else:
+        Nx,Ny,Nz=api_Nx(),api_Ny(),api_Nz(); N=Nx*Ny*Nz; kind="rect"
+        lines=[np.array([api_xs(i)*1e9 for i in range(Nx)]),np.array([api_ys(j)*1e9 for j in range(Ny)]),
+               np.array([api_zs(l)*1e9 for l in range(Nz)])]
+    h=hashlib.sha256(repr((kind,N,[np.round(a,6).tolist() for a in lines])).encode()).hexdigest()[:16]
+    return dict(nodes=N,kind=kind,hash=h)
+
+def _jsonable(o):
+    if isinstance(o,dict): return {str(k):_jsonable(v) for k,v in o.items()}
+    if isinstance(o,(list,tuple)): return [_jsonable(v) for v in o]
+    if isinstance(o,np.ndarray): return _jsonable(o.tolist())
+    if isinstance(o,np.bool_): return bool(o)
+    if isinstance(o,np.integer): return int(o)
+    if isinstance(o,np.floating): return float(o)
+    return o
+
+def save_results(path,device,states,sweeps=(),extra=None,extra_arrays=None,note=""):
+    """Write a results file.  device: the device-file dict; states: list of
+    dict(name, label, Vs (solved voltage of every contact), state (psi,
+    phi_n, phi_p) - plus any JSON-able info: conv, its, dt, vapp, flt, Vx);
+    sweeps: list of dict(name, R (run_sweep dict), info (JSON-able)); extra:
+    JSON-able tool data, extra_arrays: its arrays.  Written to a temporary
+    file first and renamed, so a crash never leaves half a file."""
+    import json
+    arrays={}; js=dict(format=RESULTS_FORMAT,version=RESULTS_VERSION,program=VERSION,
+                       created=time.strftime("%Y-%m-%d %H:%M:%S"),note=note,device=device,
+                       mesh=mesh_fingerprint(),states=[],sweeps=[],extra=_jsonable(extra or {}))
+    for i,st in enumerate(states):
+        for key,a in zip(("psi","phin","phip"),st["state"]): arrays[f"st{i}__{key}"]=np.asarray(a,np.float64)
+        js["states"].append(_jsonable({k:v for k,v in st.items() if k!="state"}))
+    for i,sw in enumerate(sweeps):
+        sc={}
+        for k,v in sw["R"].items():
+            if isinstance(v,np.ndarray): arrays[f"sw{i}__{k}"]=v
+            else: sc[k]=v
+        js["sweeps"].append(_jsonable(dict(name=sw.get("name",f"sweep {i+1}"),scalars=sc,info=sw.get("info") or {})))
+    for k,v in (extra_arrays or {}).items(): arrays[f"x__{k}"]=np.asarray(v)
+    arrays["results_json"]=np.frombuffer(json.dumps(js).encode("utf-8"),dtype=np.uint8)
+    tmp=path+".part"
+    with open(tmp,"wb") as f: np.savez_compressed(f,**arrays)
+    os.replace(tmp,path)
+    return path
+
+def read_results(path):
+    """A results file as dict(device, mesh, states, sweeps, extra, extra_arrays,
+    program, created, note); states carry 'state' = (psi, phi_n, phi_p), sweeps
+    'R'.  Raises ValueError for anything that is not a readable results file."""
+    import json, zipfile
+    try:
+        with np.load(path,allow_pickle=False) as z:
+            if "results_json" not in z.files: raise ValueError("not a SemiSim 3D results file")
+            js=json.loads(bytes(z["results_json"]).decode("utf-8"))
+            arr={k:z[k] for k in z.files if k!="results_json"}
+    except (OSError,zipfile.BadZipFile,EOFError) as e:
+        raise ValueError(f"not a readable results file ({e})")
+    if js.get("format")!=RESULTS_FORMAT: raise ValueError("not a SemiSim 3D results file")
+    if int(js.get("version",0))>RESULTS_VERSION:
+        raise ValueError(f"made by a newer SemiSim 3D ({js.get('program')}): results file version "
+                         f"{js.get('version')} > {RESULTS_VERSION}")
+    states=[]
+    for i,st in enumerate(js.get("states",[])):
+        st=dict(st); keys=[f"st{i}__{k}" for k in ("psi","phin","phip")]
+        st["state"]=tuple(arr[k] for k in keys) if all(k in arr for k in keys) else None   # None: a light copy
+        states.append(st)
+    sweeps=[]
+    for i,sw in enumerate(js.get("sweeps",[])):
+        pre=f"sw{i}__"; R={k[len(pre):]:v for k,v in arr.items() if k.startswith(pre)}
+        R.update(sw.get("scalars") or {})
+        if "conv" in R: R["conv"]=np.asarray(R["conv"],bool)
+        sweeps.append(dict(name=sw.get("name",""),R=R,info=sw.get("info") or {}))
+    xa={k[3:]:v for k,v in arr.items() if k.startswith("x__")}
+    return dict(device=js["device"],mesh=js.get("mesh") or {},states=states,sweeps=sweeps,
+                extra=js.get("extra") or {},extra_arrays=xa,program=js.get("program","?"),
+                created=js.get("created",""),note=js.get("note",""),light=bool(js.get("light")))
+
+def results_light_copy(src,dst):
+    """Copy a results file without its solved states (the 3-D fields of every
+    node): the device, the sweeps and the tool data (maps, numbers) stay, at a
+    tenth of the size or less.  Opening the copy shows the curves at once; the
+    fields take one solve (_load_results does it)."""
+    import json
+    with np.load(src,allow_pickle=False) as z:
+        if "results_json" not in z.files: raise ValueError(f"{src}: not a SemiSim 3D results file")
+        js=json.loads(bytes(z["results_json"]).decode("utf-8"))
+        arr={k:z[k] for k in z.files if k!="results_json" and not k.startswith("st")}
+    js["light"]=True
+    for st in js.get("states",[]): st["stored"]=False
+    arr["results_json"]=np.frombuffer(json.dumps(js).encode("utf-8"),dtype=np.uint8)
+    tmp=dst+".part"
+    with open(tmp,"wb") as f: np.savez_compressed(f,**arr)
+    os.replace(tmp,dst)
+    return dst
+
+def ramp_to(cons,vapp,flt=None,job=None,vstep=None):
+    """From the C state (the device's own contact voltages) to vapp in steps
+    small enough to converge: up to 1 V at once below 20 V, else 40 steps.
+    Returns (ok, V_float) of the last step."""
+    v0=[c.V for c in cons]; d=max([abs(a-b) for a,b in zip(vapp,v0)] or [0.])
+    n=1 if d<=1. else (int(np.ceil(d/(vstep or 1.))) if d<=20. else 40)
+    ok,Vx=True,None
+    for k in range(1,n+1):
+        if job is not None and job.stop: break
+        va=[b+(a-b)*k/n for a,b in zip(vapp,v0)]
+        ok,Vx=run_point(cons,flt,job,va)
+    return ok,Vx
+
+def restore_state(res,k=0):
+    """Put state k of a read results file into the core, whose device must
+    already be set up from res['device'] (the mesh is checked against the
+    file's fingerprint).  Returns the pull() of it (all the views' data)."""
+    fp=mesh_fingerprint(); want=res.get("mesh") or {}
+    if want and (fp["nodes"]!=want.get("nodes") or fp["hash"]!=want.get("hash")):
+        raise ValueError(f"the mesh built from this device ({fp['nodes']:,} nodes) is not the one the results "
+                         f"were computed on ({want.get('nodes','?'):,} nodes, SemiSim 3D {res.get('program','?')}) - "
+                         f"the state cannot be placed on it")
+    st=res["states"][k]
+    if st.get("state") is None:
+        raise ValueError("this file holds no field solution (a light copy: curves and maps only)")
+    for c,V in enumerate(st.get("Vs") or []):
+        if V is not None and V==V: api_setV(c,float(V))
+    if not set_state(st["state"]): raise ValueError("the solver core did not accept the stored state")
+    return pull()
+
+# ── device files without the GUI: what loading a template / Open device puts into the editor ──
+TMETA_KEYS=("nodes","clear","refine","view","ivnet","ivfloat","ivout","wl","extrude")
+def template_device_json(name,t):
+    """A template dict as the device-file dict that loading it into the editor
+    and File → Save device would write (the editor's default solver settings)."""
+    mdl=int(t.get("models",M_DEFAULT)); groups=con_groups(t["cons"])
+    tgt=t.get("ivnet")
+    if not tgt:
+        ivc=t.get("ivc",0); tgt=next((k for k,idx in groups if ivc in idx),groups[0][0] if groups else "")
+    tau=t.get("tau0"); pw=t.get("power") or {}
+    d=dict(format="semisim3d-device",version=2 if t.get("implants") else 1,name=name,
+           Lx=float(t["Lx"]),Ly=float(t["Ly"]),Lz=float(t["Lz"]),Nx=int(t["Nx"]),Ny=int(t["Ny"]),Nz=int(t["Nz"]),
+           graded=True,dense_x=list(t.get("dense_x",[])),dense_y=list(t.get("dense_y",[])),
+           dense_z=list(t.get("dense_z",[])),meta={k:copy.deepcopy(t.get(k)) for k in TMETA_KEYS},
+           regs=[obj_dict(r) for r in t["regs"]],cons=[obj_dict(c) for c in t["cons"]],
+           sheets=[obj_dict(s) for s in t.get("sheets",[])],defects=[x.to_dict() for x in (t.get("defects") or [])],
+           mesh=dict(type=t.get("mesh","rect"),prism_axis="auto",amr={}),
+           sweep=dict(tgt=tgt,flt=t.get("ivfloat"),out=t.get("ivout"),Vs=t["ivS"],Ve=t["ivE"],N=t["ivN"],
+                      bv=t.get("bv_thr",0.),cap=False),
+           power=dict(area=float(pw.get("area",0.) or 0.),rsp=float(pw.get("rsp",0.) or 0.),
+                      rpkg=float(pw.get("rpkg",0.) or 0.)),
+           solver=dict(T=300.,max_p=2000,max_c=1000,max_g=500,tol_p=1e-8,tol_c=1e-6,bgn=bool(mdl&M_BGN),
+                       tau=bool(mdl&M_TAU),vsat=bool(mdl&M_VSAT),qc=bool(mdl&M_QC),lombardi=bool(mdl&M_LB),
+                       tunnel=bool(mdl&M_TUN),metal_te=bool(mdl&M_TE),metal_tunnel=bool(mdl&M_SBT),
+                       avalanche=bool(mdl&M_II),ionisation=bool(mdl&M_INC),
+                       tau0="" if tau is None else ("none" if tau==0 else f"{tau:g}"),caxis=caxis_of(t)))
+    if t.get("implants"): d["implants"]=[obj_dict(im) for im in t["implants"]]
+    return _jsonable(d)
+
+def device_from_json(d):
+    """(t, solver, models, T, graded) of a device-file dict: what the editor
+    hands the solver after Open device (the GUI's _apply_device_json and
+    _device_dict, without the widgets)."""
+    import semidefects as _SD
+    meta=d.get("meta") or {}; ms=d.get("mesh") or {}; so=d.get("solver") or {}
+    v=str(so.get("tau0","") or "").strip().lower()
+    tau0=None if v in ("","default","material") else (0. if v in ("none","off","inf","∞","0") else float(v))
+    amr={k:[float(x) for x in vals] for k,vals in (ms.get("amr") or {}).items() if k in ("x","y","z")}
+    t=dict(Lx=float(d["Lx"]),Ly=float(d["Ly"]),Lz=float(d["Lz"]),Nx=int(d["Nx"]),Ny=int(d["Ny"]),Nz=int(d["Nz"]),
+           regs=[Reg(**r) for r in d["regs"]],cons=[Con(**c) for c in d["cons"]],
+           sheets=[Sheet(**s) for s in d.get("sheets",[])],implants=[Implant(**x) for x in (d.get("implants") or [])],
+           defects=[_SD.Defect.from_dict(x) for x in d.get("defects",[])],
+           dense_x=list(d.get("dense_x",[])),dense_y=list(d.get("dense_y",[])),dense_z=list(d.get("dense_z",[])),
+           nodes=copy.deepcopy(meta.get("nodes")),clear=copy.deepcopy(meta.get("clear")),
+           refine=copy.deepcopy(meta.get("refine")),mesh=ms.get("type","rect"),
+           prism=None if ms.get("prism_axis","auto")=="auto" else ms.get("prism_axis"),
+           extrude=meta.get("extrude"),tau0=tau0,caxis=caxis_of(so),amr=amr or None,
+           ivS=(d.get("sweep") or {}).get("Vs",0.),ivE=(d.get("sweep") or {}).get("Ve",1.),
+           ivN=(d.get("sweep") or {}).get("N",11),wl=meta.get("wl"))
+    dflt=dict(qc=False,lombardi=False,tunnel=False,avalanche=False,metal_te=True,metal_tunnel=True,ionisation=True,
+              bgn=True,tau=True,vsat=True)
+    models=0
+    for k,b in (("bgn",M_BGN),("tau",M_TAU),("vsat",M_VSAT),("qc",M_QC),("lombardi",M_LB),("tunnel",M_TUN),
+                ("metal_te",M_TE),("metal_tunnel",M_SBT),("avalanche",M_II),("ionisation",M_INC)):
+        if so.get(k,dflt[k]): models|=b
+    solver=(int(so.get("max_p",2000)),int(so.get("max_c",1000)),int(so.get("max_g",500)),
+            float(so.get("tol_p",1e-8)),float(so.get("tol_c",1e-6)),1.,1.)
+    return t,solver,models,float(so.get("T",300.)),bool(d.get("graded",True))
+
+# ── the short-channel grid (Analysis → Short-channel effects; GUI-independent: validate.py runs cells) ──
+def vth_constant_current(Vg,I,Icrit):
+    """Gate voltage where |I| first reaches Icrit (interpolated in log I), NaN if never."""
+    Vg=np.asarray(Vg,float); lg=np.log10(np.maximum(np.abs(np.asarray(I,float)),1e-300)); lc=np.log10(Icrit)
+    for k in range(len(Vg)-1):
+        if (lg[k]-lc)*(lg[k+1]-lc)<=0 and lg[k+1]!=lg[k]:
+            return float(Vg[k]+(lc-lg[k])*(Vg[k+1]-Vg[k])/(lg[k+1]-lg[k]))
+    return float("nan")
+
+def sce_cut(s,meta):
+    """The panel data of one solution: the vertical section along the channel
+    through its middle (z = meta['zc']), and E_c,min(x) - the lowest
+    conduction-band edge of every cross-section, i.e. along the leakiest path."""
+    x,y,z=s["x"],s["y"],s["z"]; iz=int(np.argmin(np.abs(np.asarray(z)-meta["zc"])))
+    kind=np.rint(s["kind"][iz]).astype(np.int8); semi=kind==0
+    def f32(a): return np.asarray(a,np.float32)
+    n=np.where(semi,s["n"][iz],np.nan); p=np.where(semi,s["p"][iz],np.nan)
+    Ec3=np.where(np.rint(s["kind"])==0,s["Ec"],np.nan)
+    with np.errstate(all="ignore"):
+        ecmin=np.nanmin(Ec3.reshape(-1,Ec3.shape[-1]),axis=0)
+        efs=np.nanmedian(np.where(np.rint(s["kind"][:,:,0])==0,s["Efn"][:,:,0],np.nan))   # source Fermi level
+        return dict(x=f32(x),y=f32(y),kind=kind,lgn=f32(np.log10(n)),lgp=f32(np.log10(p)),
+                    phi=f32(s["phi"][iz]),Ec=f32(np.where(semi,s["Ec"][iz],np.nan)),
+                    Nnet=f32(np.where(semi,s["Nnet"][iz],np.nan)),ecmin=f32(ecmin),efs=f32([efs]))
+
+SCE_SS_OK,SCE_DIBL_OK=80.,100.             # "works": SS <= 80 mV/dec and DIBL <= 100 mV/V
+def sce_metrics(t,R_lo,R_hi,drain):
+    """V_th (constant current 100 nA x W/L) at low and high V_D, DIBL, SS at
+    low V_D, I_off and I_on (A/um) and the verdict of one cell."""
+    Wum=t["sce"]["W"]*1e-3
+    Id_lo=np.abs(np.asarray(R_lo["I"])[:,drain].sum(axis=1)); Id_hi=np.abs(np.asarray(R_hi["I"])[:,drain].sum(axis=1))
+    Ic=1e-7*t["wl"]
+    v_lo=vth_constant_current(R_lo["V"],Id_lo,Ic); v_hi=vth_constant_current(R_hi["V"],Id_hi,Ic)
+    ss=subthreshold_swing(R_lo["V"],Id_lo)
+    dibl=(v_lo-v_hi)/(SCE_VDD-SCE_VDL)*1e3
+    SS=ss["SS"] if ss else float("nan")
+    if not (v_lo==v_lo and v_hi==v_hi): verdict="no gate control"
+    elif SS<=SCE_SS_OK and dibl<=SCE_DIBL_OK: verdict="works"
+    else: verdict="short-channel effects"
+    return dict(Vth_lo=v_lo,Vth_hi=v_hi,DIBL=dibl,SS=SS,Ioff=float(Id_hi[0])/Wum,Ion=float(Id_hi[-1])/Wum,
+                Icrit=Ic,verdict=verdict,conv=int(np.sum(R_lo["conv"])+np.sum(R_hi["conv"])),
+                npts=int(len(R_lo["conv"])+len(R_hi["conv"])))
+
+def sce_cell_path(folder,arch,L,fine=False):
+    return os.path.join(folder,f"sce_{arch}_L{L:g}nm{'_fine' if fine else ''}.npz")
+SCE_BUNDLED=os.path.join(DATA_DIR,"short_channel")   # the grid computed for the release (light copies)
+
+def sce_run_cell(arch,L,folder=None,fine=False,job=None,nthreads=None):
+    """Solve one cell of the grid - the gate-off state at low and high V_D and
+    the transfer curve at both - and (folder given) save it as a results file.
+    Returns the panel dict of sce_load_cell, or None when stopped."""
+    name=SCE_NAMES[(arch,L)]+(" (fine mesh)" if fine else "")
+    t0=dict(planar=_sce_planar,finfet=_sce_finfet,gaa=_sce_gaa)[arch](L,fine=fine)
+    dev=template_device_json(name,t0)
+    t,solver,models,T,graded=device_from_json(dev); t["sce"]=t0["sce"]
+    tic=time.time()
+    if nthreads: api_threads(int(nthreads))
+    setup_device(t,solver=solver,models=models,T=T,graded=graded)
+    cons=t["cons"]; nc=len(cons); gr=dict(con_groups(cons)); gate,drain=gr["Gate"],gr["Drain"]
+    def vapp_at(VG,VD): return [VG if c in gate else (VD if c in drain else cons[c].V) for c in range(nc)]
+    A=[api_conA(c) for c in range(nc)]
+    states=[]; cuts={}; R={}
+    for tag,VD in (("lo",SCE_VDL),("hi",SCE_VDD)):
+        if job is not None and job.stop: return None
+        va=vapp_at(0.,VD)
+        for c in range(nc): api_setV(c,va[c])
+        ok=bool(api_resolve()); s=pull()
+        states.append(dict(name=f"off_{tag}",label=f"gate off, V_D = {VD:g} V",Vs=list(s["Vs"]),conv=ok,
+                           vapp=va,flt=[],Vx=None,state=get_state()))
+        cuts[tag]=sce_cut(s,t["sce"])
+        R[tag]=run_sweep(cons,gate,0.,SCE_VDD,t["ivN"],job=job,vapp=va)
+        if job is not None and job.stop: return None
+    m=sce_metrics(t,R["lo"],R["hi"],drain); dt=time.time()-tic
+    meta=dict(t["sce"],lam=sce_lambda(arch),fine=bool(fine),name=SCE_NAMES[(arch,L)])
+    out=dict(arch=arch,L=L,fine=fine,name=name,metrics=m,sce=meta,cuts=cuts,dt=dt,path=None,
+             curves={k:(np.asarray(R[k]["V"]),np.abs(np.asarray(R[k]["I"])[:,drain].sum(axis=1))) for k in R},
+             created=time.strftime("%Y-%m-%d %H:%M:%S"),program=VERSION)
+    if folder:
+        os.makedirs(folder,exist_ok=True)
+        base=dict(tkey="Gate",fkey=None,okey="Drain",bv=0.,wl=t["wl"],models=models,tname=name,
+                  labels=[c.label for c in cons],bcs=[c.bc for c in cons],Vs=0.,Ve=SCE_VDD,T=T,cap=None,
+                  L=[t["Lx"],t["Ly"],t["Lz"]],power={},A=A)
+        sweeps=[dict(name=f"V_D = {SCE_VDD:g} V",R=R["hi"],info=dict(base,vapp=vapp_at(0.,SCE_VDD))),
+                dict(name=f"V_D = {SCE_VDL:g} V",R=R["lo"],
+                     info=dict(base,vapp=vapp_at(0.,SCE_VDL),pin=dict(color="#38bdf8",show=True,
+                                                                     when=time.strftime("%H:%M:%S"))))]
+        xa={f"{tag}_{k}":v for tag,c in cuts.items() for k,v in c.items()}
+        path=sce_cell_path(folder,arch,L,fine)
+        save_results(path,dev,states,sweeps,extra=dict(tool="short-channel grid",current=1,sce=meta,
+                                                         metrics=m,dt=dt),extra_arrays=xa,note=name)
+        out["path"]=path
+    return out
+
+def sce_load_cell(path):
+    """The panel dict of a saved grid cell (results file), or None."""
+    res=read_results(path); ex=res["extra"]
+    if ex.get("tool")!="short-channel grid": return None
+    xa=res["extra_arrays"]; cuts={}
+    for tag in ("lo","hi"):
+        cuts[tag]={k[len(tag)+1:]:v for k,v in xa.items() if k.startswith(tag+"_")}
+    curves={}
+    for sw in res["sweeps"]:
+        R=sw["R"]; tag="lo" if "pin" in sw["info"] else "hi"
+        I=np.asarray(R["I"]); curves[tag]=(np.asarray(R["V"]),np.abs(I[:,[k for k,c in enumerate(sw["info"]
+                                                         .get("labels") or []) if c=="Drain"] or [1]].sum(axis=1)))
+    meta=ex.get("sce") or {}
+    return dict(arch=meta.get("arch"),L=meta.get("L"),fine=meta.get("fine",False),name=meta.get("name",""),
+                metrics=ex.get("metrics") or {},sce=meta,cuts=cuts,curves=curves,dt=ex.get("dt"),path=path,
+                created=res.get("created",""),program=res.get("program","?"),
+                light=bool(res.get("light")) or any(st.get("state") is None for st in res["states"]),
+                nodes=(res.get("mesh") or {}).get("nodes"))
+
+# ── comparison grid (Analysis → Compare devices; GUI-independent: validate.py runs it) ──
+# A comparison is a table of devices, rows x columns.  Every cell is a whole
+# device file - structure, mesh, models, temperature and its own sweep (the
+# Sweep page) - put in from the editor or varied from another cell (a region's
+# doping or material, the temperature, the sweep's end).  Each cell is solved
+# the way the Sweep button does it and saved as a results file
+# (<comparison>_results/cell_<id>.npz): the first and the last converged
+# state, the I-V curve, the numbers (BV, R_on, V_th, SS, peak field) and a cut
+# through the device at up to CMP_STORE points of the sweep (maps of the
+# field, potential, carriers, doping and avalanche generation).
+CMP_FORMAT="semisim3d-comparison"; CMP_VERSION=1
+CMP_MAX=6                  # rows and columns at most
+CMP_STORE=9                # sweep points whose maps are kept (first ... last converged)
+CMP_QTY=[("E","electric field |E|","MV/cm"),("phi","potential φ","V"),("lgn","electron density log₁₀ n","cm⁻³"),
+         ("lgp","hole density log₁₀ p","cm⁻³"),("dop","net doping ±log₁₀(1+|N_D−N_A|)","cm⁻³"),
+         ("gen","avalanche generation log₁₀ G","cm⁻³s⁻¹")]
+CMP_VARY=[("doping","doping of a region (cm⁻³)"),("material","material of a region"),
+          ("allmat","material of every region of one material"),("T","temperature (K)"),
+          ("Ve","sweep end voltage (V)")]
+CMP_EXAMPLES=os.path.join(DATA_DIR,"comparisons")
+
+def cmp_new(rows=2,cols=2,title="New comparison"):
+    """An empty comparison (JSON-able dict)."""
+    return dict(format=CMP_FORMAT,version=CMP_VERSION,title=title,program=VERSION,
+                created=time.strftime("%Y-%m-%d %H:%M:%S"),rows=[f"row {i+1}" for i in range(int(rows))],
+                cols=[f"column {j+1}" for j in range(int(cols))],cells={},next_id=1,plane="auto",pos=0.5,
+                note="")
+def cmp_key(r,c): return f"{int(r)},{int(c)}"
+def cmp_rc(key):
+    r,c=str(key).split(","); return int(r),int(c)
+def cmp_device_hash(device):
+    """Fingerprint of a device file: results stay valid while it matches."""
+    import hashlib, json
+    return hashlib.sha256(json.dumps(device,sort_keys=True,default=str).encode()).hexdigest()[:16]
+def cmp_put(cmp,r,c,device,name):
+    """Put a device (device-file dict) into cell (r, c); returns the cell."""
+    if not (0<=r<len(cmp["rows"]) and 0<=c<len(cmp["cols"])): raise ValueError("no such cell")
+    if not isinstance(device,dict) or device.get("format")!="semisim3d-device": raise ValueError("not a device file")
+    old=cmp["cells"].get(cmp_key(r,c))
+    cid=old["id"] if old else f"c{int(cmp.get('next_id',1)):03d}"
+    if not old: cmp["next_id"]=int(cmp.get("next_id",1))+1
+    cell=dict(id=cid,name=str(name or device.get("name") or cid),device=_jsonable(copy.deepcopy(device)))
+    cmp["cells"][cmp_key(r,c)]=cell
+    return cell
+def cmp_check(cmp):
+    """Check (and tidy) a comparison dict; raises ValueError."""
+    if not isinstance(cmp,dict) or cmp.get("format")!=CMP_FORMAT: raise ValueError("not a SemiSim 3D comparison")
+    if int(cmp.get("version",0))>CMP_VERSION:
+        raise ValueError(f"made by a newer SemiSim 3D ({cmp.get('program')}): comparison version {cmp.get('version')}")
+    rows,cols=list(cmp.get("rows") or []),list(cmp.get("cols") or [])
+    if not (1<=len(rows)<=CMP_MAX and 1<=len(cols)<=CMP_MAX): raise ValueError(f"1 to {CMP_MAX} rows and columns")
+    cells={}; ids=set(); top=0
+    for k,cell in (cmp.get("cells") or {}).items():
+        r,c=cmp_rc(k)
+        if not (0<=r<len(rows) and 0<=c<len(cols)): continue
+        if not isinstance(cell,dict) or not isinstance(cell.get("device"),dict) or cell.get("id") in ids:
+            raise ValueError(f"cell {k} is damaged")
+        check_device_json(cell["device"]); ids.add(cell["id"]); cells[cmp_key(r,c)]=cell
+        try: top=max(top,int(str(cell["id"]).lstrip("c")))
+        except ValueError: pass
+    cmp.update(rows=[str(x) for x in rows],cols=[str(x) for x in cols],cells=cells,
+               next_id=max(int(cmp.get("next_id",1)),top+1))
+    cmp.setdefault("title","Comparison"); cmp.setdefault("plane","auto"); cmp.setdefault("pos",0.5)
+    return cmp
+def cmp_save(path,cmp):
+    import json
+    cmp=dict(cmp); cmp.pop("_path",None); cmp.pop("_bundled",None); cmp["program"]=VERSION
+    tmp=path+".part"
+    with open(tmp,"w",encoding="utf-8") as f: json.dump(_jsonable(cmp),f,indent=1)
+    os.replace(tmp,path)
+def cmp_load(path):
+    import json
+    try:
+        with open(path,encoding="utf-8") as f: d=json.load(f)
+    except (OSError,ValueError) as e: raise ValueError(f"cannot read {path} ({e})")
+    return cmp_check(d)
+def cmp_results_dir(path):
+    """Folder of a comparison's results files (next to its .json)."""
+    return os.path.splitext(os.path.abspath(path))[0]+"_results"
+def cmp_cell_path(folder,cell): return os.path.join(folder,f"cell_{cell['id']}.npz")
+def glob_files(folder,ext):
+    """Files of one extension in a folder (none if it does not exist)."""
+    try: return [os.path.join(folder,f) for f in os.listdir(folder) if f.lower().endswith(ext)]
+    except OSError: return []
+def cmp_resize(cmp,rows,cols):
+    """New table size (1 ... CMP_MAX); cells outside it are dropped."""
+    rows=max(1,min(CMP_MAX,int(rows))); cols=max(1,min(CMP_MAX,int(cols)))
+    R,Cc=list(cmp["rows"]),list(cmp["cols"])
+    cmp["rows"]=(R+[f"row {i+1}" for i in range(len(R),rows)])[:rows]
+    cmp["cols"]=(Cc+[f"column {j+1}" for j in range(len(Cc),cols)])[:cols]
+    cmp["cells"]={k:v for k,v in cmp["cells"].items() if cmp_rc(k)[0]<rows and cmp_rc(k)[1]<cols}
+def cmp_regions(device):
+    """[(index, text)] of a device's regions, for choosing what to vary."""
+    out=[]
+    for i,r in enumerate(device.get("regs") or []):
+        semi=r.get("mat") not in INSULATORS
+        out.append((i,f"{i+1}: {r.get('label') or r.get('mat')} ({r.get('mat')}"+
+                       (f", {r.get('dtype')} {float(r.get('doping',0)):.1e} cm⁻³)" if semi else ")")))
+    return out
+def cmp_vary(device,kind,target,value):
+    """A copy of a device file with one thing changed.  kind: 'doping'
+    (target: region index, value cm^-3), 'material' (region index, material),
+    'allmat' (target: a material - every region of it gets value), 'T' (K),
+    'Ve' (the sweep's end voltage)."""
+    d=copy.deepcopy(device); regs=d.get("regs") or []
+    if kind=="doping":
+        r=regs[int(target)]
+        if r.get("mat") in INSULATORS: raise ValueError(f"region {int(target)+1} is an insulator: no doping")
+        if not float(value)>0: raise ValueError("a doping must be > 0")
+        r["doping"]=float(value)
+    elif kind in ("material","allmat"):
+        if value not in MATS: raise ValueError(f"unknown material {value!r} (known: {', '.join(MATS)})")
+        hit=[r for i,r in enumerate(regs) if (i==int(target) if kind=="material" else r.get("mat")==target)]
+        if not hit: raise ValueError(f"no region of {target}" if kind=="allmat" else "no such region")
+        for r in hit:
+            if (r.get("mat") in INSULATORS)!=(value in INSULATORS):
+                raise ValueError(f"{r.get('mat')} → {value}: a semiconductor stays a semiconductor, an insulator an insulator")
+            r["mat"]=value
+    elif kind=="T":
+        if not 50.<=float(value)<=800.: raise ValueError("temperature 50 ... 800 K")
+        d.setdefault("solver",{})["T"]=float(value)
+    elif kind=="Ve":
+        d.setdefault("sweep",{})["Ve"]=float(value)
+    else: raise ValueError(f"unknown change {kind!r}")
+    return d
+def cmp_parse_values(kind,text):
+    """The values typed for a fill ('1e15, 1e16'; 'Si, 4H-SiC, GaN'; '300 400')
+    -> (values, header labels)."""
+    import re
+    parts=[p for p in re.split(r"[,;\s]+",str(text).strip()) if p]
+    if not parts: raise ValueError("type the values, separated by commas")
+    if len(parts)>CMP_MAX: raise ValueError(f"at most {CMP_MAX} values")
+    if kind in ("material","allmat"):
+        names={m.lower():m for m in MATS}; names.update({"sic":"4H-SiC","4hsic":"4H-SiC","4h-sic":"4H-SiC"})
+        vals=[]
+        for p in parts:
+            m=names.get(p.lower())
+            if m is None: raise ValueError(f"unknown material {p!r} (known: {', '.join(MATS)})")
+            vals.append(m)
+        return vals,vals
+    try: vals=[float(p) for p in parts]
+    except ValueError: raise ValueError("the values must be numbers (e.g. 1e15, 3e15, 1e16)")
+    if kind=="doping": return vals,[f"N = {v:.1e} cm⁻³".replace("e+","e") for v in vals]
+    if kind=="T": return vals,[f"T = {v:g} K" for v in vals]
+    return vals,[f"V_end = {v:g} V" for v in vals]
+def cmp_fill(cmp,r,c,direction,kind,target,values,labels=None,name_headers=True):
+    """Fill cells from cell (r, c): value k goes to the cell k steps to the
+    right (direction 'row') or below ('col'); the first replaces (r, c).
+    The table grows as needed (at most CMP_MAX).  Returns the cells made."""
+    src=cmp["cells"].get(cmp_key(r,c))
+    if src is None: raise ValueError("the starting cell is empty: put a device into it first")
+    n=len(values)
+    if direction=="row": need_r,need_c=len(cmp["rows"]),max(len(cmp["cols"]),c+n)
+    else: need_r,need_c=max(len(cmp["rows"]),r+n),len(cmp["cols"])
+    if need_r>CMP_MAX or need_c>CMP_MAX: raise ValueError(f"that needs more than {CMP_MAX} rows or columns")
+    devs=[cmp_vary(src["device"],kind,target,v) for v in values]       # all checked before anything changes
+    cmp_resize(cmp,need_r,need_c); base=str(src["name"]).split(" · ")[0]; out=[]
+    labels=labels or [str(v) for v in values]
+    for k,(dv,lab) in enumerate(zip(devs,labels)):
+        rr,cc=(r,c+k) if direction=="row" else (r+k,c)
+        out.append(cmp_put(cmp,rr,cc,dv,f"{base} · {lab}"))
+        if name_headers:
+            if direction=="row": cmp["cols"][cc]=lab
+            else: cmp["rows"][rr]=lab
+    return out
+def _dev_groups(device):
+    cons=[Con(**c) for c in device.get("cons") or []]
+    return [k for k,_ in con_groups(cons)]
+def cmp_copy_sweep(cmp,src_key):
+    """Copy a cell's sweep (terminal, range, points, BV knee) to every other
+    cell that has terminals of those names.  Returns (copied, skipped) names."""
+    sw=copy.deepcopy((cmp["cells"][src_key]["device"].get("sweep") or {}))
+    done,skip=[],[]
+    for k,cell in cmp["cells"].items():
+        if k==src_key: continue
+        names=_dev_groups(cell["device"])
+        if sw.get("tgt") not in names or (sw.get("flt") not in (None,"","(none)") and sw.get("flt") not in names):
+            skip.append(cell["name"]); continue
+        s=dict(sw)
+        if s.get("out") not in names: s["out"]="auto"
+        cell["device"]["sweep"]=s; done.append(cell["name"])
+    return done,skip
+
+def cmp_plane(t,plane="auto"):
+    """The plane of a cell's maps: 'xy', 'xz' or 'yz'; auto = across the axis
+    with the fewest nodes (the cross-section of a quasi-2-D device; z on a tie)."""
+    if plane in ("xy","xz","yz"): return plane
+    n={"x":int(t.get("Nx",1)),"y":int(t.get("Ny",1)),"z":int(t.get("Nz",1))}
+    normal=min(("z","y","x"),key=lambda a:n[a])
+    return {"x":"yz","y":"xz","z":"xy"}[normal]
+def cmp_cut(s,plane,pos=0.5,static=False):
+    """The maps of one solution (pull()) on a plane through the device: h, v
+    (nm, the plot's horizontal and vertical axes), E (|E|, MV/cm, from the
+    potential's gradient), phi, lgn, lgp, gen (log10 G avalanche); with
+    static also kind, dop (signed log doping) and Nnet."""
+    x,y,z=(np.asarray(s[k],float) for k in ("x","y","z"))
+    def at(c,f): return int(np.argmin(np.abs(c-(c[0]+f*(c[-1]-c[0]))))) if len(c)>1 else 0
+    if plane=="xy": k=at(z,pos); cut=lambda F: F[k,:,:]; h,v=x,y
+    elif plane=="xz": k=at(y,pos); cut=lambda F: F[:,k,:]; h,v=x,z
+    else: k=at(x,pos); cut=lambda F: F[:,:,k].T; h,v=z,y
+    phi=np.asarray(s["phi"],float); kind=np.rint(np.asarray(s["kind"],float))
+    g=[np.gradient(phi,c*1e-7,axis=a) if len(c)>1 else np.zeros_like(phi) for a,c in ((0,z),(1,y),(2,x))]
+    E=np.sqrt(g[0]**2+g[1]**2+g[2]**2)*1e-6
+    E=np.where(kind<=1,E,np.nan)                                   # no field inside metal
+    semi=kind==0
+    f32=lambda a: np.asarray(a,np.float32)
+    f16=lambda a: np.asarray(np.clip(a,-6e4,6e4),np.float16)     # maps for the eye: 3 digits, half the file
+    with np.errstate(all="ignore"):
+        G=np.nan_to_num(np.asarray(s.get("Gii",np.zeros_like(phi)),float))
+        out=dict(E=f16(cut(E)),phi=f16(cut(phi)),lgn=f16(cut(np.where(semi,np.log10(s["n"]),np.nan))),
+                 lgp=f16(cut(np.where(semi,np.log10(s["p"]),np.nan))),
+                 gen=f16(cut(np.where(semi&(G>0),np.log10(np.maximum(G,1e-300)),np.nan))))
+        if static:
+            Nn=np.asarray(s["Nnet"],float)
+            out.update(h=f32(h),v=f32(v),kind=cut(kind).astype(np.int8),Nnet=f32(cut(np.where(semi,Nn,np.nan))),
+                       dop=f32(cut(np.where(semi,np.sign(Nn)*np.log10(1.+np.abs(Nn)),np.nan))))
+    return out
+def cmp_peaks(s):
+    """(peak |E| in the semiconductor in MV/cm, its position (x, y, z) nm,
+    peak log10 G avalanche or None) of one solution."""
+    x,y,z=(np.asarray(s[k],float) for k in ("x","y","z"))
+    phi=np.asarray(s["phi"],float); semi=np.rint(np.asarray(s["kind"],float))==0
+    g=[np.gradient(phi,c*1e-7,axis=a) if len(c)>1 else np.zeros_like(phi) for a,c in ((0,z),(1,y),(2,x))]
+    E=np.where(semi,np.sqrt(g[0]**2+g[1]**2+g[2]**2)*1e-6,-1.)
+    i=int(np.argmax(E)); kz,ky,kx=np.unravel_index(i,E.shape)
+    G=np.nan_to_num(np.asarray(s.get("Gii",np.zeros_like(phi)),float))
+    gm=float(np.log10(G[semi].max())) if (semi.any() and G[semi].max()>0) else None
+    return float(E.flat[i]),[float(x[kx]),float(y[ky]),float(z[kz])],gm
+def cmp_metrics(R,info):
+    """The numbers of one cell's sweep (the I-V tab's rules): the observed
+    terminal, BV (impact ionisation on), V_th / SS / I_on / I_off of a
+    transfer curve, R_on,sp of an output curve, the last converged point."""
+    V=np.asarray(R["V"],float); cv=np.asarray(R["conv"],bool); I=np.asarray(R["I"],float); F=np.asarray(R["F"],float)
+    labels=info.get("labels") or []; bcs=info.get("bcs") or []; vapp=info.get("vapp") or []
+    groups=[(k,list(idx)) for k,idx in info["groups"]]; gd=dict(groups); A=info.get("A") or []
+    m=dict(npts=int(len(V)),conv=int(cv.sum()),kind="sweep",okey=None)
+    if not len(V) or I.ndim!=2: return m
+    gI={k:I[:,idx].sum(axis=1) for k,idx in groups}; gF={k:F[:,idx].sum(axis=1) for k,idx in groups}
+    gate={k:all(bcs[c]==2 for c in idx) if bcs else False for k,idx in groups}
+    gA={k:float(sum(A[c] for c in idx)) if A else 0. for k,idx in groups}
+    tkey,fkey,okey=info.get("tkey"),info.get("fkey"),info.get("okey")
+    cand=[k for k,_ in groups if not gate[k] and k!=fkey]
+    big=lambda k: float(np.nanmax(np.abs(gI[k]))) if len(gI[k]) else 0.
+    if okey in (None,"auto") or okey not in gI:
+        if fkey: okey=max([k for k in cand if k!=tkey] or cand or [tkey],key=big)
+        elif tkey in gI and not gate[tkey]: okey=tkey
+        else: okey=max(cand or [tkey],key=big)
+    m["okey"]=okey
+    Io=gI[okey]; Fo=gF[okey]; good=cv&(np.abs(Io)>=Fo); a=np.abs(Io)
+    if cv.any():
+        j=int(np.where(cv)[0][-1]); m.update(Vlast=float(V[j]),Ilast=float(Io[j]))
+        if gA.get(okey,0.)>0: m["Jlast"]=float(Io[j]/(gA[okey]*1e4))
+    L=info.get("L"); Afp=float(L[0])*float(L[2])*1e-14 if L else 0.
+    vk=(lambda k: float(np.mean([vapp[c] for c in gd[k]]))) if vapp else None
+    if gate.get(tkey) and not gate.get(okey):                       # transfer curve
+        m["kind"]="transfer"; okp=good&(a>0)
+        if okp.sum()>=3:
+            sw=subthreshold_swing(V[okp],a[okp],floor=Fo[okp])
+            if sw: m["SS"]=float(sw["SS"])
+            Vds=None
+            if vk is not None:
+                oth=[k for k in gd if not gate.get(k) and k not in (okey,tkey)]
+                if oth:
+                    vo=vk(okey); vs=[vk(k) for k in oth]; Vds=vo-min(vs) if vo>=min(vs) else vo-max(vs)
+            th=threshold_voltage(V[okp],a[okp],Vds)
+            if th: m["Vth"]=float(th["Vth"])
+            Ion,Ioff=float(a[okp][-1]),float(a[okp][0])
+            if abs(V[okp][0])>abs(V[okp][-1]): Ion,Ioff=Ioff,Ion
+            m.update(Ion=Ion,Ioff=Ioff)
+        return m
+    Aok=gA.get(okey,0.)*1e4
+    aval=bool(int(info.get("models") or 0)&M_II)
+    if tkey==okey and Aok>0 and np.max(np.abs(V))>=3.:
+        Ja=a/Aok
+        if aval:
+            bvv,how=avalanche_bv(V,Ja,cv,thr=float(info.get("bv") or 0.),floor=Fo/Aok)
+            if bvv is not None: m.update(BV=abs(float(bvv)),BV_how=how)
+            elif cv.any():
+                m["BV_above"]=float(np.max(np.abs(V[cv])))
+                # the sweep stopped at a voltage the solver cannot pass while the current is still below its
+                # resolution: in a wide-gap material there are almost no carriers to multiply, so the
+                # avalanche shows only as this stall (refine the sweep there to confirm)
+                last=int(np.where(cv)[0][-1]); fails=[k for k in range(last+1,len(V)) if not cv[k]]
+                sf=R.get("stop_fail",float("nan"))
+                if fails and sf==sf: m["BV_stall"]=float(np.max(np.abs(V[fails])))
+        m["kind"]="blocking"
+    gates=[k for k in gd if gate.get(k)]
+    if tkey==okey and gates and vk is not None and len(V)>=2:        # output curve with the gate on
+        src=[k for k in gd if k!=tkey and not gate.get(k)]
+        if src:
+            V0=float(np.mean([vk(k) for k in src])); Vgs=float(np.mean([vk(k) for k in gates]))-V0
+            span=float(np.nanmax(np.abs(V-V0)))
+            if abs(Vgs)>=0.1 and span>0 and float(np.nanmin(np.abs(V-V0)))<=0.2*span and np.max(a[cv] if cv.any() else [0])>0:
+                r=rdson_lin(V,Io,good,V0=V0)
+                if r is not None and r[0]>0 and np.isfinite(r[0]):
+                    m["Ron"]=float(r[0])
+                    if Afp>0: m["Ronsp"]=float(r[0]*Afp*1e3)
+                    if m["kind"]=="blocking" and "BV" not in m and m.get("Jlast",0.)!=0. and abs(m.get("Jlast",0.))>1.:
+                        m["kind"]="output"
+    if m["kind"]=="sweep" and tkey==okey: m["kind"]="output" if "Ron" in m else "sweep"
+    return m
+
+def cmp_run_cell(cell,folder=None,plane="auto",pos=0.5,job=None,nthreads=None):
+    """Solve one cell: set its device up, run its sweep (the Sweep page's
+    rules: max_fail 2 with impact ionisation), keep the maps at up to
+    CMP_STORE points and both end states, save the results file (folder
+    given).  Returns the panel dict (cmp_load_cell) or None when stopped."""
+    dev=cell["device"]; t,solver,models,T,graded=device_from_json(dev)
+    sw=dev.get("sweep") or {}
+    tic=time.time()
+    if nthreads: api_threads(int(nthreads))
+    setup_device(t,solver=solver,models=models,T=T,graded=graded)
+    cons=t["cons"]; nc=len(cons); groups=con_groups(cons)
+    tkey=sw.get("tgt"); tgt=group_of(cons,tkey) if tkey else []
+    if not tgt: raise ValueError(f"'{cell['name']}': its sweep has no swept terminal (Sweep page)")
+    fkey=sw.get("flt"); flt=group_of(cons,fkey) if fkey not in (None,"","(none)") else []
+    if set(flt)&set(tgt): raise ValueError(f"'{cell['name']}': the floating terminal is the swept one")
+    Vs,Ve,Np=float(sw.get("Vs",0.)),float(sw.get("Ve",1.)),max(1,min(2000,int(sw.get("N",11))))
+    vapp=[c.V for c in cons]; plane=cmp_plane(t,plane)
+    want=set(np.unique(np.round(np.linspace(0,Np-1,min(CMP_STORE,Np))).astype(int)).tolist())
+    keep={"static":None,"cuts":[],"first":None,"last":None,"lastcut":None,"lastpk":None}
+    def snap(rec,s):
+        va=list(vapp)
+        for c in tgt: va[c]=float(rec["V"])
+        for c in flt:
+            if rec.get("Vf") is not None and rec["Vf"]==rec["Vf"]: va[c]=float(rec["Vf"])
+        return dict(Vs=list(s["Vs"]),conv=True,vapp=va,flt=list(flt),Vx=rec.get("Vf"),state=get_state(),V=float(rec["V"]))
+    def on_point(k,rec):
+        if not rec["conv"]: return
+        s=pull()
+        if s is None: return
+        c=cmp_cut(s,plane,pos,static=keep["static"] is None)
+        if keep["static"] is None: keep["static"]={q:c.pop(q) for q in ("h","v","kind","Nnet","dop")}
+        st=snap(rec,s)
+        if keep["first"] is None: keep["first"]=st
+        keep["last"]=st; keep["lastcut"]=(float(rec["V"]),c); keep["lastpk"]=cmp_peaks(s)
+        if k in want and len(keep["cuts"])<CMP_STORE: keep["cuts"].append((float(rec["V"]),c))
+    R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=on_point,vapp=vapp,refine=True,max_fail=2 if models&M_II else 0)
+    if job is not None and job.stop: return None
+    if keep["last"] is None: raise ValueError(f"'{cell['name']}': no point of the sweep converged")
+    cuts=keep["cuts"]
+    if keep["lastcut"] is not None and (not cuts or cuts[-1][0]!=keep["lastcut"][0]):
+        if len(cuts)>=CMP_STORE: cuts=cuts[:CMP_STORE-1]
+        cuts.append(keep["lastcut"])
+    A=[api_conA(c) for c in range(nc)]
+    info=dict(tkey=tkey,fkey=fkey if flt else None,okey=sw.get("out") or "auto",bv=float(sw.get("bv",0.) or 0.),
+              wl=t.get("wl"),models=models,tname=cell["name"],labels=[c.label for c in cons],bcs=[c.bc for c in cons],
+              vapp=vapp,Vs=Vs,Ve=Ve,T=T,cap=None,L=[t["Lx"],t["Ly"],t["Lz"]],power=dev.get("power") or {},A=A)
+    m=cmp_metrics(R,dict(info,groups=groups))
+    if keep["lastpk"] is not None:
+        Em,Ep,gm=keep["lastpk"]; m.update(Emax=Em,Epos=Ep)
+        if gm is not None: m["Gmax"]=gm
+    dt=time.time()-tic; m["dt"]=dt
+    meta=dict(tool="comparison",current=1,cell=cell["id"],name=cell["name"],dhash=cmp_device_hash(dev),plane=plane,
+              pos=float(pos),points=[V for V,_ in cuts],metrics=m,dt=dt,tkey=tkey,okey=m.get("okey"),T=T,
+              models=models,sweep=dict(Vs=Vs,Ve=Ve,N=Np))
+    xa={f"s_{k}":v for k,v in keep["static"].items()}
+    for i,(_,c) in enumerate(cuts):
+        for q,v in c.items(): xa[f"p{i}_{q}"]=v
+    first,last=keep["first"],keep["last"]
+    states=[dict(name="first",label=f"first converged point, {tkey} = {first['V']:g} V",
+                 **{k:v for k,v in first.items() if k!="V"}),
+            dict(name="last",label=f"last converged point, {tkey} = {last['V']:g} V",
+                 **{k:v for k,v in last.items() if k!="V"})]
+    out=dict(id=cell["id"],name=cell["name"],dhash=meta["dhash"],metrics=m,plane=plane,points=meta["points"],
+             static=keep["static"],cuts=[c for _,c in cuts],R=R,info=info,groups=groups,dt=dt,path=None,
+             created=time.strftime("%Y-%m-%d %H:%M:%S"),program=VERSION,light=False,meta=meta)
+    if folder:
+        os.makedirs(folder,exist_ok=True)
+        path=cmp_cell_path(folder,cell)
+        save_results(path,dev,states,[dict(name=cell["name"],R=R,info=info)],extra=meta,extra_arrays=xa,
+                     note=cell["name"])
+        out["path"]=path
+    return out
+def cmp_load_cell(path):
+    """The panel dict of a saved comparison cell, or None if the file is not one."""
+    res=read_results(path); ex=res["extra"]
+    if ex.get("tool")!="comparison": return None
+    xa=res["extra_arrays"]; n=len(ex.get("points") or [])
+    static={k[2:]:v for k,v in xa.items() if k.startswith("s_")}
+    cuts=[{k[len(f"p{i}_"):]:v for k,v in xa.items() if k.startswith(f"p{i}_")} for i in range(n)]
+    sw=res["sweeps"][0] if res["sweeps"] else dict(R=dict(V=np.zeros(0),I=np.zeros((0,0)),F=np.zeros((0,0)),
+                                                         conv=np.zeros(0,bool)),info={})
+    cons=[Con(**c) for c in res["device"].get("cons") or []]
+    return dict(id=ex.get("cell"),name=ex.get("name",""),dhash=ex.get("dhash"),metrics=ex.get("metrics") or {},
+                plane=ex.get("plane","xy"),points=list(ex.get("points") or []),static=static,cuts=cuts,
+                R=sw["R"],info=sw["info"],groups=con_groups(cons),dt=ex.get("dt"),path=path,
+                created=res.get("created",""),program=res.get("program","?"),
+                light=bool(res.get("light")) or any(st.get("state") is None for st in res["states"]),meta=ex)
+
 # ── quasi-static capacitance (GUI-independent; the I-V tab and validate.py use these) ──
 def cap_terminals(cons,groups):
     """Terminal index of every contact (its net / group in `groups`)."""
@@ -4583,7 +5554,7 @@ import queue, json, copy, textwrap
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
-VERSION="0.2.5"
+VERSION="0.2.6"
 # the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
 SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
@@ -4683,7 +5654,7 @@ class Tip:
                 try: self.tw.tk.call("::tk::unsupported::MacWindowStyle","style",self.tw._w,"help","noActivates")
                 except tk.TclError: pass
             self.tw.wm_geometry(f"+{x}+{y}")
-            tk.Label(self.tw,text=self.text,bg="#16263b",fg="#e6f0ff",relief="solid",bd=1,
+            tk.Label(self.tw,text=self.text,bg=C["tipbg"],fg=C["tipfg"],relief="solid",bd=1,
                      justify="left",padx=7,pady=4,wraplength=420,font=self.font).pack()
         except Exception: self.tw=None
     def _hide(self,_=None):
@@ -4779,14 +5750,14 @@ def help_topics():
 
 Typical workflow for a new design: load the closest template, change regions and contacts, press Run, inspect the Bands/Current/Field tabs, then sweep.
 """),
-("Status and terms", """
+("Status and terms", f"""
 # Status and terms
-SemiSim 3D 0.2.5 is an early public version - a test version: it is still being tested, so read its results with care.
-- The physics is checked against textbook theory (`validate.py`, 276 checks), not yet against measurements of real devices.
+SemiSim 3D {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
+- The physics is checked against textbook theory (`validate.py`, 315 checks), not yet against measurements of real devices.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
-- macOS support, native Windows support (new in 0.2.5) and the WSL2 full-screen workaround are new and have been tried on few computers so far.
-- The format of saved device files may change between versions.
+- macOS support, native Windows support (new in 0.2.5), the WSL2 full-screen workaround and the light theme (new in 0.2.6) are new and have been tried on few computers so far.
+- The formats of saved device and results files may change between versions.
 - Problems and suggestions: https://github.com/kotmariusz/Semiconductor_devices_simulator/issues - say what you did, attach the saved device (File → Save device) and the output of `python3 semibuild.py --check` (Windows: `py semibuild.py --check`, and the log file %LOCALAPPDATA%\\SemiSim3D\\semisim.log).
 ## Licence
 SemiSim 3D is released under the MIT License (the LICENSE file in the SemiSim 3D folder): free to use, copy, change and share, for any purpose, as long as the copyright and licence notice stay with it. There is no warranty of any kind: whoever uses it is responsible for how they use its results.
@@ -5087,6 +6058,8 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - Refine the mesh where fields are high (increase Nx/Ny, keep `Graded mesh` on).
 - Increase `Gummel its/step` in the Solver page.
 - Very high injection (IGBT on-state far above rating) and floating high-voltage regions converge slowly. The status bar says so, and the last converged point is kept.
+- IGBT forward blocking (gate off, collector positive) does not converge yet: the n- base floats between two junctions with almost no current (the open-base case) and the Gummel iteration stalls below 1 V. Its on-state works, and so do the blocking sweeps of the VDMOS and the superjunction MOSFET; take an IGBT's blocking voltage from the same drift region in a diode or a MOSFET.
+- Breakdown sweeps: use steps small against the breakdown voltage (a few per cent of it); a coarse step can stop the sweep at a numerical failure that the BV rule takes for the runaway.
 ## Performance
 - Use all CPU cores (Solver page).
 - 2-D cross-sections: Nz = 3–6 nodes.
@@ -5096,6 +6069,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 ("Files and export", """
 # Files and export
 - File → Save device / Open device: the full editor state (regions, contacts, nets, sheets, defects, mesh, solver and sweep settings) as JSON.
+- File → Save results / Open results: the device together with its solution - so a long run (a fine mesh, a big comparison) is computed once and looked at later. The file (.npz) holds the device file, the solver state of every node (potential and both quasi-Fermi levels) with the contact voltages it solves, the last sweep and the pinned sweeps. Opening it rebuilds the mesh from the device and puts the solution back - every tab shows it, a Run continues from it, nothing is solved again (it takes seconds). The mesh must come out the same: results from a version whose mesher differs are refused with a message. Save results needs the solution the solver holds now, so it refuses after the device was edited (run again first). The file opens in Python too: numpy.load(path) (the arrays) - the description is the JSON in its 'results_json' entry. A light copy (the results that come with the program) has the curves and the grids' maps but no solver state: opening it solves that one state first.
 - File → Export solution CSV: every node's x, y, z, φ, n, p, Ec, Ev, J and mobility.
 - File → Export sweep CSV: the voltage, the floating-node voltage and the current and resolution floor of every terminal.
 - File → Export plot: the visible tab as PNG, PDF or SVG.
@@ -5104,6 +6078,51 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - `install.bat` (double-click; runs `install_win.py`): the same on native Windows - a private Python environment in `.venv`, the core (ready-made from a release zip, or built with MinGW-w64 gcc), a self-test and Start-menu and Desktop shortcuts. No administrator rights.
 - `semibuild.py`: builds the C core (python3 semibuild.py; --portable for any CPU of this kind; --cross CC -o semiconductor_core.dll builds a Windows core with a MinGW-w64 cross-compiler). main.py runs it by itself when the core is missing or out of date.
 - `semimesh.py`: the triangular-prism mesher; `semidefects.py`: the defect library and its mapping onto a mesh. Both must sit next to main.py.
+"""),
+("Short-channel effects", f"""
+# Short-channel effects: planar, FinFET and gate-all-around
+Analysis → Short-channel effects opens a 3×3 grid: rows are gate lengths ({", ".join(f"{L:g}" for L in SCE_L)} nm), columns the three ways to put a gate on silicon - a bulk planar FET (one gate on top), a tri-gate FinFET (an 8 nm fin, gate on three sides) and a gate-all-around nanowire (an 8 nm wire, gate on every side). The nine devices are the `SCE …` templates; they share the gate stack (0.5 nm SiO2 + 2.5 nm HfO2, EOT 0.94 nm), the abrupt n+ source/drain and V_DD = {SCE_VDD:g} V. ▶ Run missing solves each one gate-off at low and high V_D and sweeps its transfer curve at both (all nine take some minutes on two cores); every cell is saved as a results file in the grid's folder as soon as it is done, so the grid opens instantly next time. With `Fine mesh` the nine are solved on 2.5-3× the nodes into their own files (about four times as long).
+The grid computed for this release, on both meshes, comes with the program: with `Results that come with the program` on, it shows at once, and your own results take the place of any cell you compute. Click a panel to open that device in the main window (the files that come with the program are light copies: the cell's fields are solved first, seconds to minutes) or to compute it on this computer. On the fine mesh the verdicts are the same and SS changes by less than 0.5 %, DIBL by up to 6 % (planar 30 nm: 296 → 313 mV/V) - the grid is converged in its mesh.
+
+## What the grid shows
+- Depletion & potential: a vertical cut along the channel through its middle, gate off. Colour is the electron density, the white line the edge of the depletion regions, the thin lines equipotentials. Switch V_D between {SCE_VDL:g} and {SCE_VDD:g} V (or export the GIF): in a short planar device the drain's depletion region spreads under the gate and meets the source's below the surface, where the gate has least control - electrons leak there (punch-through).
+- Barrier along the channel: the lowest conduction-band edge of every cross-section, i.e. the barrier along the leakiest path. A high V_D lowers it - drain-induced barrier lowering (DIBL); each panel prints by how much.
+- Transfer curves: I_D(V_G) at both drain voltages with V_th (constant current 100 nA × W/L). The panel titles give the subthreshold swing SS and DIBL = (V_th,low − V_th,high)/ΔV_D; works = SS ≤ {SCE_SS_OK:g} mV/dec and DIBL ≤ {SCE_DIBL_OK:g} mV/V.
+
+## Why the planar device fails first, then the FinFET
+The source and drain are n+ regions whose potential reaches into the channel over a natural length λ. While the gate length L is many λ, the gate alone sets the barrier that keeps electrons in the source; once L is a few λ the drain's field reaches the source end of the channel, lowers the barrier and the gate loses control: V_th rolls off, DIBL grows, the subthreshold swing degrades and the off-current rises by decades.
+- Planar bulk: the gate sits on one side of a doped body. The body must be doped heavily (1e18) just to keep the source's and drain's depletion regions apart, and its gate-controlled depletion depth (~35 nm) plays the role of the silicon thickness: λ ≈ √(ε_Si/ε_ox · EOT · W_dep) ≈ {sce_lambda("planar"):.0f} nm (the single-gate natural length of Yan, Ourmazd and Lee 1992 with W_dep for the film thickness - an estimate). Part of the depletion charge under the gate belongs to the source and drain junctions (charge sharing), and with a high V_D the drain's share grows until the two depletion regions meet. Fine at 100 nm, failing at 30 nm.
+- FinFET: the 8 nm fin is fully depleted and held by the gate from both sidewalls (and the top) - a double gate with λ ≈ t_eff/π ≈ {sce_lambda("finfet"):.1f} nm, t_eff = t_Si + 2 (ε_Si/ε_ox) EOT. Fine at 30 nm; at 12 nm (L ≈ 3λ) the drain reaches the middle of the fin, the point furthest from the gates.
+- Gate all around: the same 8 nm of silicon with the gate on every side: λ ≈ d_eff/4.81 ≈ {sce_lambda("gaa"):.1f} nm (Oh, Monroe, Hergenrother 2000) - a third less, and enough for 12 nm.
+Yan, Ourmazd and Lee give L ≈ 5-10 λ as generally enough for reasonable subthreshold behaviour; the grid agrees: each column works down to about 4-7 λ and fails at about 3 λ.
+The trend - more gate around a thinner body, shorter λ, shorter usable channels - is why the industry went from planar transistors to FinFETs (~22 nm node) and then to gate-all-around nanosheets.
+
+Not modelled here: ballistic transport and source/drain tunnelling (important below ~10 nm), the subband quantisation of the wire beyond the MLDA density correction, and the halos, extensions and strain that real planar devices used to push their limit down; the on-currents are drift-diffusion estimates.
+"""),
+("Comparing devices", f"""
+# Comparing devices: your own grid
+Analysis → Compare devices opens a table of up to {CMP_MAX} × {CMP_MAX} devices that you fill yourself - the same kind of grid as the short-channel one, for any devices: doping variants of a power MOSFET, an IGBT next to VDMOS transistors, one structure in Si, 4H-SiC and GaN, the same device at several temperatures.
+## Filling the table
+- Every cell is a whole device: structure, mesh, physics models, temperature and its own sweep (the Sweep page). Set a device up in the main window (a template, your edits) together with its sweep, click a cell and press `Put the editor's device here`. For a blocking voltage: sweep the drain (collector, cathode) from 0 V to beyond the expected breakdown with the gate at 0 V, with impact ionisation on (Solver page).
+- `Fill a row / column…` makes variants of the selected cell: the doping of a region (e.g. 1e15, 3e15, 1e16 for a drift region), the material of a region, of every region of one material (Si, 4H-SiC, GaN), the temperature or the sweep's end voltage (a wide-gap device needs a longer sweep). The first value replaces the selected cell, the next ones go to its right (or below it), and the column (row) headers take the values.
+- `Same sweep for all` gives every cell the selected cell's sweep (cells without a terminal of that name keep their own).
+- `Load into the editor` puts a cell's device back into the main window to change it; store it back with `Put the editor's device here`. Click a header to rename it; right-click (or double-click) a cell for its menu. `+` / `−` add or remove rows and columns. `Save` writes the comparison (title, headers, every cell's device) as a .json file.
+## Running
+▶ Run missing solves every cell without up-to-date results (a cell changed after its run counts as missing) and saves each as soon as it is done, in the folder next to the .json (`<name>_results`): the table opens instantly next time, and a run can be stopped and continued - a long comparison can run overnight. A cell is solved as the Sweep button would; with impact ionisation on, its sweep stops after two points in a row fail to converge (breakdown).
+## What it shows
+- Maps: a cut through each device - across its thinnest direction, i.e. the cross-section of a quasi-2-D device - at one point of its sweep: the slider goes from the first to the last converged point, GIF… animates it. The electric field |E| (MV/cm), the potential, the electron and hole densities, the net doping or the avalanche generation; white lines are the depletion edges (carriers below half the doping), dashed lines the junctions, thin lines equipotentials. With `same colour scale` every cell is drawn on one scale - the fair comparison (4H-SiC and GaN hold about ten times the field of silicon).
+- I-V curves: each cell's observed current (density over its contact) along its sweep, with BV and V_th; `curves in one plot` overlays them.
+- The table: BV (avalanche breakdown, by the I-V tab's rules; "≈ … stall": the solver could not pass this voltage while the current was still below its resolution - in a wide-gap material at room temperature there are almost no carriers to multiply, so the avalanche shows only as this stall; refine the sweep there to confirm), the voltage reached and the current density there, R_on,sp of an output curve, V_th and SS of a transfer curve, the peak field in the semiconductor at the last converged point and the run time. CSV… saves it.
+- `Open this cell in the main window` opens its results file (the last converged point): every tab of the main window shows that device.
+## Examples
+Examples ▾ holds two ready-made comparisons, computed for this release (their results come with the program): the same p+n diode in Si, 4H-SiC and GaN at two drift dopings (BV 53 / 931 / 1022 V at 1e16 cm⁻³), and Si VDMOS cells with three drift dopings next to a superjunction MOSFET, blocking and conducting (BV 156 / 86 / 44 / 762 V, R_on,sp 70 / 2.9 / 0.76 / 17 mΩ·cm² - the trade-off of a plain drift region, broken by the superjunction). An example opens unsaved; Run asks where to save it first.
+IGBT forward blocking does not converge yet (see Limitations), and the `RW: SiC MOSFET 900V` template, built for the on-state, punches through its thin p-body at about 75 V in blocking.
+"""),
+("Themes and plot colours", """
+# Themes and plot colours
+- Options → Theme: Dark (the default) or Light. The switch happens at once - every open window, all plots and the plot toolbars take the new colours - and is kept for the next start (the settings file `.semisim3d.json` in your home folder).
+- Options → Plot colours…: the colour map of every kind of map (potential, carrier densities, band edges, quasi-Fermi levels, current, mobility, doping and charge, avalanche and tunnelling, traps, recombination, the Current tab, the comparison grid's field and the grids' carrier maps; any matplotlib map name can be typed), the palette of the curves (I-V, pins, the comparison overlay: SemiSim bright, colour-blind safe (Okabe-Ito), Tableau 10, Classic (matplotlib) or your own - click a colour to change it, add or remove colours), the band-edge colours, the short-channel grid's two V_D curves and the colour of every material (n-type / p-type) in the structure views.
+- Every change is drawn at once and kept. The theme sets the defaults (the light theme uses darker curves and band edges); your choices override them in both themes. `Reset all to the theme's colours` goes back to the defaults.
 """),
 ("Keyboard shortcuts", "# Keyboard shortcuts\n"+"\n".join(
     f"  {k.replace('{MOD}',MOD):<14}{v}" for k,v in [
@@ -5289,13 +6308,15 @@ class App(tk.Tk):
 
     def __init__(self):
         super().__init__()
+        self.cfg=self._load_settings()
+        apply_theme(self.cfg.get("theme","Dark"))                 # palette before any widget takes a colour
+        apply_plot_colors(self.cfg.get("plot_colors") or {}); self._pin_palette()
         self.title(f"SemiSim 3D {VERSION} — drift-diffusion device simulator")
         self.configure(bg=C["bg"])
         try:                                    # window / taskbar / Dock icon
             ic=os.path.join(os.path.dirname(os.path.abspath(__file__)),"docs","icon.png")
             if os.path.isfile(ic): self._icon=tk.PhotoImage(file=ic); self.iconphoto(True,self._icon)
         except Exception: pass
-        self.cfg=self._load_settings()
         sw,sh=self.winfo_screenwidth(),self.winfo_screenheight()
         W=min(1680,max(800,sw-40)); H=min(1020,max(560,sh-90))
         geo=self.cfg.get("geometry")
@@ -5454,13 +6475,7 @@ class App(tk.Tk):
         self.txt_scale=tk.DoubleVar(value=sc if sc in self.TEXT_SCALES else 1.0)
         # defaults for widgets that do not set their own colours (the
         # matplotlib toolbars pick light icons on a dark button background)
-        opts=[("*Label.background","#020609"),("*Label.foreground","#9fb3c8")]
-        if not _aqua(self):
-            # (macOS draws these natively in light colours: light icons would vanish)
-            opts+=[("*Button.background","#0b1422"),("*Button.foreground","#c9d8ec"),
-                   ("*Button.activeBackground","#182436"),("*Checkbutton.background","#0b1422"),
-                   ("*Checkbutton.foreground","#c9d8ec"),("*Checkbutton.selectColor","#182436")]
-        for k,v in opts: self.option_add(k,v,"widgetDefault")
+        self._option_defaults()
         self._win_init(); _mac_no_app_nap()
         self._fonts(); self._style(); self._build_ui(); self._bind_keys()
         self._apply_text_scale(redraw=False)
@@ -5494,9 +6509,253 @@ class App(tk.Tk):
                    arrows2d=self._arrow_n()[0],arrows3d=self._arrow_n()[1],
                    cur_thr=self.cur_thr.get(),flowlines=bool(self.cur_lines.get()),nlines=self._nlines(),
                    jlog=bool(self.cur_log.get()),particles=self._nparticles(),aspeed=float(self.cur_spd.get()),
-                   anim3d=bool(self.cur_anim3.get()))
-            with open(SETTINGS_FILE,"w",encoding="utf-8") as f: json.dump(d,f)
+                   anim3d=bool(self.cur_anim3.get()),theme=THEME_NOW[0],plot_colors=_jsonable(PLOT_USER))
+            self._settings_put(**d)
         except Exception: pass
+    def _settings_put(self,**kw):
+        """Update keys of the settings file (the others are kept)."""
+        try:
+            st=self._load_settings(); st.update(kw)
+            tmp=SETTINGS_FILE+".part"
+            with open(tmp,"w",encoding="utf-8") as f: json.dump(st,f)
+            os.replace(tmp,SETTINGS_FILE)
+        except Exception: pass
+
+    # ─── theme and plot colours (Options menu) ─────────────────
+    PIN_DEFAULT=["#f472b6","#38bdf8","#facc15","#a78bfa","#fb923c","#4ade80","#f87171","#22d3ee"]
+    def _pin_palette(self):
+        """Colours of new pins: the classic set on the dark theme, else the curve palette."""
+        cols=self.PIN_DEFAULT if (THEME_NOW[0]=="Dark" and not PLOT_USER.get("lines")) else TCOLS[1:]+TCOLS[:1]
+        App.PIN_COLS[:]=list(cols)
+    def _option_defaults(self):
+        """Colours of widgets that set none themselves (the matplotlib toolbars
+        pick light or dark icons for their button background)."""
+        opts=[("*Label.background",C["deep"]),("*Label.foreground",C["dimtext"])]
+        if not _aqua(self):
+            # (macOS draws these natively in light colours: light icons would vanish)
+            opts+=[("*Button.background",C["panel"]),("*Button.foreground",C["btnfg"]),
+                   ("*Button.activeBackground",C["border"]),("*Checkbutton.background",C["panel"]),
+                   ("*Checkbutton.foreground",C["btnfg"]),("*Checkbutton.selectColor",C["border"])]
+        for k,v in opts: self.option_add(k,v,"widgetDefault")
+    _COLOUR_OPTS=("background","foreground","activebackground","activeforeground","highlightbackground",
+                  "highlightcolor","insertbackground","selectbackground","selectforeground","selectcolor",
+                  "troughcolor","disabledforeground","disabledbackground","readonlybackground")
+    def _recolour(self,w,mp):
+        """Give widget w and everything inside it the new theme: every colour
+        option holding an old theme colour gets the new one (mp: old -> new)."""
+        for o in self._COLOUR_OPTS:
+            try: v=str(w.cget(o)).lower()
+            except Exception: continue
+            if v in mp:
+                try: w.configure(**{o:mp[v]})
+                except Exception: pass
+        if getattr(w,"_autofg",False):
+            try: w.configure(fg=text_on(w.cget("bg")),activeforeground=text_on(w.cget("activebackground")))
+            except Exception: pass
+        if isinstance(w,tk.Text):
+            try:
+                for tag in w.tag_names():
+                    for o in ("foreground","background"):
+                        v=str(w.tag_cget(tag,o)).lower()
+                        if v in mp: w.tag_configure(tag,**{o:mp[v]})
+                tags=w.tag_names()
+                if "code" in tags: w.tag_configure("code",foreground=C["code"])
+                if "pre" in tags: w.tag_configure("pre",foreground=C["pre"])
+                if "hit" in tags: w.tag_configure("hit",background=C["hitbg"],foreground=C["hitfg"])
+            except Exception: pass
+        elif isinstance(w,tk.Canvas):
+            try:
+                for it in w.find_all():
+                    for o in ("fill","outline"):
+                        try: v=str(w.itemcget(it,o)).lower()
+                        except Exception: continue
+                        if v in mp: w.itemconfigure(it,**{o:mp[v]})
+            except Exception: pass
+        elif isinstance(w,tk.Menu):
+            try:
+                end=w.index("end")
+                for i in range(0 if end is None else end+1):
+                    for o in ("background","foreground","activebackground","activeforeground","selectcolor"):
+                        try: v=str(w.entrycget(i,o)).lower()
+                        except Exception: continue
+                        if v in mp: w.entryconfigure(i,**{o:mp[v]})
+            except Exception: pass
+        for ch in w.winfo_children(): self._recolour(ch,mp)
+    def _set_theme(self,name):
+        """Switch the theme now: the palette, the themed widgets, every open
+        window's colours, the matplotlib toolbars' icons and all plots."""
+        if name not in THEMES: return
+        if hasattr(self,"theme_var"): self.theme_var.set(name)
+        if name==THEME_NOW[0]: return
+        old=apply_theme(name); self._pin_palette()
+        mp={}
+        for k in CHROME_KEYS:
+            a=str(old.get(k,"")).lower()
+            if a and a!=C[k].lower(): mp[a]=C[k]
+        self._style(); self._option_defaults()
+        for st in list(getattr(self,"_chk_styles",())):        # themed check buttons with their own text colour
+            try:
+                fg="#"+st.split(".")[0][1:]; fg=mp.get(fg.lower(),fg)
+                s=ttk.Style(self); s.configure(st,foreground=fg,background=C["panel"])
+                s.map(st,foreground=[("disabled",C["sub"]),("active",fg)],background=[("active",C["panel"])])
+            except Exception: pass
+        self._recolour(self,mp)
+        for tb in list(_TOOLBARS):
+            try:
+                for b in tb._buttons.values(): tb._set_image_for_button(b)
+            except Exception: pass
+        self._refigure()
+        self._settings_put(theme=name)
+        self.sv.set(f"Theme: {name}")
+    def _refigure(self):
+        """Redraw every plot in the present palette and plot colours."""
+        for f in list(getattr(self,"_figs",[]))+[getattr(self,"_sce_fig",None),getattr(self,"_cmp_fig",None)]:
+            if f is not None:
+                try: f.set_facecolor(C["bg"])
+                except Exception: pass
+        try: self._ddev()
+        except Exception: pass
+        if self.sol is None:
+            try: self._clear_solution_plots()
+            except Exception: pass
+        else:
+            for fn in (self._plot_band,self._plot_curr,self._plot_fi,self._upd_slice):
+                try: fn()
+                except Exception: pass
+        try:
+            if self.ivd is not None or self.pins: self._plot_iv()
+            else: self._placeholder(self.fiv,self.cviv,"No sweep yet - set it up in the Sweep page and press ↔ Sweep (F6)")
+        except Exception: pass
+        for fn in ("_sce_draw","_cmp_draw"):
+            try: getattr(self,fn)()
+            except Exception: pass
+    def _plot_colours_win(self):
+        """Options → Plot colours: colour maps, the curve palette, band edges,
+        the short-channel grid's curves and the materials; changes show at once."""
+        top=getattr(self,"_pc_top",None)
+        if top is not None and top.winfo_exists():
+            top.deiconify(); top.lift(); return
+        top=tk.Toplevel(self); top.title("Plot colours"); top.configure(bg=C["panel"]); top.transient(self)
+        self._pc_top=top
+        try:
+            top.geometry(f"640x{min(820,int(self.winfo_screenheight()*0.85))}+{self.winfo_rootx()+80}+{self.winfo_rooty()+40}")
+        except Exception: pass
+        bf=tk.Frame(top,bg=C["panel"]); bf.pack(side=tk.BOTTOM,fill=tk.X,padx=8,pady=6)
+        self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
+        self._btn(bf,"Reset all to the theme's colours",self._pc_reset,bg=C["border"]).pack(side=tk.LEFT,padx=3)
+        sf=ScrollFrame(top,bg=C["panel"]); sf.pack(fill=tk.BOTH,expand=True); Pn=sf.inner
+        tk.Label(Pn,text="Every change is drawn at once and kept for the next start (the settings file). "
+                         "The theme (Options → Theme) sets the defaults; what you choose here overrides them.",
+                 bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",anchor="w",wraplength=580
+                 ).pack(fill=tk.X,padx=10,pady=(8,2))
+        # colour maps
+        fr=self._sec(Pn,"Colour maps"); g=tk.Frame(fr,bg=C["panel"]); g.pack(fill=tk.X,padx=4,pady=4)
+        self._pc_cm={}; self._pc_strips={}
+        for i,(k,lab,d) in enumerate(CMAP_KEYS):
+            tk.Label(g,text=lab,bg=C["panel"],fg=C["text"],font=self.F["ui"]).grid(row=i,column=0,sticky="w",padx=(4,6),pady=1)
+            v=tk.StringVar(value=cmap_for(k)); self._pc_cm[k]=v
+            cb=ttk.Combobox(g,textvariable=v,values=CMAP_CHOICES,width=13,font=self.F["ui"])
+            cb.grid(row=i,column=1,padx=2,pady=1)
+            for ev in ("<<ComboboxSelected>>","<Return>","<FocusOut>"): cb.bind(ev,lambda e,k=k:self._pc_set_cmap(k))
+            cv=tk.Canvas(g,width=150,height=14,highlightthickness=0,bd=0,bg=C["panel"]); cv.grid(row=i,column=2,padx=6)
+            self._pc_strips[k]=cv; self._pc_strip(cv,v.get())
+        # curves
+        fr=self._sec(Pn,"Curves: I-V, pins, comparison overlays")
+        r=tk.Frame(fr,bg=C["panel"]); r.pack(fill=tk.X,padx=4,pady=(4,2))
+        tk.Label(r,text="Palette",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=4)
+        ln=PLOT_USER.get("lines")
+        self._pc_pal=tk.StringVar(value="Custom" if isinstance(ln,list) else (ln if ln in LINE_PALETTES else
+                                                                                   "(theme default)"))
+        cb=ttk.Combobox(r,textvariable=self._pc_pal,values=["(theme default)"]+list(LINE_PALETTES)+["Custom"],
+                        state="readonly",width=30,font=self.F["ui"]); cb.pack(side=tk.LEFT,padx=4)
+        cb.bind("<<ComboboxSelected>>",lambda e:self._pc_set_palette())
+        self._pc_sw=tk.Frame(fr,bg=C["panel"]); self._pc_sw.pack(fill=tk.X,padx=8,pady=(2,2))
+        r=tk.Frame(fr,bg=C["panel"]); r.pack(fill=tk.X,padx=4,pady=(0,4))
+        self._btn(r,"+ colour",lambda:self._pc_line_add(1),bg=C["border"]).pack(side=tk.LEFT,padx=3)
+        self._btn(r,"− last colour",lambda:self._pc_line_add(-1),bg=C["border"]).pack(side=tk.LEFT,padx=3)
+        tk.Label(r,text="click a colour to change it",bg=C["panel"],fg=C["sub"],font=self.F["small"]).pack(side=tk.LEFT,padx=6)
+        self._pc_lines_fill()
+        # band edges and the grid's curves
+        fr=self._sec(Pn,"Band diagram and the short-channel grid")
+        g=tk.Frame(fr,bg=C["panel"]); g.pack(fill=tk.X,padx=4,pady=4)
+        items=[("bands","Ec","E_c"),("bands","Ev","E_v"),("bands","Efn","E_Fn"),("bands","Efp","E_Fp"),
+               ("sce","lo",f"V_D = {SCE_VDL:g} V"),("sce","hi",f"V_D = {SCE_VDD:g} V")]
+        for i,(grp,k,lab) in enumerate(items):
+            col=C[k] if grp=="bands" else SCE_LINE[k]
+            tk.Label(g,text=lab,bg=C["panel"],fg=C["text"],font=self.F["ui"]).grid(row=i//3,column=2*(i%3),sticky="e",padx=(8,3),pady=2)
+            self._pc_swatch(g,col,lambda c,grp=grp,k=k:self._pc_set(grp,k,c)).grid(row=i//3,column=2*(i%3)+1,sticky="w",pady=2)
+        # materials
+        fr=self._sec(Pn,"Materials in the structure views (n-type / p-type)")
+        g=tk.Frame(fr,bg=C["panel"]); g.pack(fill=tk.X,padx=4,pady=4)
+        for i,m in enumerate(MATS):
+            rr,cc=divmod(i,2)
+            tk.Label(g,text=m,bg=C["panel"],fg=C["text"],font=self.F["ui"]).grid(row=rr,column=3*cc,sticky="e",padx=(10,3),pady=1)
+            two=m not in INSULATORS
+            for j in range(2 if two else 1):
+                self._pc_swatch(g,MCOLS[m][j],lambda c,m=m,j=j,two=two:self._pc_set_mat(m,j,c,two)
+                                ).grid(row=rr,column=3*cc+1+j,sticky="w",padx=1,pady=1)
+    def _pc_swatch(self,parent,col,on_pick):
+        b=tk.Label(parent,text="    ",bg=col,relief="solid",bd=1,cursor="hand2",width=4)
+        def pick(_=None):
+            from tkinter import colorchooser
+            try: rgb,hx=colorchooser.askcolor(color=b.cget("bg"),parent=self._pc_top,title="Choose a colour")
+            except Exception: return
+            if hx:
+                b.configure(bg=hx); on_pick(hx)
+        b.bind("<Button-1>",pick)
+        return b
+    def _pc_strip(self,cv,name):
+        import matplotlib
+        from matplotlib.colors import to_hex
+        cv.delete("all")
+        try: cm=matplotlib.colormaps[name]
+        except Exception:
+            cv.create_text(75,7,text="unknown map",fill=C["red"],font=self.F["small"]); return
+        n=50; w=150/n
+        for i in range(n):
+            cv.create_rectangle(i*w,0,(i+1)*w+1,14,fill=to_hex(cm(i/(n-1))),outline="")
+    def _pc_apply(self):
+        apply_plot_colors(); self._pin_palette()
+        self._settings_put(plot_colors=_jsonable(PLOT_USER))
+        self._debounce("_pc_redraw_id",self._refigure,150)
+    def _pc_set_cmap(self,k):
+        import matplotlib
+        v=self._pc_cm[k].get().strip()
+        try: matplotlib.colormaps[v]
+        except Exception:
+            self._pc_strip(self._pc_strips[k],v); return
+        cm=dict(PLOT_USER.get("cmaps") or {})
+        if v==CMAP_DEFAULT[k]: cm.pop(k,None)
+        else: cm[k]=v
+        PLOT_USER["cmaps"]=cm; self._pc_strip(self._pc_strips[k],v); self._pc_apply()
+    def _pc_lines_fill(self):
+        for w in self._pc_sw.winfo_children(): w.destroy()
+        for i,c in enumerate(TCOLS):
+            self._pc_swatch(self._pc_sw,c,lambda hx,i=i:self._pc_line_set(i,hx)).grid(row=i//10,column=i%10,padx=2,pady=2)
+    def _pc_set_palette(self):
+        v=self._pc_pal.get()
+        if v=="(theme default)": PLOT_USER.pop("lines",None)
+        elif v in LINE_PALETTES: PLOT_USER["lines"]=v
+        else: PLOT_USER["lines"]=list(TCOLS)
+        self._pc_apply(); self._pc_lines_fill()
+    def _pc_line_set(self,i,hx):
+        cols=list(TCOLS); cols[i]=hx; PLOT_USER["lines"]=cols; self._pc_pal.set("Custom"); self._pc_apply()
+    def _pc_line_add(self,d):
+        cols=list(TCOLS)
+        if d>0: cols.append(cols[len(cols)%len(cols)] if cols else "#888888")
+        elif len(cols)>2: cols.pop()
+        PLOT_USER["lines"]=cols; self._pc_pal.set("Custom"); self._pc_apply(); self._pc_lines_fill()
+    def _pc_set(self,grp,k,hx):
+        d=dict(PLOT_USER.get(grp) or {}); d[k]=hx; PLOT_USER[grp]=d; self._pc_apply()
+    def _pc_set_mat(self,m,j,hx,two):
+        d=dict(PLOT_USER.get("materials") or {}); cur=list(MCOLS[m])
+        if two: cur[j]=hx
+        else: cur=[hx,hx]
+        d[m]=cur; PLOT_USER["materials"]=d; self._pc_apply()
+    def _pc_reset(self):
+        PLOT_USER.clear(); self._pc_apply()
+        top=self._pc_top; top.destroy(); self.after(50,self._plot_colours_win)
+
     def _quit(self):
         if self.busy and self.job is not None: self.job.request_stop()
         self._save_settings(); self.destroy()
@@ -5655,7 +6914,8 @@ class App(tk.Tk):
         try: s.theme_use("clam")
         except Exception: pass
         bg,pn,bd,tx,sub,ac=C["bg"],C["panel"],C["border"],C["text"],C["sub"],C["accent"]
-        s.configure(".",background=pn,foreground=tx,fieldbackground="#07111e",bordercolor=bd,
+        fl=C["field"]
+        s.configure(".",background=pn,foreground=tx,fieldbackground=fl,bordercolor=bd,
                     darkcolor=pn,lightcolor=pn,troughcolor=bg,font=self.F["ui"])
         s.configure("TFrame",background=pn)
         s.configure("TLabel",background=pn,foreground=tx,font=self.F["ui"])
@@ -5663,23 +6923,23 @@ class App(tk.Tk):
         s.configure("TNotebook.Tab",background=pn,foreground=sub,padding=[10,4],font=self.F["tab"])
         s.map("TNotebook.Tab",background=[("selected",bg)],foreground=[("selected",ac)])
         s.configure("Drawer.TNotebook",background=pn)
-        s.configure("Treeview",background="#07111e",foreground=tx,fieldbackground="#07111e",font=self.F["monos"])
-        s.map("Treeview",background=[("selected","#123a5c")],foreground=[("selected","#ffffff")])
+        s.configure("Treeview",background=fl,foreground=tx,fieldbackground=fl,font=self.F["monos"])
+        s.map("Treeview",background=[("selected",C["select"])],foreground=[("selected",C["selfg"])])
         s.configure("Treeview.Heading",background=pn,foreground=ac,font=self.F["small"],relief="flat")
         s.map("Treeview.Heading",background=[("active",bd)])
         s.configure("TProgressbar",background=ac,troughcolor=bg,bordercolor=bd,lightcolor=ac,darkcolor=ac)
         s.configure("TScale",background=pn,troughcolor=bd)
         for st in ("TCheckbutton","TRadiobutton"):
-            s.configure(st,background=pn,foreground=tx,font=self.F["ui"],indicatorbackground="#07111e",
+            s.configure(st,background=pn,foreground=tx,font=self.F["ui"],indicatorbackground=fl,
                         indicatorforeground=ac,upperbordercolor=sub,lowerbordercolor=sub)
             s.map(st,background=[("active",pn)],foreground=[("disabled",sub)],
-                  indicatorbackground=[("pressed",bd),("disabled",pn),("!disabled","#07111e")],
+                  indicatorbackground=[("pressed",bd),("disabled",pn),("!disabled",fl)],
                   indicatorforeground=[("disabled",sub),("!disabled",ac)])
-        s.configure("TCombobox",fieldbackground="#07111e",background=pn,foreground=tx,arrowcolor=tx,
-                    selectbackground="#07111e",selectforeground=tx)
-        s.map("TCombobox",fieldbackground=[("readonly","#07111e")],foreground=[("readonly",tx)],
-              selectbackground=[("readonly","#07111e")],selectforeground=[("readonly",tx)])
-        s.configure("TSpinbox",fieldbackground="#07111e",foreground=tx,arrowcolor=tx,background=pn)
+        s.configure("TCombobox",fieldbackground=fl,background=pn,foreground=tx,arrowcolor=tx,
+                    selectbackground=fl,selectforeground=tx)
+        s.map("TCombobox",fieldbackground=[("readonly",fl)],foreground=[("readonly",tx)],
+              selectbackground=[("readonly",fl)],selectforeground=[("readonly",tx)])
+        s.configure("TSpinbox",fieldbackground=fl,foreground=tx,arrowcolor=tx,background=pn)
         s.configure("TScrollbar",background=pn,troughcolor=bg,bordercolor=bd,arrowcolor=sub,
                     lightcolor=pn,darkcolor=pn)
         s.map("TScrollbar",background=[("active",bd)])
@@ -5688,7 +6948,7 @@ class App(tk.Tk):
         s.configure("TMenubutton",background=pn,foreground=tx,font=self.F["uib"],padding=[8,3])
         s.map("TMenubutton",background=[("active",bd)])
         s.configure("TSeparator",background=bd)
-        self.option_add("*TCombobox*Listbox.background","#07111e")
+        self.option_add("*TCombobox*Listbox.background",fl)
         self.option_add("*TCombobox*Listbox.foreground",tx)
         self.option_add("*TCombobox*Listbox.selectBackground",ac)
         self.option_add("*TCombobox*Listbox.font",self.F["ui"])
@@ -5740,7 +7000,7 @@ class App(tk.Tk):
         l=tk.Label(p,text=t,bg=C["panel"],fg=fg or C["sub"],font=self.F["ui"])
         l.grid(row=r,column=c,sticky="w",padx=(4,2),pady=2,**kw); return l
     def _E(self,p,v,r,c,w=8,**kw):
-        e=tk.Entry(p,textvariable=v,bg="#07111e",fg=C["text"],insertbackground=C["text"],relief="flat",
+        e=tk.Entry(p,textvariable=v,bg=C["field"],fg=C["text"],insertbackground=C["text"],relief="flat",
                    font=self.F["mono"],width=w,highlightbackground=C["border"],highlightcolor=C["accent"],
                    highlightthickness=1)
         e.grid(row=r,column=c,padx=2,pady=2,sticky="w",**kw); return e
@@ -5757,12 +7017,17 @@ class App(tk.Tk):
     def _CB(self,p,v,opts,r,c,w=10,**kw):
         cb=ttk.Combobox(p,textvariable=v,values=list(opts),state="readonly",width=w,font=self.F["ui"])
         cb.grid(row=r,column=c,padx=2,pady=2,sticky="w",**kw); return cb
-    def _btn(self,p,t,cmd,bg=None,fg="white",**kw):
+    def _btn(self,p,t,cmd,bg=None,fg=None,**kw):
+        """A push button; without fg its text is white or dark, whichever reads
+        better on bg (and stays so when the theme changes)."""
         fn=kw.pop("font",self.F["ui"])
         cls=FlatButton if FLAT_BUTTONS else tk.Button
-        return cls(p,text=t,command=cmd,bg=bg or C["accent"],fg=fg,activebackground=C["border"],
-                   activeforeground="white",relief="flat",cursor="hand2",font=fn,padx=8,pady=3,
-                   disabledforeground="#6b7c90",**kw)
+        bg=bg or C["accent"]
+        b=cls(p,text=t,command=cmd,bg=bg,fg=fg or text_on(bg),activebackground=C["border"],
+              activeforeground=text_on(C["border"]),relief="flat",cursor="hand2",font=fn,padx=8,pady=3,
+              disabledforeground=C["disabled"],**kw)
+        b._autofg=fg is None
+        return b
     def _hint(self,p,t,**kw):
         """Wrapped help text inside an editor page.  The wrap width follows
         the VISIBLE drawer width (wrapping to the label's own width would let
@@ -5817,13 +7082,13 @@ class App(tk.Tk):
     def _build_ui(self):
         self._menus()
         self._toolbar()
-        sb=tk.Frame(self,bg="#020508"); sb.pack(fill=tk.X,side=tk.BOTTOM)
+        sb=tk.Frame(self,bg=C["status"]); sb.pack(fill=tk.X,side=tk.BOTTOM)
         self.sv=tk.StringVar(value="Ready")
-        self.sv_lbl=tk.Label(sb,textvariable=self.sv,bg="#020508",fg=C["sub"],font=self.F["small"],
+        self.sv_lbl=tk.Label(sb,textvariable=self.sv,bg=C["status"],fg=C["sub"],font=self.F["small"],
                              anchor="w",padx=8)
         self.sv_lbl.pack(side=tk.LEFT,fill=tk.X,expand=True)
         self.cv2=tk.StringVar(value="")
-        tk.Label(sb,textvariable=self.cv2,bg="#020508",fg=C["green"],font=self.F["small"],padx=8).pack(side=tk.RIGHT)
+        tk.Label(sb,textvariable=self.cv2,bg=C["status"],fg=C["green"],font=self.F["small"],padx=8).pack(side=tk.RIGHT)
         self.pw=ttk.PanedWindow(self,orient=tk.HORIZONTAL)
         self.pw.pack(fill=tk.BOTH,expand=True,padx=2,pady=(0,2))
         self.drawer=tk.Frame(self.pw,bg=C["panel"],width=440)
@@ -5869,6 +7134,9 @@ class App(tk.Tk):
         fm.add_command(label="Open device…",accelerator=f"{MOD}+O",command=A("open",self._open_device))
         fm.add_command(label="Save device as…",accelerator=f"{MOD}+S",command=A("save",self._save_device))
         fm.add_separator()
+        fm.add_command(label="Open results…",command=self._open_results)
+        fm.add_command(label="Save results as…",command=self._save_results)
+        fm.add_separator()
         fm.add_command(label="Export solution CSV…",command=self._xcsv)
         fm.add_command(label="Export sweep CSV…",command=self._xiv_csv)
         fm.add_command(label="Export visible plot…",command=self._xplt)
@@ -5888,6 +7156,9 @@ class App(tk.Tk):
         an=tk.Menu(mb,**mkw)
         an.add_command(label="Capacitances at this bias…",command=self._cap_here)
         an.add_command(label="On-resistance by region…",command=self._ron_here)
+        an.add_separator()
+        an.add_command(label="Short-channel effects: planar, FinFET, GAA…",command=self._sce_win)
+        an.add_command(label="Compare devices (your own grid)…",command=self._cmp_win)
         mb.add_cascade(label="Analysis",menu=an)
         vm=tk.Menu(mb,**mkw)
         vm.add_command(label="Show / hide editor panel",accelerator=f"{MOD}+E",command=A("drawer",self._toggle_drawer))
@@ -5908,6 +7179,14 @@ class App(tk.Tk):
         for i,(nm,_) in enumerate(self._TABS):
             vm.add_command(label=f"{nm.strip()} tab",command=lambda i=i:self.nb.select(i))
         mb.add_cascade(label="View",menu=vm)
+        om=tk.Menu(mb,**mkw)
+        thm=tk.Menu(om,**mkw); self.theme_var=tk.StringVar(value=THEME_NOW[0])
+        for nm in THEMES:
+            thm.add_radiobutton(label=nm,variable=self.theme_var,value=nm,
+                                command=lambda:self._set_theme(self.theme_var.get()))
+        om.add_cascade(label="Theme",menu=thm)
+        om.add_command(label="Plot colours…",command=self._plot_colours_win)
+        mb.add_cascade(label="Options",menu=om)
         hm=tk.Menu(mb,**mkw)
         hm.add_command(label="Help contents",accelerator="F1",command=self._help)
         hm.add_command(label="Keyboard shortcuts",command=lambda:self._help("Keyboard shortcuts"))
@@ -6059,7 +7338,7 @@ class App(tk.Tk):
         self.t_cat=tk.Label(fr,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w")
         self.t_cat.pack(fill=tk.X,padx=6)
         tf=tk.Frame(fr,bg=C["panel"]); tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
-        self.t_doc=tk.Text(tf,height=9,width=30,wrap="word",bg="#07111e",fg=C["text"],relief="flat",
+        self.t_doc=tk.Text(tf,height=9,width=30,wrap="word",bg=C["field"],fg=C["text"],relief="flat",
                            font=self.F["small"],padx=6,pady=4,highlightthickness=0)
         ds=ttk.Scrollbar(tf,orient="vertical",command=self.t_doc.yview); self.t_doc.configure(yscrollcommand=ds.set)
         self.t_doc.pack(side=tk.LEFT,fill=tk.BOTH,expand=True); ds.pack(side=tk.RIGHT,fill=tk.Y)
@@ -6273,7 +7552,7 @@ class App(tk.Tk):
         self.df_lv_w=[ttk.Combobox(lf,textvariable=self.df_lt,values=["A","D","N"],state="readonly",width=3,font=self.F["ui"]),
                       ttk.Combobox(lf,textvariable=self.df_lr,values=["Ec","Ev","Ei"],state="readonly",width=4,font=self.F["ui"])]
         for w in self.df_lv_w: w.pack(side=tk.LEFT,padx=2)
-        e=tk.Entry(lf,textvariable=self.df_lE,bg="#07111e",fg=C["text"],insertbackground=C["text"],relief="flat",
+        e=tk.Entry(lf,textvariable=self.df_lE,bg=C["field"],fg=C["text"],insertbackground=C["text"],relief="flat",
                    font=self.F["mono"],width=7,highlightbackground=C["border"],highlightcolor=C["accent"],highlightthickness=1)
         e.pack(side=tk.LEFT,padx=2); self.df_lv_w.append(e)
         tk.Label(lf,text="eV",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
@@ -6332,7 +7611,7 @@ class App(tk.Tk):
                        "several times its size, so it acts through its surface states only; the summary above "
                        "says so after a run - raise Nx/Ny/Nz (or add dense planes) to resolve it.")
         for e in self.df_ce+self.df_se+[self.df_dens_e,self.df_dit_e,self.df_q_e]+self.df_lv_w[2:]:
-            e.configure(disabledbackground="#0b1422",disabledforeground="#46566b")
+            e.configure(disabledbackground=C["panel"],disabledforeground=C["disfg2"])
         self._def_cat_changed(); self._def_kind_changed()
         self._def_sc_unit()
 
@@ -6753,7 +8032,7 @@ class App(tk.Tk):
             w=ttk.Checkbutton(parent,text=text,variable=var,command=cmd,style=self._check_style(fg or C["text"]))
             w.pack(side=tk.LEFT,padx=4); return w
         w=tk.Checkbutton(parent,text=text,variable=var,command=cmd,bg=C["panel"],fg=fg or C["text"],
-                         selectcolor="#07111e",activebackground=C["panel"],activeforeground=fg or C["text"],
+                         selectcolor=C["field"],activebackground=C["panel"],activeforeground=fg or C["text"],
                          font=self.F["ui"],highlightthickness=0)
         w.pack(side=tk.LEFT,padx=4); return w
     def _check_style(self,fg):
@@ -6840,8 +8119,8 @@ class App(tk.Tk):
         cb=ttk.Combobox(cf,textvariable=self.sl_qty,values=qtys,state="readonly",width=13,font=self.F["ui"])
         cb.pack(side=tk.LEFT,padx=2); cb.bind("<<ComboboxSelected>>",lambda _:self._upd_slice())
         ttk.Separator(cf,orient="vertical").pack(side=tk.LEFT,fill=tk.Y,padx=6,pady=2)
-        self._check(cf,"Regions",self.show_regions,self._redraw_solution,"#f0abfc")
-        self._check(cf,"Labels",self.show_labels,self._redraw_solution,"#f0abfc")
+        self._check(cf,"Regions",self.show_regions,self._redraw_solution,C["pink"])
+        self._check(cf,"Labels",self.show_labels,self._redraw_solution,C["pink"])
         self._panels_menu(cf,"ts",self._upd_slice,side=tk.LEFT)
         self.sl_hover=tk.Label(cf,text="",bg=C["panel"],fg=C["text"],font=self.F["small"],anchor="w")
         self.sl_hover.pack(side=tk.LEFT,fill=tk.X,expand=True,padx=(10,4))
@@ -6878,10 +8157,10 @@ class App(tk.Tk):
     def _init_band_tab(self):
         def extras(cf):
             self._check(cf,"Ef (combined)",self.show_ef,self._upd_band_plot,C["yellow"])
-            self._check(cf,"Efn / Efp",self.show_efnp,self._upd_band_plot,C["Efn"])
+            self._check(cf,"Efn / Efp",self.show_efnp,self._upd_band_plot,C["green"])
             self._check(cf,"n, p overlay",self.show_carriers,self._upd_band_plot)
-            self._check(cf,"Regions",self.show_regions,self._redraw_solution,"#f0abfc")
-            self._check(cf,"Labels",self.show_labels,self._redraw_solution,"#f0abfc")
+            self._check(cf,"Regions",self.show_regions,self._redraw_solution,C["pink"])
+            self._check(cf,"Labels",self.show_labels,self._redraw_solution,C["pink"])
             self._panels_menu(cf,"tb",self._upd_band_plot,side=tk.LEFT)
         self.bd_lbl1,self.bd_lbl2,self.bd_scale1,self.bd_scale2=self._build_cut_controls(
             self.tb,self.bd_axis,self.bd_p1,self.bd_p2,self._upd_band_axis,
@@ -6956,8 +8235,8 @@ class App(tk.Tk):
                              "Number of arrows along x in the 3-D field; depth y gets 3/4 and z 5/8 of it\n"
                              "(never more than the mesh lines along an axis, so a 2-D cross-section keeps\n"
                              f"its few z planes; at most {ARROWS_3D_MAX} arrows in all).")
-            self._check(cf,"Regions",self.show_regions,self._redraw_solution,"#f0abfc")
-            self._check(cf,"Labels",self.show_labels,self._redraw_solution,"#f0abfc")
+            self._check(cf,"Regions",self.show_regions,self._redraw_solution,C["pink"])
+            self._check(cf,"Labels",self.show_labels,self._redraw_solution,C["pink"])
             self.cur_hover=tk.Label(cf,text="",bg=C["panel"],fg=C["text"],font=self.F["small"],anchor="w")
             self.cur_hover.pack(side=tk.LEFT,fill=tk.X,expand=True,padx=(10,4))
             cf2=self._strip(self.tc)                  # second row: contact profile, structure, panels
@@ -6976,7 +8255,7 @@ class App(tk.Tk):
             cb.pack(side=tk.LEFT,padx=2); cb.bind("<<ComboboxSelected>>",lambda e:self._upd_curr_plot())
             Tip(cb,"What lies under the arrows of the in-plane map: the current density |J|, the device\n"
                    "structure (region colours, see-through), or both.",self.F["small"])
-            self._check(cf2,"Structure in 3-D",self.cur_st3,self._upd_curr_plot,"#f0abfc")
+            self._check(cf2,"Structure in 3-D",self.cur_st3,self._upd_curr_plot,C["pink"])
             tk.Label(cf2,text="Opacity",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(6,2))
             sc=ttk.Scale(cf2,from_=0.,to=1.,orient=tk.HORIZONTAL,variable=self.cur_sa,length=120,
                          command=lambda *_:self._debounce("_cur_sa_id",self._upd_curr_plot,200))
@@ -7008,21 +8287,21 @@ class App(tk.Tk):
             Tip(cb,"Threshold: no arrows, flowlines or particles where the current density is below\n"
                    "this fraction of its largest value (in the plane for the map, in the device for\n"
                    "3-D).  Removes the leakage paths, so the main current path stands out.",self.F["small"])
-            self._check(cf3,"Flowlines",self.cur_lines,self._upd_curr_plot,"#e2e8f0")
+            self._check(cf3,"Flowlines",self.cur_lines,self._upd_curr_plot,C["light"])
             self._spin_int(cf3,self.cur_nl,FLOWLINES,2,
                            "Number of flowlines.  In a 2-D device each line carries the same share of the\n"
                            "current (stream-function contours), so the lines crowd where the current is\n"
                            "dense - a channel, a JFET neck - and spread where it fans out.  When current\n"
                            "leaves the plane (a 3-D device) evenly spaced streamlines are drawn instead.",
                            lambda:self._debounce('_cur_after_id',self._upd_curr_plot,250))
-            self._check(cf3,"log |J|",self.cur_log,self._upd_curr_plot,"#e2e8f0")
+            self._check(cf3,"log |J|",self.cur_log,self._upd_curr_plot,C["light"])
             ttk.Separator(cf3,orient="vertical").pack(side=tk.LEFT,fill=tk.Y,padx=6,pady=2)
             self._anim_btn=self._btn(cf3,"▶ Animate",self._anim_toggle,bg="#0a8f5a"); self._anim_btn.pack(side=tk.LEFT,padx=2)
             Tip(self._anim_btn,"Particles flow along the current in the in-plane map - and through the 3-D\n"
                                "view when '3-D' is ticked; their speed grows with log |J| (fast in the\n"
                                "channel, slow in the spreading region).  'Hide below' keeps them out of the\n"
                                "leakage paths.",self.F["small"])
-            c3=self._check(cf3,"3-D",self.cur_anim3,self._anim_rebuild,"#e2e8f0")
+            c3=self._check(cf3,"3-D",self.cur_anim3,self._anim_rebuild,C["light"])
             Tip(c3,"Animate the 3-D view too: particles travel through the device along the 3-D\n"
                    "current.  Drag to rotate while it runs; untick '3-D arrows' to see the particles\n"
                    "alone.",self.F["small"])
@@ -7055,8 +8334,8 @@ class App(tk.Tk):
         def extras(cf):
             self._check(cf,"E-field",self.fi_show_field,self._upd_fi_plot,C["accent"])
             self._check(cf,"Mobility",self.fi_show_mob,self._upd_fi_plot,C["green"])
-            self._check(cf,"Regions",self.show_regions,self._redraw_solution,"#f0abfc")
-            self._check(cf,"Labels",self.show_labels,self._redraw_solution,"#f0abfc")
+            self._check(cf,"Regions",self.show_regions,self._redraw_solution,C["pink"])
+            self._check(cf,"Labels",self.show_labels,self._redraw_solution,C["pink"])
             self._panels_menu(cf,"tf",self._upd_fi_plot,side=tk.LEFT)
         self.fi_lbl1,self.fi_lbl2,self.fi_scale1,self.fi_scale2=self._build_cut_controls(
             self.tf,self.fi_axis,self.fi_p1,self.fi_p2,self._upd_fi_axis,
@@ -7108,7 +8387,7 @@ class App(tk.Tk):
 
     def _textbox(self,parent,h):
         fr=tk.Frame(parent,bg=C["panel"]); fr.pack(fill=tk.BOTH,expand=True,padx=6,pady=4)
-        t=tk.Text(fr,height=h,width=40,wrap="none",bg="#07111e",fg=C["text"],relief="flat",font=self.F["monos"],
+        t=tk.Text(fr,height=h,width=40,wrap="none",bg=C["field"],fg=C["text"],relief="flat",font=self.F["monos"],
                   padx=6,pady=4,highlightthickness=0,state="disabled")
         vs=ttk.Scrollbar(fr,orient="vertical",command=t.yview); hs=ttk.Scrollbar(fr,orient="horizontal",command=t.xview)
         t.configure(yscrollcommand=vs.set,xscrollcommand=hs.set)
@@ -7781,6 +9060,9 @@ class App(tk.Tk):
             while True:
                 kind,data=self._q.get_nowait()
                 if kind=="point": self._iv_point(data)
+                elif kind=="call":                 # a worker asks the Tk thread to run this
+                    try: data()
+                    except Exception: self._log("ERROR: "+traceback.format_exc().strip().splitlines()[-1])
                 elif kind=="done":
                     self._set_busy(False); self.pg_txt.set("")
                     try: on_done(data)
@@ -7858,6 +9140,7 @@ class App(tk.Tk):
         for n in notes if r.get("fresh") else []: self._log("Defect: "+n)
     def _run_done(self,r):
         s=r["s"]; self.sol=s; self._c_sol=s; self._defect_notes(r)
+        self._sol_ctx=dict(vapp=r["vapp"],flt=r["flt"],Vx=r.get("Vx"),note=None)
         if r.get("amr_info"):
             self.amr_nodes=r.get("amr") or {}; self._amr_label(r["amr_info"])
             self._log("Adaptive mesh: "+"; ".join(f"pass {i+1} +{a} lines → {b:,} nodes{'' if c else ' (not converged)'}"
@@ -7966,6 +9249,7 @@ class App(tk.Tk):
         self._log(f"Sweep {state}: {nc}/{n} converged, {r['dt']:.1f} s")
         if r["s"] is not None:
             self.sol=r["s"]; self.ivd["s"]=r["s"]; self._c_sol=r["s"]
+            self._sol_ctx=dict(vapp=r["vapp"],flt=r["flt"],Vx=None,note="last sweep point")
             self._fill_results(r["s"],cons,r["vapp"],r["flt"],None,note="last sweep point")
             self._new_solution_views()
         self._plot_iv(); self.nb.select(self.ti)
@@ -8126,7 +9410,7 @@ class App(tk.Tk):
             v=tk.StringVar(value=(self.ab[slot] or {}).get("name","")); self.ab_name[slot]=v
             f1=tk.Frame(fr,bg=C["panel"]); f1.pack(fill=tk.X,padx=6,pady=(4,2))
             tk.Label(f1,text="Name",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
-            e=tk.Entry(f1,textvariable=v,width=24,bg="#07111e",fg=C["text"],insertbackground=C["text"],relief="flat",
+            e=tk.Entry(f1,textvariable=v,width=24,bg=C["field"],fg=C["text"],insertbackground=C["text"],relief="flat",
                        font=self.F["ui"]); e.pack(side=tk.LEFT,fill=tk.X,expand=True,padx=4)
             e.bind("<FocusOut>",lambda _e,sl=slot:self._ab_rename(sl)); e.bind("<Return>",lambda _e,sl=slot:self._ab_rename(sl))
             l=tk.Label(fr,text="",bg=C["panel"],fg=C["text"],font=self.F["small"],justify="left",anchor="w",wraplength=280)
@@ -9213,10 +10497,10 @@ class App(tk.Tk):
                     from matplotlib.colors import LogNorm
                     Mp=M[np.isfinite(M)&(M>0)]
                     vmin=max(float(Mp.min()) if Mp.size else Mmax*1e-12,Mmax*(thr if thr>0 else 1e-10))
-                    pc=aQ.pcolormesh(X1,Y1,np.ma.masked_where(~(np.isfinite(M)&(M>=vmin)),M),cmap="viridis",
+                    pc=aQ.pcolormesh(X1,Y1,np.ma.masked_where(~(np.isfinite(M)&(M>=vmin)),M),cmap=cmap_for("flow"),
                                      shading="nearest",norm=LogNorm(vmin=vmin,vmax=Mmax))
                 else:
-                    pc=aQ.pcolormesh(X1,Y1,np.ma.masked_invalid(M),cmap="viridis",shading="nearest")
+                    pc=aQ.pcolormesh(X1,Y1,np.ma.masked_invalid(M),cmap=cmap_for("flow"),shading="nearest")
                 self._anim_cax=fig.colorbar(pc,ax=aQ,label=f"{mag} (A/cm²)",shrink=0.85,pad=0.02).ax
             if bg!="|J|": self._struct_plane(aQ,hx,vy,own2,regs,sa)
             if self.cur_lines.get():
@@ -9539,7 +10823,7 @@ class App(tk.Tk):
             if hi<=lo: hi=lo+1e-30
             pc=None
             for lab,u,v,J,w in parts:
-                pc=ax.pcolormesh(u,v,(sg*J).T,cmap="viridis",vmin=lo,vmax=hi,shading="nearest")
+                pc=ax.pcolormesh(u,v,(sg*J).T,cmap=cmap_for("flow"),vmin=lo,vmax=hi,shading="nearest")
             ax.get_figure().colorbar(pc,ax=ax,label=lbl,shrink=0.85,pad=0.02)
             ax.set_xlim(cu[0],cu[-1]); ax.set_ylim(cv[0],cv[-1])
             if Vn=="Y": ax.invert_yaxis()
@@ -9608,43 +10892,43 @@ class App(tk.Tk):
         mx={"X":Nx-1,"Y":Ny-1,"Z":Nz-1}[axis]; self.sl_scale.configure(to=mx)
         pos=max(0,min(int(round(self.sl_pos.get())),mx))
         def qcalc(s,semi):
-            if qty=="phi": return s["phi"],"RdBu_r","φ (V)"
-            if qty=="log10(n)": return np.log10(s["n"]),"Blues","log₁₀ n (cm⁻³)"
-            if qty=="log10(p)": return np.log10(s["p"]),"Reds","log₁₀ p (cm⁻³)"
-            if qty=="Ec": return np.where(semi,s["Ec"],np.nan),"plasma","Ec (eV)"
-            if qty=="Ev": return np.where(semi,s["Ev"],np.nan),"viridis","Ev (eV)"
-            if qty=="Efn": return s["Efn"],"Greens","Efn (eV)"
-            if qty=="Efp": return s["Efp"],"Oranges","Efp (eV)"
+            if qty=="phi": return s["phi"],cmap_for("phi"),"φ (V)"
+            if qty=="log10(n)": return np.log10(s["n"]),cmap_for("n"),"log₁₀ n (cm⁻³)"
+            if qty=="log10(p)": return np.log10(s["p"]),cmap_for("p"),"log₁₀ p (cm⁻³)"
+            if qty=="Ec": return np.where(semi,s["Ec"],np.nan),cmap_for("Ec"),"Ec (eV)"
+            if qty=="Ev": return np.where(semi,s["Ev"],np.nan),cmap_for("Ev"),"Ev (eV)"
+            if qty=="Efn": return s["Efn"],cmap_for("Efn"),"Efn (eV)"
+            if qty=="Efp": return s["Efp"],cmap_for("Efp"),"Efp (eV)"
             if qty=="log10|J|":
                 return (np.where(semi,np.log10(np.sqrt(s["Jx"]**2+s["Jy"]**2+s["Jz"]**2)+1e-30),np.nan),
-                        "hot","log₁₀|J| (A/cm²)")
-            if qty=="mobility µn": return s["mn"],"YlOrRd","µn (cm²/Vs)"
+                        cmap_for("J"),"log₁₀|J| (A/cm²)")
+            if qty=="mobility µn": return s["mn"],cmap_for("mob"),"µn (cm²/Vs)"
             if qty=="net doping":
-                Nn=s["Nnet"]; return np.where(semi,np.sign(Nn)*np.log10(1.+np.abs(Nn)),np.nan),"RdBu_r","±log₁₀|Nd−Na| (n > 0)"
+                Nn=s["Nnet"]; return np.where(semi,np.sign(Nn)*np.log10(1.+np.abs(Nn)),np.nan),cmap_for("dop"),"±log₁₀|Nd−Na| (n > 0)"
             if qty=="ionised doping":
                 Nn=s.get("Nion",s["Nnet"])
-                return (np.where(semi,np.sign(Nn)*np.log10(1.+np.abs(Nn)),np.nan),"RdBu_r",
+                return (np.where(semi,np.sign(Nn)*np.log10(1.+np.abs(Nn)),np.nan),cmap_for("dop"),
                         "±log₁₀|Nd⁺−Na⁻| (n > 0)"+("" if self.sol.get("models",0)&M_INC else " - incomplete ionisation off"))
             if qty=="log10|J gate|":
                 Jg=np.abs(s.get("Jg",np.zeros_like(s["phi"])))
-                return (np.where(semi&(Jg>0),np.log10(Jg+1e-300),np.nan),"inferno",
+                return (np.where(semi&(Jg>0),np.log10(Jg+1e-300),np.nan),cmap_for("gen"),
                         "log₁₀|J gate tunnelling| (A/cm²)"+("" if self.sol.get("models",0)&M_TUN else " - tunnelling off"))
             if qty=="trap density":
                 Nt=np.nan_to_num(s.get("Ntrap",np.zeros_like(s["phi"])))
-                return np.where(semi&(Nt>0),np.log10(np.maximum(Nt,1e-30)),np.nan),"magma","log₁₀ N_trap, all deep levels (cm⁻³)"
+                return np.where(semi&(Nt>0),np.log10(np.maximum(Nt,1e-30)),np.nan),cmap_for("trap"),"log₁₀ N_trap, all deep levels (cm⁻³)"
             if qty=="trapped charge":
                 Qt=np.nan_to_num(s.get("Qtrap",np.zeros_like(s["phi"])))
-                return (np.where(semi,np.sign(Qt)*np.log10(1.+np.abs(Qt)),np.nan),"RdBu_r",
+                return (np.where(semi,np.sign(Qt)*np.log10(1.+np.abs(Qt)),np.nan),cmap_for("dop"),
                         "trapped charge ±log₁₀(1+|ρ/q|) (cm⁻³, + = positive)")
             if qty=="log10 G avalanche":
                 G=np.nan_to_num(s.get("Gii",np.zeros_like(s["phi"])))
-                return (np.where(semi&(G>0),np.log10(np.maximum(G,1e-300)),np.nan),"inferno",
+                return (np.where(semi&(G>0),np.log10(np.maximum(G,1e-300)),np.nan),cmap_for("gen"),
                         "log₁₀ G impact ionisation (cm⁻³s⁻¹)"+("" if self.sol.get("models",0)&M_II else " - avalanche off"))
             if qty=="Λn quantum":
-                return (np.where(semi,s.get("Lqn",np.zeros_like(s["phi"])),np.nan),"magma",
+                return (np.where(semi,s.get("Lqn",np.zeros_like(s["phi"])),np.nan),cmap_for("trap"),
                         "Λn quantum potential (eV)"+("" if self.sol.get("models",0)&M_QC else " - MLDA off"))
             Rt=s["R"]
-            return np.where(semi,np.where(np.abs(Rt)>1e-30,np.log10(np.abs(Rt)+1e-30),np.nan),np.nan),"PuOr","log₁₀|R| (cm⁻³s⁻¹)"
+            return np.where(semi,np.where(np.abs(Rt)>1e-30,np.log10(np.abs(Rt)+1e-30),np.nan),np.nan),cmap_for("R"),"log₁₀|R| (cm⁻³s⁻¹)"
         Q3,cmap,lbl=qcalc(s,s["semi"])
         pm=s.get("prism") if s.get("mesh")=="tri" else None
         Qr=qcalc(s["raw"],s["raw"]["semi"])[0] if (pm is not None and "raw" in s) else None
@@ -10443,7 +11727,7 @@ class App(tk.Tk):
         tv.configure(yscrollcommand=vs.set,xscrollcommand=hs.set)
         tv.grid(row=0,column=0,sticky="nsew"); vs.grid(row=0,column=1,sticky="ns"); hs.grid(row=1,column=0,sticky="ew")
         lf.rowconfigure(0,weight=1); lf.columnconfigure(0,weight=1)
-        tv.tag_configure("info",foreground=C["sub"]); tv.tag_configure("odd",background="#0e1a2b")
+        tv.tag_configure("info",foreground=C["sub"]); tv.tag_configure("odd",background=C["oddrow"])
         self._ptab_tv=tv
         bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=(4,8))
         self._btn(bf,"Copy (tab-separated)",self._ptab_copy).pack(side=tk.LEFT,padx=3)
@@ -10610,6 +11894,1130 @@ class App(tk.Tk):
             messagebox.showerror("Open device",f"Cannot read {p}:\n{e}"); return
         for w in warn: self._log(f"Open device: {w}")
         self._apply_device_json(d,regs,cons,sheets,defects,src=p)
+    # ─── RESULTS FILES (File → Save results / Open results) ─────
+    @staticmethod
+    def _ivd_info(d):
+        """The JSON-able part of a sweep record (the I-V tab's self.ivd)."""
+        return _jsonable(dict(A=None if d.get("A") is None else np.asarray(d["A"]),tkey=d.get("tkey"),
+                              fkey=d.get("fkey"),okey=d.get("okey"),bv=d.get("bv",0.),wl=d.get("wl"),
+                              models=d.get("models"),tname=d.get("tname",""),labels=list(d.get("labels") or []),
+                              bcs=list(d.get("bcs") or []),vapp=list(d.get("vapp") or []),Vs=d.get("Vs"),
+                              Ve=d.get("Ve"),T=d.get("T"),cap=d.get("cap"),L=d.get("L"),power=d.get("power") or {}))
+    def _ivd_from(self,sw,cons):
+        """A sweep record (self.ivd form) from a results-file sweep."""
+        i=sw["info"]; A=i.get("A")
+        cap=i.get("cap")
+        if cap: cap=dict(cap,groups=[tuple(g) if isinstance(g,list) and len(g)==2 and isinstance(g[1],list) else g
+                                    for g in cap.get("groups") or []])
+        return dict(R=sw["R"],A=None if A is None else np.asarray(A,float),cons=cons,groups=con_groups(cons),
+                    tkey=i.get("tkey"),fkey=i.get("fkey"),okey=i.get("okey"),bv=i.get("bv",0.),
+                    labels=i.get("labels") or [c.label for c in cons],bcs=i.get("bcs") or [c.bc for c in cons],
+                    vapp=i.get("vapp") or [c.V for c in cons],tname=i.get("tname",""),wl=i.get("wl"),
+                    models=i.get("models"),Vs=i.get("Vs"),Ve=i.get("Ve"),T=i.get("T"),cap=cap,
+                    L=tuple(i["L"]) if i.get("L") else None,power=i.get("power") or {})
+    def _save_results(self):
+        if self.busy: return
+        s=self.sol
+        if s is None or not getattr(self,"_c_ok",False) or getattr(self,"_c_sol",None) is not s:
+            messagebox.showinfo("Save results","Solve the device first (▶ Run, F5, or a sweep): a results file "
+                                "holds the solution the solver has now (not a pinned sweep's fields)."); return
+        try: t,solver,models,T,graded=self._snapshot()
+        except ValueError as e: messagebox.showerror("Save results",str(e)); return
+        if device_signature(t,solver,models,T,graded)!=self._c_sig:
+            messagebox.showinfo("Save results","The device or the solver settings were changed after the last run. "
+                                "Run it again (or undo the change) before saving its results."); return
+        p=filedialog.asksaveasfilename(defaultextension=".npz",filetypes=[("SemiSim results","*.npz")],
+                                       initialfile=f"{self.tname or 'device'}_results.npz".replace(" ","_").replace(":",""))
+        if not p: return
+        try:
+            ctx=getattr(self,"_sol_ctx",None) or {}
+            st=dict(name="solution",label=ctx.get("note") or "solution",Vs=list(s.get("Vs") or []),
+                    conv=bool(s.get("conv",True)),vapp=ctx.get("vapp"),flt=ctx.get("flt") or [],Vx=ctx.get("Vx"),
+                    state=get_state())
+            if st["state"] is None: raise ValueError("the solver core holds no solution")
+            sweeps=[]
+            if self.ivd is not None and len(self.ivd["R"]["V"]):
+                sweeps.append(dict(name="sweep",R=self.ivd["R"],info=self._ivd_info(self.ivd)))
+            for pin in self.pins:
+                sweeps.append(dict(name=pin["name"],R=pin["d"]["R"],
+                                   info=dict(self._ivd_info(pin["d"]),pin=dict(color=pin["color"],show=pin["show"],
+                                                                                when=pin["when"]))))
+            save_results(p,self._device_json(),[st],sweeps,note=self.tname)
+            mb=os.path.getsize(p)/1e6
+            self.sv.set(f"Results saved → {p} ({mb:.1f} MB)"); self._log(f"Results saved to {p} ({mb:.1f} MB)")
+        except Exception:
+            messagebox.showerror("Save results",traceback.format_exc())
+    def _open_results(self):
+        if self.busy: return
+        p=filedialog.askopenfilename(filetypes=[("SemiSim results","*.npz"),("All files","*")])
+        if p: self._load_results(p)
+    def _load_results(self,p,k=None,on_done=None):
+        """Open a results file: the device into the editor, its mesh into the
+        core, the stored state onto it - no solving.  k: the state to show
+        (default: the file's 'current' one).  A light copy (no stored fields)
+        shows its curves and solves that one state."""
+        if self.busy: return
+        try:
+            res=read_results(p); d=res["device"]
+            if not isinstance(d,dict) or d.get("format")!="semisim3d-device": raise ValueError("it holds no device")
+            if not res["states"]: raise ValueError("it holds no solution")
+            warn=check_device_json(d); regs,cons,sheets,defects=self._device_parts(d)
+        except Exception as e:
+            messagebox.showerror("Open results",f"Cannot read {p}:\n{e}"); return
+        for w in warn: self._log(f"Open results: {w}")
+        self._apply_device_json(d,regs,cons,sheets,defects,src=p,label=f"results from {os.path.basename(p)}")
+        try: t,solver,models,T,graded=self._snapshot()
+        except ValueError as e: messagebox.showerror("Open results",str(e)); return
+        if k is None: k=int((res.get("extra") or {}).get("current",0) or 0)
+        k=min(max(int(k),0),len(res["states"])-1)
+        sig=device_signature(t,solver,models,T,graded)
+        job=Job("run",1); job.nthreads=self._nthreads()
+        self.sv.set(f"Opening results {os.path.basename(p)}: building the mesh ({self._node_count():,} nodes)…")
+        def work(job):
+            self._prepare(job,t,solver,models,T,graded,sig,False)
+            st=res["states"][k]; solved=False
+            if st.get("state") is None:                  # light copy: solve this state (curves come from the file)
+                va=[float(v) if v is not None and v==v else c.V for v,c in
+                    zip(list(st.get("vapp") or st.get("Vs") or [c.V for c in t["cons"]]),t["cons"])]
+                ramp_to(t["cons"],va,st.get("flt") or [],job); s=pull(); solved=True
+            else:
+                try: s=restore_state(res,k)
+                except ValueError as e:
+                    self._c_sig=None; return dict(error=str(e))
+            self._c_ok=True
+            if s is not None:
+                s["dev"]=dict(regs=t["regs"],cons=t["cons"],sheets=t.get("sheets",[]),L=(t["Lx"],t["Ly"],t["Lz"]),
+                              defects=t.get("defects") or [])
+                s["models"]=models
+            return dict(s=s,res=res,k=k,p=p,t0=job.t0,cons=t["cons"],solved=solved)
+        def done(r):
+            self._results_loaded(r)
+            if on_done: on_done(r)
+        self._start(job,work,done)
+    def _results_loaded(self,r):
+        if r.get("error"):
+            self.sv.set("Results not opened - see the message"); self._log("Open results: "+r["error"])
+            messagebox.showerror("Open results",f"Cannot use these results:\n{r['error']}"); return
+        res,s,st=r["res"],r["s"],r["res"]["states"][r["k"]]; cons=r["cons"]
+        self.sol=s; self._c_sol=s
+        self._sol_ctx=dict(vapp=st.get("vapp"),flt=st.get("flt") or [],Vx=st.get("Vx"),note=st.get("label"))
+        self._fill_results(s,cons,st.get("vapp"),st.get("flt") or [],st.get("Vx"),note="from a results file")
+        if s: self._new_solution_views()
+        main=[sw for sw in res["sweeps"] if "pin" not in sw["info"]]
+        if main: self.ivd=self._ivd_from(main[0],cons); self.ivd["s"]=s
+        for sw in (x for x in res["sweeps"] if "pin" in x["info"]):
+            pi=sw["info"]["pin"]; d=self._ivd_from(sw,cons)
+            rec=self._pin_record(d,self._unique_pin_name(sw["name"]),color=pi.get("color"))
+            rec["show"]=bool(pi.get("show",True)); rec["when"]=pi.get("when",rec["when"]); self.pins.append(rec)
+        if any("pin" in sw["info"] for sw in res["sweeps"]): self._pins_fill()
+        if self.ivd is not None: self._plot_iv()
+        msg=(f"Results opened: {os.path.basename(r['p'])} - {st.get('label') or 'solution'}, computed "
+             f"{res.get('created') or '?'} with SemiSim 3D {res.get('program','?')}; "
+             +("the file holds no fields (a light copy), so this state was solved now"
+               if r.get("solved") else "nothing solved")+f" ({time.time()-r['t0']:.1f} s)")
+        self.sv.set(msg); self._log(msg)
+        self.cv2.set(f"opened · {len(res['sweeps'])} sweep(s)"); self.nb.select(self.tb)
+
+    # ─── SHORT-CHANNEL GRID (Analysis → Short-channel effects) ──
+    SCE_COL={"planar":"Planar (bulk)","finfet":"FinFET (tri-gate)","gaa":"Gate all around (nanowire)"}
+    SCE_GATES={"planar":"one gate, on top","finfet":"gate on 3 sides of an 8 nm fin",
+               "gaa":"gate all around an 8 nm wire"}
+    SCE_LEGEND=("Maps: a vertical cut along the channel through its middle (x from the gate's source edge), "
+                "gate off (V_G = 0).  Colour: electron density; lighter area inside white lines: the depletion "
+                "regions (carriers below half the doping); thin lines: equipotentials every 0.1 V; grey: oxide, "
+                "light grey: gate metal.  Toggle V_D to see the drain's depletion region and field spread "
+                "towards the source.  Barrier: the lowest conduction-band edge of every cross-section along "
+                "the channel - the barrier the source electrons must climb; the drain lowers it (DIBL).  "
+                "Verdict: works = SS ≤ 80 mV/dec and DIBL ≤ 100 mV/V.  λ: natural length (how far the "
+                "source and drain reach into the channel).")
+    def _sce_default_dir(self):
+        return self._load_settings().get("sce_dir") or os.path.join(os.path.expanduser("~"),"SemiSim3D","short-channel")
+    def _sce_win(self):
+        top=getattr(self,"_sce_top",None)
+        if top is not None and top.winfo_exists():
+            top.deiconify(); top.lift(); return
+        top=tk.Toplevel(self); top.title("Short-channel effects - planar, FinFET and gate-all-around")
+        top.configure(bg=C["panel"]); self._sce_top=top
+        try:
+            W=min(1500,int(self.winfo_screenwidth()*0.9)); H=min(1000,int(self.winfo_screenheight()*0.88))
+            top.geometry(f"{W}x{H}+{max(0,self.winfo_rootx()+40)}+{max(0,self.winfo_rooty()+30)}")
+        except Exception: pass
+        if not hasattr(self,"sce_view"):
+            self.sce_view=tk.StringVar(value="depletion"); self.sce_vd=tk.StringVar(value="hi")
+            self.sce_fine=tk.BooleanVar(value=False); self._sce_dir=self._sce_default_dir()
+            self.sce_bundled=tk.BooleanVar(value=bool(self._load_settings().get("sce_bundled",True)))
+        r1=tk.Frame(top,bg=C["panel"]); r1.pack(fill=tk.X,padx=8,pady=(6,2))
+        tk.Label(r1,text="Show",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        for v,lab in (("depletion","Depletion & potential"),("barrier","Barrier along the channel"),
+                      ("transfer","Transfer curves")):
+            tk.Radiobutton(r1,text=lab,variable=self.sce_view,value=v,command=self._sce_draw,bg=C["panel"],
+                           fg=C["text"],selectcolor=C["bg"],activebackground=C["panel"],activeforeground=C["text"],
+                           font=self.F["ui"]).pack(side=tk.LEFT,padx=4)
+        tk.Label(r1,text="   maps at V_D =",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        for v,lab in (("lo",f"{SCE_VDL:g} V"),("hi",f"{SCE_VDD:g} V")):
+            tk.Radiobutton(r1,text=lab,variable=self.sce_vd,value=v,command=self._sce_draw,bg=C["panel"],
+                           fg=C["text"],selectcolor=C["bg"],activebackground=C["panel"],activeforeground=C["text"],
+                           font=self.F["ui"]).pack(side=tk.LEFT,padx=2)
+        r2=tk.Frame(top,bg=C["panel"]); r2.pack(fill=tk.X,padx=8,pady=2)
+        self._sce_run_btn=self._btn(r2,"▶ Run missing",lambda:self._sce_run(False),bg=C["green"],fg="#03130a")
+        self._sce_run_btn.pack(side=tk.LEFT,padx=2)
+        self._btn(r2,"Run all again",lambda:self._sce_run(True),bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r2,"■ Stop",self._stop,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._check(r2,"Fine mesh (2.5-3× the nodes)",self.sce_fine,self._sce_reload)
+        cb=self._check(r2,"Results that come with the program",self.sce_bundled,self._sce_bundled_changed)
+        Tip(cb,"Show the grid computed for this release (both meshes) wherever your folder has no\n"
+               "file of its own - nothing to compute.  Your own results (▶ Run) always come first.\n"
+               "Click a panel to open that device in the main window.",self.F["small"])
+        self._btn(r2,"Folder…",self._sce_pick_dir,bg=C["border"]).pack(side=tk.LEFT,padx=(10,2))
+        self._btn(r2,"Export GIF…",self._sce_gif,bg=C["border"]).pack(side=tk.RIGHT,padx=2)
+        self._btn(r2,"Export PNG…",self._sce_png,bg=C["border"]).pack(side=tk.RIGHT,padx=2)
+        self._btn(r2,"Why? (help)",lambda:self._help("Short-channel effects"),bg=C["border"]).pack(side=tk.RIGHT,padx=2)
+        self._sce_status=tk.Label(top,text="",bg=C["panel"],fg=C["yellow"],font=self.F["small"],anchor="w",
+                                  justify="left")
+        self._sce_status.pack(fill=tk.X,padx=10)
+        fr=tk.Frame(top,bg=C["bg"]); fr.pack(fill=tk.BOTH,expand=True,padx=4,pady=2)
+        self._sce_fig=Figure(figsize=(12,8),facecolor=C["bg"])
+        self._sce_cv=FigureCanvasTkAgg(self._sce_fig,master=fr); self._sce_cv.get_tk_widget().pack(fill=tk.BOTH,expand=True)
+        self._sce_cv.mpl_connect("button_press_event",self._sce_click)
+        lg=tk.Label(top,text=self.SCE_LEGEND,bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",anchor="w",
+                    wraplength=900)
+        lg.pack(side=tk.BOTTOM,fill=tk.X,padx=10,pady=(2,6),before=fr)
+        lg.bind("<Configure>",lambda e:lg.config(wraplength=max(400,e.width-20)))
+        self._sce_reload()
+    def _sce_pick_dir(self):
+        d=filedialog.askdirectory(initialdir=self._sce_dir if os.path.isdir(self._sce_dir) else os.path.expanduser("~"),
+                                  parent=self._sce_top,title="Folder of the short-channel grid's results files")
+        if not d: return
+        self._sce_dir=d; self._settings_put(sce_dir=d)
+        self._sce_reload()
+    def _sce_reload(self):
+        """Read the grid's results files of the chosen mesh: the folder's own,
+        then (option on) those that come with the program."""
+        self._sce_data={}; fine=bool(self.sce_fine.get()); bad=[]; nb=0; prog=set()
+        for a in SCE_ARCH:
+            for L in SCE_L:
+                p=sce_cell_path(self._sce_dir,a,L,fine); bundled=False
+                if not os.path.isfile(p):
+                    q=sce_cell_path(SCE_BUNDLED,a,L,fine)
+                    if not (self.sce_bundled.get() and os.path.isfile(q)): continue
+                    p,bundled=q,True
+                try:
+                    c=sce_load_cell(p)
+                    if c:
+                        c["bundled"]=bundled; self._sce_data[(a,L)]=c
+                        if bundled: nb+=1; prog.add(c.get("program","?"))
+                except Exception as e: bad.append(f"{os.path.basename(p)} ({e})")
+        n=len(self._sce_data); mesh="fine" if fine else "normal"
+        if nb:
+            msg=(f"{n} of 9 cells ({mesh} mesh): {nb} come with the program (computed with SemiSim "
+                 f"{', '.join(sorted(prog))})"+(f", {n-nb} from {self._sce_dir}" if n>nb else ""))
+        else: msg=f"{n} of 9 cells computed ({mesh} mesh) in {self._sce_dir}"
+        if n<9: msg+=(" - ▶ Run missing computes the rest (all nine take minutes on the normal mesh, "
+                      "about four times as long on the fine one)")
+        msg+="   ·   click a panel to open that device in the main window"
+        if bad: msg+="\nUnreadable: "+", ".join(bad)
+        self._sce_msg(msg); self._sce_draw()
+    def _sce_bundled_changed(self):
+        self._settings_put(sce_bundled=bool(self.sce_bundled.get())); self._sce_reload()
+    def _sce_click(self,ev):
+        """A click on a panel: open that device in the main window or compute it."""
+        key=getattr(ev.inaxes,"_sce_key",None) if ev.inaxes is not None else None
+        if key is None or self.busy: return
+        c=self._sce_data.get(key); name=SCE_NAMES[key]+(" (fine mesh)" if self.sce_fine.get() else "")
+        m=tk.Menu(self._sce_top,tearoff=0,bg=C["panel"],fg=C["text"],activebackground=C["accent"],
+                  activeforeground="white",font=self.F["ui"])
+        if c is not None:
+            m.add_command(label=f"Open {name} in the main window"+
+                          (" (its fields are solved first: light copy)" if c.get("light") else ""),
+                          command=lambda:self._sce_open(key))
+        m.add_command(label=("Compute again: " if c is not None else "Compute: ")+name,
+                      command=lambda:self._sce_run(True,cells=[key]))
+        w=self._sce_cv.get_tk_widget()
+        try: m.tk_popup(w.winfo_rootx()+int(ev.x),w.winfo_rooty()+int(w.winfo_height()-ev.y))
+        finally: m.grab_release()
+    def _sce_open(self,key):
+        c=self._sce_data.get(key)
+        if c is None or not c.get("path"): return
+        self._load_results(c["path"]); self.lift()
+    def _sce_msg(self,txt):
+        if getattr(self,"_sce_top",None) is not None and self._sce_top.winfo_exists():
+            self._sce_status.config(text=txt)
+    def _sce_run(self,redo,cells=None):
+        """Compute the missing cells (redo: all of them; cells: just these)."""
+        if self.busy: return
+        fine=bool(self.sce_fine.get()); folder=self._sce_dir
+        cells=cells or [(a,L) for L in SCE_L for a in SCE_ARCH if redo or (a,L) not in self._sce_data]
+        if not cells:
+            self._sce_msg("All nine cells are shown - 'Run all again' computes them anew on this computer "
+                          f"(into {self._sce_dir})."); return
+        try: os.makedirs(folder,exist_ok=True)
+        except OSError as e: messagebox.showerror("Short-channel grid",f"Cannot use the folder {folder}:\n{e}",
+                                                  parent=self._sce_top); return
+        job=Job("sweep",len(cells)); job.nthreads=self._nthreads()
+        self._c_sig=None; self._c_ok=False; self._c_sol=None      # the core will hold the grid's devices
+        self._log(f"Short-channel grid: computing {len(cells)} cell(s), {'fine' if fine else 'normal'} mesh → {folder}")
+        self._sce_msg(f"Computing {len(cells)} cell(s)… each is saved to {folder} as soon as it is done "
+                      "(Stop keeps the finished ones)")
+        def work(job):
+            done=[]
+            for i,(a,L) in enumerate(cells):
+                if job.stop: break
+                job.tag=f"cell {i+1}/{len(cells)} {SCE_NAMES[(a,L)]} · "
+                c=sce_run_cell(a,L,folder=folder,fine=fine,job=job,nthreads=job.nthreads)
+                if c is None: break
+                self._q.put(("call",lambda c=c:self._sce_cell_done(c)))
+                done.append((a,L))
+            return dict(done=done,stopped=job.stop,n=len(cells),t0=job.t0)
+        self._start(job,work,self._sce_run_done)
+    def _sce_cell_done(self,c):
+        self._sce_data[(c["arch"],c["L"])]=c
+        m=c["metrics"]
+        self._log(f"Short-channel grid: {c['name']}: {m['verdict']}, SS {m['SS']:.0f} mV/dec, "
+                  f"DIBL {m['DIBL']:.0f} mV/V, I_off {m['Ioff']:.1e} A/µm ({c['dt']:.0f} s)")
+        if getattr(self,"_sce_top",None) is not None and self._sce_top.winfo_exists(): self._sce_draw()
+    def _sce_run_done(self,r):
+        dt=time.time()-r["t0"]
+        txt=(f"{len(r['done'])} of {r['n']} cell(s) computed in {dt/60:.1f} min"+(" - stopped" if r["stopped"] else "")+
+             f"; {len(self._sce_data)} of 9 cells shown")
+        self.sv.set("Short-channel grid: "+txt); self._sce_msg(txt)
+    def _sce_badge(self,m):
+        v=m.get("verdict","")
+        return ("✓ works",C["green"]) if v=="works" else (("✗ "+v) if v else "?",C["red"])
+    def _sce_draw(self):
+        if getattr(self,"_sce_top",None) is None or not self._sce_top.winfo_exists(): return
+        fig=self._sce_fig; fig.clear()
+        view=self.sce_view.get(); vd=self.sce_vd.get()
+        gs=fig.add_gridspec(3,3,left=0.065,right=0.93 if view=="depletion" else 0.985,top=0.86,bottom=0.06,
+                            wspace=0.2,hspace=0.42)
+        im=None
+        for i,L in enumerate(SCE_L):
+            for j,a in enumerate(SCE_ARCH):
+                ax=fig.add_subplot(gs[i,j]); c=self._sce_data.get((a,L)); ax._sce_key=(a,L)
+                lam=sce_lambda(a)
+                if j==0: ax.annotate(f"L = {L:g} nm",xy=(-0.2,0.5),xycoords="axes fraction",rotation=90,
+                                     ha="center",va="center",fontsize=11,color=C["text"],fontweight="bold")
+                if i==0:
+                    ax.annotate(self.SCE_COL[a],xy=(0.5,1.3),xycoords="axes fraction",ha="center",va="bottom",
+                                fontsize=11.5,color=C["text"],fontweight="bold")
+                    ax.annotate(f"{self.SCE_GATES[a]} · λ ≈ {lam:.1f} nm",xy=(0.5,1.17),xycoords="axes fraction",
+                                ha="center",va="bottom",fontsize=9,color=C["sub"])
+                if c is None:
+                    ax.set_xticks([]); ax.set_yticks([])
+                    ax.text(0.5,0.5,f"L/λ = {L/lam:.1f}\nnot computed yet\n▶ Run missing",ha="center",va="center",
+                            transform=ax.transAxes,color=C["sub"],fontsize=9)
+                    continue
+                m=c["metrics"]; lab,col=self._sce_badge(m)
+                def f0(v): return f"{v:.0f}" if isinstance(v,(int,float)) and v==v else "–"
+                ax.set_title(f"L/λ = {L/lam:.1f}   SS {f0(m.get('SS'))} mV/dec · DIBL {f0(m.get('DIBL'))} mV/V",
+                             fontsize=8,color=C["sub"],loc="left",pad=3)
+                ax.text(0.985,0.965,lab,transform=ax.transAxes,ha="right",va="top",fontsize=8.5,color=col,
+                        fontweight="bold",zorder=20,bbox=dict(boxstyle="round,pad=0.25",facecolor=C["panel"],
+                                                              edgecolor=col,alpha=0.85))
+                try:
+                    if view=="depletion": im=self._sce_map(ax,c,vd,xlabel=(i==2)) or im
+                    elif view=="barrier": self._sce_barrier(ax,c,legend=(i==0 and j==0),xlabel=(i==2))
+                    else: self._sce_iv(ax,c,legend=(i==0 and j==0),xlabel=(i==2))
+                except Exception as e:
+                    ax.text(0.5,0.5,f"cannot draw: {e}",ha="center",va="center",transform=ax.transAxes,color=C["red"],fontsize=8)
+        if view=="depletion" and im is not None:
+            cax=fig.add_axes([0.945,0.25,0.012,0.5]); cb=fig.colorbar(im,cax=cax)
+            cb.set_label("log10 electron density (cm⁻³)",color=C["text"],fontsize=9)
+            cb.ax.tick_params(colors=C["sub"],labelsize=8)
+        ttl={"depletion":f"Gate off (V_G = 0), V_D = {SCE_VDD if vd=='hi' else SCE_VDL:g} V: depletion regions and "
+                         f"the drain's field",
+             "barrier":"The source barrier along the channel at low and high V_D (gate off)",
+             "transfer":"Transfer curves I_D(V_G) at V_D = 0.05 and 0.7 V"}[view]
+        fig.suptitle(ttl+"   ·   rows: shorter channels   ·   columns: more gate around the silicon",
+                     color=C["text"],fontsize=11,y=0.99)
+        self._sce_cv.draw_idle()
+    def _sce_map(self,ax,c,vd,xlabel=True):
+        from matplotlib.colors import ListedColormap
+        from matplotlib.patches import Rectangle
+        k=c["cuts"][vd]; m=c["sce"]; X=np.asarray(k["x"],float)-m["g0"]; Y=np.asarray(k["y"],float)
+        kind=np.asarray(k["kind"]); L=m["L"]
+        bgk=np.ma.masked_where(kind==0,kind.astype(float))
+        ax.pcolormesh(X,Y,bgk,cmap=ListedColormap([C["ins"],C["metal"]]),vmin=1,vmax=2,shading="nearest")
+        lgn=np.ma.masked_invalid(np.asarray(k["lgn"],float))
+        im=ax.pcolormesh(X,Y,lgn,cmap=cmap_for("sce"),vmin=10.,vmax=20.,shading="nearest")
+        with np.errstate(all="ignore"):
+            car=np.log10(10.**np.asarray(k["lgn"],float)+10.**np.nan_to_num(np.asarray(k["lgp"],float),nan=-300.))
+            lr=car-np.log10(np.abs(np.asarray(k["Nnet"],float)))
+        lr=np.where(kind==0,lr,np.nan)
+        if np.isfinite(lr).any() and np.nanmin(lr)<np.log10(0.5):
+            ax.contourf(X,Y,np.nan_to_num(lr,nan=9.),levels=[-400.,np.log10(0.5)],colors=["white"],alpha=0.11)
+            if np.log10(0.5)<np.nanmax(lr):
+                ax.contour(X,Y,lr,levels=[np.log10(0.5)],colors="white",linewidths=1.4,linestyles="solid")
+        phi=np.asarray(k["phi"],float)
+        if np.isfinite(phi).any():
+            lv=np.arange(np.floor(np.nanmin(phi)*10)/10,np.nanmax(phi)+0.1,0.1)
+            if len(lv)>1: ax.contour(X,Y,phi,levels=lv,colors="#cbd5e1",linewidths=0.5,alpha=0.55,linestyles="solid")
+        if m.get("gate_bar"):
+            y0,y1=m["gate_bar"]; ax.add_patch(Rectangle((0,y0),L,y1-y0,color=C["metal"],zorder=5))
+            ax.text(L/2,(y0+y1)/2,"gate",ha="center",va="center",fontsize=7,color=text_on(C["metal"]),zorder=6)
+        if m.get("side_gate"):
+            y0,y1=m["side_gate"]
+            ax.add_patch(Rectangle((0,y0),L,y1-y0,fill=False,ec=C["metal"],lw=0.8,ls="--",zorder=5))
+            ax.text(L/2,y1+1.5,"side gates (in front, behind)",ha="center",va="top",fontsize=6.5,color="#cbd5e1",zorder=6)
+        ax.set_xlim(X.min(),X.max()); y0,y1=m.get("ylim",(Y.min(),Y.max())); ax.set_ylim(y1,y0)
+        if xlabel: ax.set_xlabel("x from the gate's source edge (nm)",fontsize=7.5,labelpad=1)
+        ax.set_ylabel("depth (nm)" if m.get("arch")!="gaa" else "y (nm)",fontsize=7.5,labelpad=1)
+        ax.tick_params(labelsize=7)
+        return im
+    def _sce_barrier(self,ax,c,legend=False,xlabel=True):
+        m=c["sce"]; L=m["L"]; ax.axvspan(0,L,color=C["border"],alpha=0.6,lw=0)
+        top={}
+        for tag,col,lab in (("lo",SCE_LINE["lo"],f"V_D = {SCE_VDL:g} V"),("hi",SCE_LINE["hi"],f"V_D = {SCE_VDD:g} V")):
+            k=c["cuts"][tag]; X=np.asarray(k["x"],float)-m["g0"]
+            E=np.asarray(k["ecmin"],float)-(float(np.asarray(k["efs"]).ravel()[0]) if "efs" in k else 0.)
+            ax.plot(X,E,color=col,lw=1.6,label=lab)
+            g=(X>=-0.5)&(X<=L+0.5)&np.isfinite(E)
+            if g.any(): top[tag]=float(np.max(E[g]))
+        if len(top)==2:
+            ax.text(0.02,0.04,f"barrier lowered by {1e3*(top['lo']-top['hi']):.0f} meV",transform=ax.transAxes,
+                    color=C["yellow"],fontsize=8)
+        if "efs" in c["cuts"]["lo"]: ax.set_ylim(-1.1,0.8)          # the same scale in every panel
+        ax.set_ylabel("lowest E_c − E_F,source (eV)" if "efs" in c["cuts"]["lo"] else "lowest E_c (eV)",
+                      fontsize=7.5,labelpad=1)
+        ax.tick_params(labelsize=7)
+        if xlabel: ax.set_xlabel("x from the gate's source edge (nm)",fontsize=7.5,labelpad=1)
+        if legend: ax.legend(fontsize=7,loc="lower left",bbox_to_anchor=(0.0,0.12),framealpha=0.6)
+    def _sce_iv(self,ax,c,legend=False,xlabel=True):
+        m=c["sce"]; me=c["metrics"]; W=m.get("W",1.)*1e-3
+        for tag,col,lab,vk in (("lo",SCE_LINE["lo"],f"V_D = {SCE_VDL:g} V","Vth_lo"),("hi",SCE_LINE["hi"],f"V_D = {SCE_VDD:g} V","Vth_hi")):
+            if tag not in c["curves"]: continue
+            V,I=c["curves"][tag]
+            ax.semilogy(V,np.maximum(I/W,1e-16),color=col,marker=".",ms=3,lw=1.3,label=lab)
+            v=me.get(vk)
+            if v is not None and v==v: ax.axvline(v,color=col,ls=":",lw=0.9)
+        if me.get("Icrit"): ax.axhline(me["Icrit"]/W,color=C["sub"],ls="--",lw=0.7)
+        ax.set_ylim(1e-12,1e-2); ax.set_xlim(0,SCE_VDD)
+        if xlabel: ax.set_xlabel("V_G (V)",fontsize=7.5,labelpad=1)
+        ax.set_ylabel("I_D (A/µm)",fontsize=7.5,labelpad=1)
+        ax.tick_params(labelsize=7)
+        if legend: ax.legend(fontsize=7,loc="lower right",framealpha=0.6)
+    def _sce_png(self):
+        p=filedialog.asksaveasfilename(defaultextension=".png",filetypes=[("PNG","*.png"),("PDF","*.pdf"),("SVG","*.svg")],
+                                       initialfile=f"short_channel_{self.sce_view.get()}.png",parent=self._sce_top)
+        if not p: return
+        try:
+            self._sce_fig.savefig(p,dpi=150,facecolor=C["bg"]); self._sce_msg(f"Saved {p}")
+        except Exception as e: messagebox.showerror("Export PNG",str(e),parent=self._sce_top)
+    def _sce_gif(self):
+        try: from PIL import Image
+        except Exception: messagebox.showerror("Export GIF","Needs Pillow (pip install pillow).",parent=self._sce_top); return
+        p=filedialog.asksaveasfilename(defaultextension=".gif",filetypes=[("Animated GIF","*.gif")],
+                                       initialfile="short_channel_depletion.gif",parent=self._sce_top)
+        if not p: return
+        self.sce_view.set("depletion"); keep=self.sce_vd.get(); frames=[]
+        try:
+            for vd in ("lo","hi"):
+                self.sce_vd.set(vd); self._sce_draw(); self._sce_cv.draw()
+                frames.append(Image.fromarray(np.asarray(self._sce_cv.buffer_rgba())[:,:,:3].copy()))
+            frames[0].save(p,save_all=True,append_images=frames[1:],duration=1400,loop=0)
+            self._sce_msg(f"Saved {p} (V_D = {SCE_VDL:g} V ↔ {SCE_VDD:g} V)")
+        except Exception as e: messagebox.showerror("Export GIF",str(e),parent=self._sce_top)
+        finally:
+            self.sce_vd.set(keep); self._sce_draw()
+    # ─── COMPARISON GRID (Analysis → Compare devices) ──────────
+    CMP_COLS=[("cell","Cell",230),("sweep","Sweep",150),("pts","Points",60),("BV","BV (V)",70),
+              ("Vlast","V reached (V)",100),("Jlast","J at the end (A/cm²)",140),("Ronsp","R_on,sp (mΩ·cm²)",125),
+              ("Vth","V_th (V)",70),("SS","SS (mV/dec)",95),("Emax","E_max (MV/cm)",110),("dt","Time (s)",70),
+              ("state","Results",260)]
+    def _cmp_default_dir(self):
+        return self._load_settings().get("cmp_dir") or os.path.join(os.path.expanduser("~"),"SemiSim3D","comparisons")
+    def _cmp_win(self):
+        top=getattr(self,"_cmp_top",None)
+        if top is not None and top.winfo_exists():
+            top.deiconify(); top.lift(); return
+        top=tk.Toplevel(self); top.configure(bg=C["panel"]); self._cmp_top=top
+        try:
+            W=min(1500,int(self.winfo_screenwidth()*0.9)); H=min(1020,int(self.winfo_screenheight()*0.9))
+            top.geometry(f"{W}x{H}+{max(0,self.winfo_rootx()+60)}+{max(0,self.winfo_rooty()+20)}")
+        except Exception: pass
+        if not hasattr(self,"_cmp"):
+            self._cmp=cmp_new(); self._cmp["_path"]=None; self._cmp_data={}; self._cmp_sel=None; self._cmp_dirty=False
+            self.cmp_view=tk.StringVar(value="maps"); self.cmp_qty=tk.StringVar(value=CMP_QTY[0][1])
+            self.cmp_pt=tk.IntVar(value=CMP_STORE-1); self.cmp_same=tk.BooleanVar(value=True)
+            self.cmp_eq=tk.BooleanVar(value=True); self.cmp_overlay=tk.BooleanVar(value=False)
+            self.cmp_log=tk.BooleanVar(value=True); self.cmp_title=tk.StringVar(value=self._cmp["title"])
+            self.cmp_title.trace_add("write",lambda *a:self._cmp_title_changed())
+        pn=dict(bg=C["panel"])
+        r1=tk.Frame(top,**pn); r1.pack(fill=tk.X,padx=8,pady=(6,2))
+        self._btn(r1,"New",self._cmp_new_ask,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r1,"Open…",self._cmp_open,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r1,"Save",self._cmp_save,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r1,"Save as…",self._cmp_save_as,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        mb=ttk.Menubutton(r1,text="Examples ▾",style="TMenubutton"); mb.pack(side=tk.LEFT,padx=6)
+        em=tk.Menu(mb,tearoff=0,bg=C["panel"],fg=C["text"],activebackground=C["accent"],activeforeground="white",
+                   font=self.F["ui"])
+        for p in sorted(glob_files(CMP_EXAMPLES,".json")):
+            try: ttl=cmp_load(p)["title"]
+            except Exception: continue
+            em.add_command(label=ttl,command=lambda p=p:self._cmp_example(p))
+        if em.index("end") is None: em.add_command(label="(no examples found)",state="disabled")
+        mb["menu"]=em
+        tk.Label(r1,text="Title",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(10,2))
+        tk.Entry(r1,textvariable=self.cmp_title,width=44,bg=C["field"],fg=C["text"],insertbackground=C["text"],
+                 relief="flat",font=self.F["ui"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r1,"How? (help)",lambda:self._help("Comparing devices"),bg=C["border"]).pack(side=tk.RIGHT,padx=2)
+        r2=tk.Frame(top,**pn); r2.pack(fill=tk.X,padx=8,pady=2)
+        tk.Label(r2,text="Rows",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        self._btn(r2,"−",lambda:self._cmp_size(-1,0),bg=C["border"]).pack(side=tk.LEFT,padx=1)
+        self._btn(r2,"+",lambda:self._cmp_size(1,0),bg=C["border"]).pack(side=tk.LEFT,padx=1)
+        tk.Label(r2,text="  Columns",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        self._btn(r2,"−",lambda:self._cmp_size(0,-1),bg=C["border"]).pack(side=tk.LEFT,padx=1)
+        self._btn(r2,"+",lambda:self._cmp_size(0,1),bg=C["border"]).pack(side=tk.LEFT,padx=1)
+        self._btn(r2,"Put the editor's device here",self._cmp_put_editor).pack(side=tk.LEFT,padx=(12,2))
+        self._btn(r2,"Load into the editor",self._cmp_to_editor,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r2,"Rename…",self._cmp_rename,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r2,"Clear",self._cmp_clear,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r2,"Fill a row / column…",self._cmp_fill_win,bg="#7a3fc4").pack(side=tk.LEFT,padx=(12,2))
+        self._btn(r2,"Same sweep for all",self._cmp_same_sweep,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        r3=tk.Frame(top,**pn); r3.pack(fill=tk.X,padx=8,pady=2)
+        self._btn(r3,"▶ Run missing",lambda:self._cmp_run("missing"),bg=C["green"],fg="#03130a").pack(side=tk.LEFT,padx=2)
+        self._btn(r3,"Run all again",lambda:self._cmp_run("all"),bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r3,"Run this cell",lambda:self._cmp_run("sel"),bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r3,"■ Stop",self._stop,bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self._btn(r3,"Open this cell in the main window",self._cmp_open_cell,bg=C["border"]).pack(side=tk.LEFT,padx=(12,2))
+        self._cmp_sel_lbl=tk.Label(r3,text="",**pn,fg=C["accent"],font=self.F["uib"],anchor="w")
+        self._cmp_sel_lbl.pack(side=tk.LEFT,padx=10)
+        self._cmp_status=tk.Label(top,text="",**pn,fg=C["yellow"],font=self.F["small"],anchor="w",justify="left")
+        self._cmp_status.pack(fill=tk.X,padx=10)
+        r4=tk.Frame(top,**pn); r4.pack(fill=tk.X,padx=8,pady=(2,2))
+        tk.Label(r4,text="Show",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        for v,lab in (("maps","Maps"),("curves","I-V curves")):
+            tk.Radiobutton(r4,text=lab,variable=self.cmp_view,value=v,command=self._cmp_draw,**pn,fg=C["text"],
+                           selectcolor=C["field"],activebackground=C["panel"],activeforeground=C["text"],
+                           font=self.F["ui"]).pack(side=tk.LEFT,padx=3)
+        cb=ttk.Combobox(r4,textvariable=self.cmp_qty,values=[q[1] for q in CMP_QTY],state="readonly",width=30,
+                        font=self.F["ui"]); cb.pack(side=tk.LEFT,padx=(8,2))
+        cb.bind("<<ComboboxSelected>>",lambda e:self._cmp_draw())
+        tk.Label(r4,text="  at point",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        sc=ttk.Scale(r4,from_=0,to=CMP_STORE-1,orient="horizontal",length=140,
+                     command=lambda v:self._cmp_pt_moved(v)); sc.set(self.cmp_pt.get()); sc.pack(side=tk.LEFT,padx=2)
+        self._cmp_pt_scale=sc
+        self._cmp_pt_lbl=tk.Label(r4,text="",**pn,fg=C["text"],font=self.F["small"],width=16,anchor="w")
+        self._cmp_pt_lbl.pack(side=tk.LEFT)
+        self._check(r4,"same colour scale",self.cmp_same,self._cmp_draw)
+        self._check(r4,"equipotentials",self.cmp_eq,self._cmp_draw)
+        self._check(r4,"curves in one plot",self.cmp_overlay,self._cmp_draw)
+        self._check(r4,"log |I|",self.cmp_log,self._cmp_draw)
+        self._btn(r4,"CSV…",self._cmp_csv,bg=C["border"]).pack(side=tk.RIGHT,padx=2)
+        self._btn(r4,"GIF…",self._cmp_gif,bg=C["border"]).pack(side=tk.RIGHT,padx=2)
+        self._btn(r4,"PNG…",self._cmp_png,bg=C["border"]).pack(side=tk.RIGHT,padx=2)
+        pw=ttk.PanedWindow(top,orient=tk.VERTICAL); pw.pack(fill=tk.BOTH,expand=True,padx=4,pady=(2,6))
+        fr=tk.Frame(pw,bg=C["bg"]); tf=tk.Frame(pw,**pn)
+        pw.add(fr,weight=5); pw.add(tf,weight=1)
+        self._cmp_fig=Figure(figsize=(12,7),facecolor=C["bg"])
+        self._cmp_cv=FigureCanvasTkAgg(self._cmp_fig,master=fr); self._cmp_cv.get_tk_widget().pack(fill=tk.BOTH,expand=True)
+        self._cmp_cv.mpl_connect("button_press_event",self._cmp_click)
+        self._cmp_cv.mpl_connect("pick_event",self._cmp_pick)
+        cols=[c for c,_,_ in self.CMP_COLS]
+        tv=ttk.Treeview(tf,columns=cols,show="headings",height=5,selectmode="browse")
+        for c,lab,w in self.CMP_COLS:
+            tv.heading(c,text=lab); tv.column(c,width=w,minwidth=40,anchor="w" if c in ("cell","sweep","state") else "center",
+                                              stretch=c=="state")
+        vs=ttk.Scrollbar(tf,orient="vertical",command=tv.yview); hs=ttk.Scrollbar(tf,orient="horizontal",command=tv.xview)
+        tv.configure(yscrollcommand=vs.set,xscrollcommand=hs.set)
+        tv.grid(row=0,column=0,sticky="nsew"); vs.grid(row=0,column=1,sticky="ns"); hs.grid(row=1,column=0,sticky="ew")
+        tf.rowconfigure(0,weight=1); tf.columnconfigure(0,weight=1)
+        tv.bind("<<TreeviewSelect>>",lambda e:self._cmp_tv_sel())
+        self._cmp_tv=tv
+        top.protocol("WM_DELETE_WINDOW",self._cmp_close)
+        self._cmp_titlebar(); self._cmp_reload()
+    # ── file
+    def _cmp_titlebar(self):
+        p=self._cmp.get("_path")
+        if getattr(self,"_cmp_top",None) is not None and self._cmp_top.winfo_exists():
+            self._cmp_top.title(f"Compare devices - {self._cmp['title']}"+(f"  ({p})" if p else "  (not saved yet)")
+                                +(" *" if self._cmp_dirty else ""))
+    def _cmp_changed(self):
+        self._cmp_dirty=True; self._cmp_titlebar()
+    def _cmp_title_changed(self):
+        v=self.cmp_title.get().strip()
+        if v and v!=self._cmp["title"]: self._cmp["title"]=v; self._cmp_changed(); self._debounce("_cmp_ttl_id",self._cmp_draw,500)
+    def _cmp_keep_going(self):
+        """True if there is nothing unsaved, or the user lets it go (or saves it)."""
+        if not self._cmp_dirty or not self._cmp["cells"]: return True
+        a=messagebox.askyesnocancel("Compare devices",f"Save the changes to '{self._cmp['title']}' first?",
+                                    parent=self._cmp_top)
+        if a is None: return False
+        return self._cmp_save() if a else True
+    def _cmp_close(self):
+        if self._cmp_keep_going(): self._cmp_top.destroy()
+    def _cmp_set(self,cmp,path=None):
+        cmp["_path"]=path; self._cmp=cmp; self._cmp_data={}; self._cmp_sel=None; self._cmp_dirty=False
+        self.cmp_title.set(cmp["title"]); self._cmp_titlebar(); self._cmp_reload()
+    def _cmp_new_ask(self):
+        if self.busy or not self._cmp_keep_going(): return
+        self._cmp_set(cmp_new())
+    def _cmp_open(self):
+        if self.busy or not self._cmp_keep_going(): return
+        d=self._cmp_default_dir()
+        p=filedialog.askopenfilename(parent=self._cmp_top,initialdir=d if os.path.isdir(d) else os.path.expanduser("~"),
+                                     filetypes=[("SemiSim comparison","*.json"),("All files","*")],
+                                     title="Open a comparison")
+        if not p: return
+        try: cmp=cmp_load(p)
+        except ValueError as e: messagebox.showerror("Open comparison",str(e),parent=self._cmp_top); return
+        self._settings_put(cmp_dir=os.path.dirname(p)); self._cmp_set(cmp,p)
+    def _cmp_example(self,p):
+        if self.busy or not self._cmp_keep_going(): return
+        try: cmp=cmp_load(p)
+        except ValueError as e: messagebox.showerror("Example",str(e),parent=self._cmp_top); return
+        self._cmp_set(cmp,None)
+        self._cmp_msg(f"Example '{cmp['title']}' - "+("its results come with the program (shown where they match); "
+                      if cmp.get("bundled") else "")+"▶ Run missing computes the rest (it asks where to save first).")
+    def _cmp_save(self):
+        p=self._cmp.get("_path")
+        if not p: return self._cmp_save_as()
+        try: cmp_save(p,self._cmp)
+        except Exception as e: messagebox.showerror("Save comparison",str(e),parent=self._cmp_top); return False
+        self._cmp_dirty=False; self._cmp_titlebar(); return True
+    def _cmp_save_as(self):
+        d=self._cmp_default_dir()
+        try: os.makedirs(d,exist_ok=True)
+        except OSError: d=os.path.expanduser("~")
+        nm="".join(ch if ch.isalnum() or ch in "-_ " else "_" for ch in self._cmp["title"]).strip().replace(" ","_") or "comparison"
+        p=filedialog.asksaveasfilename(parent=self._cmp_top,initialdir=d,initialfile=nm+".json",defaultextension=".json",
+                                       filetypes=[("SemiSim comparison","*.json")],title="Save the comparison as")
+        if not p: return False
+        old=self._cmp.get("_path"); self._cmp["_path"]=p
+        if not self._cmp_save(): self._cmp["_path"]=old; return False
+        self._settings_put(cmp_dir=os.path.dirname(p))
+        self._cmp_msg(f"Saved {p}; results go to {cmp_results_dir(p)}"); self._cmp_reload(); return True
+    # ── table editing
+    def _cmp_size(self,dr,dc):
+        if self.busy: return
+        nr,nc=len(self._cmp["rows"])+dr,len(self._cmp["cols"])+dc
+        if not (1<=nr<=CMP_MAX and 1<=nc<=CMP_MAX): return
+        lost=[c["name"] for k,c in self._cmp["cells"].items() if cmp_rc(k)[0]>=nr or cmp_rc(k)[1]>=nc]
+        if lost and not messagebox.askyesno("Compare devices","Remove "+", ".join(lost)+"?",parent=self._cmp_top): return
+        cmp_resize(self._cmp,nr,nc)
+        if self._cmp_sel and self._cmp_sel not in [cmp_key(r,c) for r in range(nr) for c in range(nc)]: self._cmp_sel=None
+        self._cmp_changed(); self._cmp_reload()
+    def _cmp_target(self,empty_ok=True):
+        """The selected cell's key; without a selection the first empty cell is chosen."""
+        if self._cmp_sel is None and empty_ok:
+            for r in range(len(self._cmp["rows"])):
+                for c in range(len(self._cmp["cols"])):
+                    if cmp_key(r,c) not in self._cmp["cells"]: self._cmp_select(cmp_key(r,c)); return self._cmp_sel
+        return self._cmp_sel
+    def _cmp_put_editor(self):
+        if self.busy: return
+        k=self._cmp_target()
+        if k is None: messagebox.showinfo("Compare devices","Click a cell first.",parent=self._cmp_top); return
+        try: self._snapshot()
+        except ValueError as e: messagebox.showerror("Compare devices",str(e),parent=self._cmp_top); return
+        js=json.loads(json.dumps(self._device_json()))
+        if not (js.get("sweep") or {}).get("tgt"):
+            messagebox.showinfo("Compare devices","Set up the sweep of this device on the Sweep page first (the swept "
+                                "terminal and its range): every cell runs its own sweep.",parent=self._cmp_top); return
+        r,c=cmp_rc(k); cell=cmp_put(self._cmp,r,c,js,self.tname)
+        self._cmp_changed(); self._cmp_reload()
+        sw=js["sweep"]; self._cmp_msg(f"Cell {r+1},{c+1} = '{cell['name']}' (sweep {sw.get('tgt')} {float(sw.get('Vs',0)):g} → "
+                                      f"{float(sw.get('Ve',0)):g} V, {sw.get('N')} points)")
+    def _cmp_to_editor(self):
+        cell=self._cmp["cells"].get(self._cmp_sel or "")
+        if cell is None or self.busy: return
+        js=copy.deepcopy(cell["device"])
+        try: check_device_json(js); parts=self._device_parts(js)
+        except Exception as e: messagebox.showerror("Compare devices",str(e),parent=self._cmp_top); return
+        self._apply_device_json(js,*parts,src=cell["name"],label=f"comparison cell '{cell['name']}'")
+        self.sv.set(f"Comparison cell '{cell['name']}' is in the editor - change it and press 'Put the editor's "
+                    f"device here' to store it back"); self.lift()
+    def _cmp_rename(self,key=None):
+        from tkinter import simpledialog
+        key=key or self._cmp_sel; cell=self._cmp["cells"].get(key or "")
+        if cell is None: return
+        v=simpledialog.askstring("Rename cell","Name of the cell:",initialvalue=cell["name"],parent=self._cmp_top)
+        if v and v.strip(): cell["name"]=v.strip(); self._cmp_changed(); self._cmp_draw(); self._cmp_table()
+    def _cmp_clear(self):
+        k=self._cmp_sel
+        if not k or k not in self._cmp["cells"] or self.busy: return
+        if not messagebox.askyesno("Compare devices",f"Remove '{self._cmp['cells'][k]['name']}' from the table?",
+                                   parent=self._cmp_top): return
+        del self._cmp["cells"][k]; self._cmp_data.pop(k,None); self._cmp_changed(); self._cmp_draw(); self._cmp_table()
+    def _cmp_header(self,which,i):
+        from tkinter import simpledialog
+        lst=self._cmp["rows" if which=="row" else "cols"]
+        v=simpledialog.askstring("Rename",f"Name of {which} {i+1}:",initialvalue=lst[i],parent=self._cmp_top)
+        if v and v.strip(): lst[i]=v.strip(); self._cmp_changed(); self._cmp_draw()
+    def _cmp_fill_win(self):
+        k=self._cmp_sel; cell=self._cmp["cells"].get(k or "")
+        if cell is None or self.busy:
+            messagebox.showinfo("Fill","Click a cell that holds a device: it is the starting point, and the cells to "
+                                "its right (or below it) get its device with one thing changed.",parent=self._cmp_top); return
+        r,c=cmp_rc(k); dev=cell["device"]
+        top=tk.Toplevel(self._cmp_top); top.title("Fill a row or a column"); top.configure(bg=C["panel"])
+        top.transient(self._cmp_top)
+        pn=dict(bg=C["panel"])
+        tk.Label(top,text=f"From cell {r+1},{c+1}: '{cell['name']}'.  The first value replaces this cell, the next ones go "
+                          f"to the cells after it; every one is a copy of this device with one thing changed.",
+                 **pn,fg=C["sub"],font=self.F["small"],wraplength=520,justify="left").pack(fill=tk.X,padx=10,pady=(8,4))
+        g=tk.Frame(top,**pn); g.pack(fill=tk.X,padx=10,pady=4)
+        dirv=tk.StringVar(value="row")
+        tk.Label(g,text="Direction",**pn,fg=C["sub"],font=self.F["ui"]).grid(row=0,column=0,sticky="w",pady=2)
+        f=tk.Frame(g,**pn); f.grid(row=0,column=1,sticky="w")
+        for v,lab in (("row","along the row (to the right)"),("col","down the column")):
+            tk.Radiobutton(f,text=lab,variable=dirv,value=v,**pn,fg=C["text"],selectcolor=C["field"],
+                           activebackground=C["panel"],font=self.F["ui"]).pack(side=tk.LEFT,padx=2)
+        kinds=[lab for _,lab in CMP_VARY]; kv=tk.StringVar(value=kinds[0])
+        tk.Label(g,text="Change",**pn,fg=C["sub"],font=self.F["ui"]).grid(row=1,column=0,sticky="w",pady=2)
+        kcb=ttk.Combobox(g,textvariable=kv,values=kinds,state="readonly",width=42,font=self.F["ui"]); kcb.grid(row=1,column=1,sticky="w")
+        tk.Label(g,text="Which",**pn,fg=C["sub"],font=self.F["ui"]).grid(row=2,column=0,sticky="w",pady=2)
+        tv=tk.StringVar(); tcb=ttk.Combobox(g,textvariable=tv,values=[],state="readonly",width=52,font=self.F["ui"])
+        tcb.grid(row=2,column=1,sticky="w")
+        tk.Label(g,text="Values",**pn,fg=C["sub"],font=self.F["ui"]).grid(row=3,column=0,sticky="w",pady=2)
+        vv=tk.StringVar(); tk.Entry(g,textvariable=vv,width=44,bg=C["field"],fg=C["text"],insertbackground=C["text"],
+                                    relief="flat",font=self.F["mono"]).grid(row=3,column=1,sticky="w")
+        hint=tk.Label(g,text="",**pn,fg=C["sub"],font=self.F["small"]); hint.grid(row=4,column=1,sticky="w")
+        hv=tk.BooleanVar(value=True)
+        tk.Checkbutton(g,text="name the columns / rows after the values",variable=hv,**pn,fg=C["text"],
+                       selectcolor=C["field"],activebackground=C["panel"],font=self.F["ui"]).grid(row=5,column=1,sticky="w",pady=2)
+        regs=cmp_regions(dev); semi=[(i,tx) for i,tx in regs if dev["regs"][i].get("mat") not in INSULATORS]
+        mats=sorted({rg.get("mat") for rg in dev["regs"]})
+        def kind_of(): return CMP_VARY[kinds.index(kv.get())][0]
+        def upd(_=None):
+            kd=kind_of()
+            if kd=="doping": opts=[tx for _,tx in semi]; hint.config(text="e.g. 1e15, 3e15, 1e16 (cm⁻³)")
+            elif kd=="material": opts=[tx for _,tx in regs]; hint.config(text="e.g. Si, 4H-SiC, GaN")
+            elif kd=="allmat": opts=mats; hint.config(text="e.g. Si, 4H-SiC, GaN  (every region of the chosen material)")
+            elif kd=="T": opts=[]; hint.config(text="e.g. 300, 375, 450 (K)")
+            else: opts=[]; hint.config(text="e.g. -200, -1500, -1500 (V): each cell's own sweep range")
+            tcb.configure(values=opts,state="readonly" if opts else "disabled"); tv.set(opts[0] if opts else "")
+        kcb.bind("<<ComboboxSelected>>",upd); upd()
+        def go():
+            kd=kind_of()
+            try:
+                vals,labs=cmp_parse_values(kd,vv.get())
+                if kd=="doping": tgt=semi[[tx for _,tx in semi].index(tv.get())][0]
+                elif kd=="material": tgt=regs[[tx for _,tx in regs].index(tv.get())][0]
+                elif kd=="allmat": tgt=tv.get()
+                else: tgt=None
+                cmp_fill(self._cmp,r,c,dirv.get(),kd,tgt,vals,labs,name_headers=hv.get())
+            except (ValueError,IndexError) as e:
+                messagebox.showerror("Fill",str(e) or "choose what to change",parent=top); return
+            top.destroy(); self._cmp_changed(); self._cmp_reload()
+            self._cmp_msg(f"Filled {len(vals)} cell(s) from '{cell['name']}' - ▶ Run missing computes them")
+        bf=tk.Frame(top,**pn); bf.pack(fill=tk.X,padx=10,pady=(4,10))
+        self._btn(bf,"Fill",go,bg=C["green"],fg="#03130a").pack(side=tk.RIGHT,padx=3)
+        self._btn(bf,"Cancel",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
+    def _cmp_same_sweep(self):
+        k=self._cmp_sel; cell=self._cmp["cells"].get(k or "")
+        if cell is None or self.busy:
+            messagebox.showinfo("Same sweep","Click the cell whose sweep the others should get.",parent=self._cmp_top); return
+        sw=cell["device"].get("sweep") or {}
+        if not messagebox.askyesno("Same sweep",f"Give every other cell the sweep of '{cell['name']}': {sw.get('tgt')} "
+                                   f"{float(sw.get('Vs',0)):g} → {float(sw.get('Ve',0)):g} V, {sw.get('N')} points"
+                                   f"{', BV knee '+format(float(sw.get('bv') or 0),'g')+' A/cm²' if sw.get('bv') else ''}? "
+                                   f"(Cells without a terminal '{sw.get('tgt')}' keep their own.)",parent=self._cmp_top): return
+        done,skip=cmp_copy_sweep(self._cmp,k)
+        self._cmp_changed(); self._cmp_reload()
+        self._cmp_msg(f"Sweep copied to {len(done)} cell(s)"+(f"; kept their own (no terminal '{sw.get('tgt')}'): "
+                      +", ".join(skip) if skip else ""))
+    # ── selection, clicks
+    def _cmp_select(self,key):
+        self._cmp_sel=key; cell=self._cmp["cells"].get(key or "")
+        if key is None: txt=""
+        else:
+            r,c=cmp_rc(key); txt=f"cell {r+1},{c+1}: "+(cell["name"] if cell else "(empty)")
+        try: self._cmp_sel_lbl.config(text=txt)
+        except Exception: pass
+        try:
+            if key in self._cmp_tv.get_children() and key not in self._cmp_tv.selection(): self._cmp_tv.selection_set(key)
+        except Exception: pass
+    def _cmp_tv_sel(self):
+        s=self._cmp_tv.selection()
+        if s and s[0]!=self._cmp_sel: self._cmp_select(s[0]); self._cmp_draw()
+    def _cmp_click(self,ev):
+        key=getattr(ev.inaxes,"_cmp_key",None) if ev.inaxes is not None else None
+        if key is None: return
+        self._cmp_select(key); self._cmp_draw()
+        if ev.button!=1 or ev.dblclick:
+            cell=self._cmp["cells"].get(key); d=self._cmp_data.get(key)
+            m=tk.Menu(self._cmp_top,tearoff=0,bg=C["panel"],fg=C["text"],activebackground=C["accent"],
+                      activeforeground="white",font=self.F["ui"])
+            m.add_command(label="Put the editor's device here",command=self._cmp_put_editor)
+            if cell is not None:
+                m.add_command(label="Load into the editor",command=self._cmp_to_editor)
+                if d is not None and not d.get("stale"):
+                    m.add_command(label="Open in the main window"+(" (fields solved first: light copy)" if d.get("light") else ""),
+                                  command=self._cmp_open_cell)
+                m.add_command(label="Run this cell",command=lambda:self._cmp_run("sel"))
+                m.add_command(label="Fill a row / column from here…",command=self._cmp_fill_win)
+                m.add_command(label="Rename…",command=self._cmp_rename)
+                m.add_separator(); m.add_command(label="Clear",command=self._cmp_clear)
+            w=self._cmp_cv.get_tk_widget()
+            try: m.tk_popup(w.winfo_rootx()+int(ev.x),w.winfo_rooty()+int(w.winfo_height()-ev.y))
+            finally: m.grab_release()
+    def _cmp_pick(self,ev):
+        h=getattr(ev.artist,"_cmp_hdr",None)
+        if h is not None: self.after(10,lambda:self._cmp_header(*h))
+    def _cmp_pt_moved(self,v):
+        k=int(round(float(v)))
+        if k!=self.cmp_pt.get(): self.cmp_pt.set(k); self._debounce("_cmp_pt_id",self._cmp_draw,80)
+    def _cmp_msg(self,txt):
+        try: self._cmp_status.config(text=txt)
+        except Exception: pass
+    # ── results
+    def _cmp_folder(self):
+        p=self._cmp.get("_path"); return cmp_results_dir(p) if p else None
+    def _cmp_bundled(self):
+        b=self._cmp.get("bundled")
+        if not b: return None
+        f=os.path.join(CMP_EXAMPLES,str(b)); return f if os.path.isdir(f) else None
+    def _cmp_read(self,p):
+        """A cell's results (cached while the file does not change)."""
+        mt=os.path.getmtime(p); cache=self.__dict__.setdefault("_cmp_cache",{})
+        hit=cache.get(p)
+        if hit is None or hit[0]!=mt: hit=(mt,cmp_load_cell(p)); cache[p]=hit
+        return dict(hit[1]) if hit[1] is not None else None
+    def _cmp_reload(self):
+        """Read every cell's results file: the comparison's own folder first,
+        then the results that come with an example; a result whose device
+        was changed since is kept but marked stale."""
+        self._cmp_data={}; folder=self._cmp_folder(); bfold=self._cmp_bundled(); bad=[]
+        for k,cell in self._cmp["cells"].items():
+            for f,bund in ((folder,False),(bfold,True)):
+                if not f: continue
+                p=cmp_cell_path(f,cell)
+                if not os.path.isfile(p): continue
+                try: d=self._cmp_read(p)
+                except Exception as e: bad.append(f"{os.path.basename(p)} ({e})"); continue
+                if d is None: continue
+                d["bundled"]=bund; d["stale"]=d.get("dhash")!=cmp_device_hash(cell["device"])
+                if bund and d["stale"]: continue
+                self._cmp_data[k]=d; break
+        n=len(self._cmp["cells"]); ok=sum(1 for d in self._cmp_data.values() if not d["stale"])
+        st=sum(1 for d in self._cmp_data.values() if d["stale"]); nb=sum(1 for d in self._cmp_data.values() if d["bundled"])
+        txt=(f"{n} device(s) in {len(self._cmp['rows'])} × {len(self._cmp['cols'])} cells; {ok} computed"
+             +(f" ({nb} come with the program)" if nb else "")+(f", {st} changed since computed" if st else "")
+             +("" if ok==n else " - ▶ Run missing computes the rest")
+             +("   ·   not saved yet: Run asks where" if not self._cmp.get("_path") else ""))
+        if not n: txt=("Empty table.  Load a device in the main window (template, your edits), set up its sweep on the Sweep "
+                       "page, click a cell here and press 'Put the editor's device here'.  'Fill a row / column…' then makes "
+                       "variants (doping, material, temperature, sweep end).  Or open one of the Examples.")
+        if bad: txt+="\nUnreadable: "+", ".join(bad)
+        self._cmp_msg(txt); self._cmp_select(self._cmp_sel); self._cmp_draw(); self._cmp_table()
+    def _cmp_run(self,mode):
+        """Compute cells: 'missing' (no up-to-date result), 'all' or 'sel' (the selected one)."""
+        if self.busy: return
+        cells=self._cmp["cells"]
+        if not cells: messagebox.showinfo("Compare devices","Put devices into the cells first.",parent=self._cmp_top); return
+        order=[cmp_key(r,c) for r in range(len(self._cmp["rows"])) for c in range(len(self._cmp["cols"]))]
+        if mode=="sel": keys=[self._cmp_sel] if self._cmp_sel in cells else []
+        elif mode=="all": keys=[k for k in order if k in cells]
+        else: keys=[k for k in order if k in cells and (k not in self._cmp_data or self._cmp_data[k]["stale"])]
+        if not keys:
+            self._cmp_msg("Nothing to compute: every cell has its results ('Run all again' computes them anew)."
+                          if mode=="missing" else "Click a cell that holds a device first."); return
+        if not self._cmp.get("_path"):
+            messagebox.showinfo("Compare devices","Save the comparison first: its results go into a folder next to it.",
+                                parent=self._cmp_top)
+            if not self._cmp_save_as(): return
+        elif self._cmp_dirty: self._cmp_save()
+        folder=self._cmp_folder(); plane,pos=self._cmp.get("plane","auto"),float(self._cmp.get("pos",0.5))
+        todo={k:copy.deepcopy(cells[k]) for k in keys}
+        job=Job("sweep",len(keys)); job.nthreads=self._nthreads()
+        self._c_sig=None; self._c_ok=False; self._c_sol=None            # the core will hold the cells' devices
+        self._log(f"Comparison '{self._cmp['title']}': computing {len(keys)} cell(s) → {folder}")
+        self._cmp_msg(f"Computing {len(keys)} cell(s)… each is saved as soon as it is done (Stop keeps the finished ones)")
+        def work(job):
+            done=[]; errs=[]
+            for i,k in enumerate(keys):
+                if job.stop: break
+                cell=todo[k]; job.tag=f"cell {i+1}/{len(keys)} {cell['name']} · "
+                try: c=cmp_run_cell(cell,folder,plane,pos,job,job.nthreads)
+                except Exception as e:
+                    errs.append(f"{cell['name']}: {e}"); continue
+                if c is None: break
+                self._q.put(("call",lambda k=k,c=c:self._cmp_cell_done(k,c)))
+                done.append(k)
+            return dict(done=done,errs=errs,stopped=job.stop,n=len(keys),t0=job.t0)
+        self._start(job,work,self._cmp_run_done)
+    def _cmp_cell_done(self,k,c):
+        cell=self._cmp["cells"].get(k)
+        if cell is None or cell["id"]!=c["id"]: return
+        c["bundled"]=False; c["stale"]=c["dhash"]!=cmp_device_hash(cell["device"]); self._cmp_data[k]=c
+        m=c["metrics"]
+        self._log(f"Comparison: {c['name']}: {self._cmp_summary(m)} ({c['dt']:.0f} s)")
+        if getattr(self,"_cmp_top",None) is not None and self._cmp_top.winfo_exists(): self._cmp_draw(); self._cmp_table()
+    def _cmp_run_done(self,r):
+        dt=time.time()-r["t0"]
+        txt=f"{len(r['done'])} of {r['n']} cell(s) computed in {dt/60:.1f} min"+(" - stopped" if r["stopped"] else "")
+        if r["errs"]: txt+="\nNot computed: "+"; ".join(r["errs"])
+        self.sv.set("Comparison: "+txt.split("\n")[0]); self._cmp_msg(txt)
+        if r["errs"]: self._log("Comparison: "+"; ".join(r["errs"]))
+    def _cmp_open_cell(self):
+        d=self._cmp_data.get(self._cmp_sel or "")
+        if d is None or self.busy:
+            messagebox.showinfo("Compare devices","Click a computed cell first.",parent=self._cmp_top); return
+        self._load_results(d["path"]); self.lift()
+    # ── numbers
+    @staticmethod
+    def _cmp_summary(m):
+        f=lambda v,fmt: (format(v,fmt) if isinstance(v,(int,float)) and v==v else "–")
+        if m.get("kind")=="transfer": return f"V_th {f(m.get('Vth'),'.3g')} V, SS {f(m.get('SS'),'.0f')} mV/dec"
+        if "BV" in m: return f"BV {f(m['BV'],'.4g')} V, E_max {f(m.get('Emax'),'.3g')} MV/cm"
+        if "BV_stall" in m: return f"BV ≈ {f(m['BV_stall'],'.4g')} V (solver stall), E_max {f(m.get('Emax'),'.3g')} MV/cm"
+        if "BV_above" in m: return f"BV > {f(m['BV_above'],'.4g')} V, E_max {f(m.get('Emax'),'.3g')} MV/cm"
+        if "Ronsp" in m: return f"R_on,sp {f(m['Ronsp'],'.4g')} mΩ·cm²"
+        return f"{m.get('conv','?')}/{m.get('npts','?')} points, E_max {f(m.get('Emax'),'.3g')} MV/cm"
+    def _cmp_rows(self):
+        out=[]
+        f=lambda v,fmt: (format(v,fmt) if isinstance(v,(int,float)) and v==v else "–")
+        for r in range(len(self._cmp["rows"])):
+            for c in range(len(self._cmp["cols"])):
+                k=cmp_key(r,c); cell=self._cmp["cells"].get(k)
+                if cell is None: continue
+                sw=cell["device"].get("sweep") or {}; d=self._cmp_data.get(k)
+                swt=f"{sw.get('tgt')} {float(sw.get('Vs',0)):g} → {float(sw.get('Ve',0)):g} V"
+                if d is None: out.append((k,[cell["name"],swt]+["–"]*9+["not computed"])); continue
+                m=d["metrics"]
+                bv=(f(m.get("BV"),".4g") if "BV" in m else ("≈ "+f(m["BV_stall"],".4g")+" stall") if "BV_stall" in m
+                    else (("> "+f(m["BV_above"],".4g")) if "BV_above" in m else "–"))
+                st=("changed since computed - run again" if d["stale"] else
+                    ("comes with the program" if d["bundled"] else f"computed {d.get('created','?')}")
+                    +f" (SemiSim {d.get('program','?')})")
+                out.append((k,[cell["name"],swt,f"{m.get('conv','?')}/{m.get('npts','?')}",bv,f(m.get("Vlast"),".4g"),
+                               f(m.get("Jlast"),".3g"),f(m.get("Ronsp"),".4g"),f(m.get("Vth"),".3g"),f(m.get("SS"),".1f"),
+                               f(m.get("Emax"),".3g"),f(m.get("dt"),".0f"),st]))
+        return out
+    def _cmp_table(self):
+        tv=getattr(self,"_cmp_tv",None)
+        if tv is None: return
+        try: tv.delete(*tv.get_children())
+        except Exception: return
+        for k,vals in self._cmp_rows(): tv.insert("","end",iid=k,values=vals)
+        if self._cmp_sel in tv.get_children(): tv.selection_set(self._cmp_sel)
+    def _cmp_csv(self):
+        import csv
+        p=filedialog.asksaveasfilename(parent=self._cmp_top,defaultextension=".csv",filetypes=[("CSV","*.csv")],
+                                       initialfile="comparison.csv")
+        if not p: return
+        try:
+            with open(p,"w",newline="",encoding="utf-8") as f:
+                w=csv.writer(f); w.writerow(["row","column"]+[lab for _,lab,_ in self.CMP_COLS])
+                for k,vals in self._cmp_rows():
+                    r,c=cmp_rc(k); w.writerow([self._cmp["rows"][r],self._cmp["cols"][c]]+vals)
+            self._cmp_msg(f"Saved {p}")
+        except Exception as e: messagebox.showerror("CSV",str(e),parent=self._cmp_top)
+    # ── drawing
+    def _cmp_qkey(self):
+        lab=self.cmp_qty.get()
+        return next((k for k,l,_ in CMP_QTY if l==lab),"E")
+    @staticmethod
+    def _cmp_pidx(d,k):
+        n=len(d["cuts"]); return 0 if n<=1 else int(round(min(max(k,0),CMP_STORE-1)/(CMP_STORE-1)*(n-1)))
+    def _cmp_field(self,d,q,k):
+        st=d["static"]
+        if q=="dop": return np.asarray(st.get("dop"),float)
+        if not d["cuts"]: return None
+        c=d["cuts"][self._cmp_pidx(d,k)]; a=c.get(q)
+        return None if a is None else np.asarray(a,float)
+    def _cmp_scale(self,q,k):
+        """One colour range for every cell (the same scale), from all their maps."""
+        vals=[]
+        for d in self._cmp_data.values():
+            if d.get("stale"): continue
+            a=self._cmp_field(d,q,k)
+            if a is not None and np.isfinite(a).any(): vals.append(a[np.isfinite(a)])
+        if not vals: return None
+        v=np.concatenate(vals); hi=float(np.max(v)); lo=float(np.min(v))
+        if q=="E": return 0.,max(hi,1e-6)
+        if q in ("lgn","lgp"): return max(lo,hi-16.),hi
+        if q=="gen": return max(lo,hi-10.),hi
+        if q=="dop": m=float(np.max(np.abs(v))) or 1.; return -m,m
+        return lo,(hi if hi>lo else lo+1e-9)
+    def _cmp_draw(self):
+        if getattr(self,"_cmp_top",None) is None or not self._cmp_top.winfo_exists(): return
+        fig=self._cmp_fig; fig.clear(); cmp=self._cmp; nr,nc=len(cmp["rows"]),len(cmp["cols"])
+        view=self.cmp_view.get(); q=self._cmp_qkey(); kp=int(self.cmp_pt.get())
+        self._cmp_pt_lbl.config(text="last converged" if kp>=CMP_STORE-1 else ("first point" if kp==0 else
+                                f"point {kp+1} of {CMP_STORE}"))
+        if view=="curves" and self.cmp_overlay.get():
+            self._cmp_overlay(fig); self._cmp_cv.draw_idle(); return
+        maps=view=="maps"
+        gs=fig.add_gridspec(nr,nc,left=0.075,right=0.915 if maps else 0.985,top=0.86 if nr<4 else 0.89,bottom=0.075,
+                            wspace=0.3,hspace=0.55 if nr<4 else 0.7)
+        sc=self._cmp_scale(q,kp) if (maps and self.cmp_same.get()) else None
+        im=None; qlab,qunit=next(((l,u) for k,l,u in CMP_QTY if k==q),("",""))
+        for r in range(nr):
+            for c in range(nc):
+                k=cmp_key(r,c); ax=fig.add_subplot(gs[r,c]); ax._cmp_key=k
+                if r==0:
+                    t=ax.annotate(cmp["cols"][c],xy=(0.5,1.0),xycoords="axes fraction",xytext=(0,27),
+                                  textcoords="offset points",ha="center",va="bottom",fontsize=10.5,color=C["text"],
+                                  fontweight="bold",picker=True)
+                    t._cmp_hdr=("column",c)
+                if c==0:
+                    t=ax.annotate(cmp["rows"][r],xy=(0.,0.5),xycoords="axes fraction",xytext=(-50,0),
+                                  textcoords="offset points",rotation=90,ha="center",va="center",fontsize=10.5,
+                                  color=C["text"],fontweight="bold",picker=True)
+                    t._cmp_hdr=("row",r)
+                cell=cmp["cells"].get(k); d=self._cmp_data.get(k)
+                for sp in ax.spines.values():
+                    sp.set_edgecolor(C["accent"] if k==self._cmp_sel else C["border"])
+                    sp.set_linewidth(2.2 if k==self._cmp_sel else 0.8)
+                if cell is None or d is None:
+                    ax.set_xticks([]); ax.set_yticks([])
+                    msg=("empty\nclick, then 'Put the\neditor's device here'" if cell is None else
+                         f"{cell['name']}\nnot computed\n▶ Run missing")
+                    ax.text(0.5,0.5,msg,ha="center",va="center",transform=ax.transAxes,color=C["sub"],fontsize=8.5)
+                    continue
+                m=d["metrics"]
+                try:
+                    if maps: im=self._cmp_map(ax,d,q,kp,sc,xlabel=(r==nr-1)) or im
+                    else: self._cmp_iv(ax,d,xlabel=(r==nr-1))
+                except Exception as e:
+                    ax.text(0.5,0.5,f"cannot draw: {e}",ha="center",va="center",transform=ax.transAxes,color=C["red"],fontsize=8)
+                Vp=d["points"][self._cmp_pidx(d,kp)] if (maps and d["points"]) else None
+                nm=cell["name"]; nm=nm if len(nm)<=46 else "…"+nm[-45:]
+                ttl=f"{nm}\n{self._cmp_summary(m)}"+(f" · map at {Vp:.4g} V" if Vp is not None else "")
+                ax.set_title(ttl,fontsize=7.5,color=C["sub"],loc="left",pad=3)
+                if d.get("stale"):
+                    ax.text(0.5,0.5,"changed since computed\n▶ Run missing",ha="center",va="center",transform=ax.transAxes,
+                            color=C["yellow"],fontsize=9,fontweight="bold",zorder=30,
+                            bbox=dict(boxstyle="round,pad=0.3",facecolor=C["panel"],edgecolor=C["yellow"],alpha=0.85))
+        if maps and im is not None:
+            cax=fig.add_axes([0.93,0.25,0.012,0.5]); cb=fig.colorbar(im,cax=cax)
+            cb.set_label(f"{qlab} ({qunit})",color=C["text"],fontsize=9); cb.ax.tick_params(colors=C["sub"],labelsize=8)
+        sub=(f"{qlab} - {'same colour scale for all' if sc else 'own colour scale per cell'}; white lines: depletion "
+             f"edges, dashed: junctions" if maps else "I-V curve of every cell (its own sweep); BV / V_th marked, "
+             "grey dots: below the solver's resolution")
+        fig.suptitle(f"{cmp['title']}   ·   {sub}",color=C["text"],fontsize=10.5,y=0.985)
+        self._cmp_cv.draw_idle()
+    def _cmp_map(self,ax,d,q,kp,sc,xlabel=True):
+        from matplotlib.colors import ListedColormap
+        st=d["static"]; h=np.asarray(st["h"],float); v=np.asarray(st["v"],float)
+        span=max(np.ptp(h),np.ptp(v)); um=span>2000.; f=1e-3 if um else 1.
+        H,Vv=h*f,v*f; kind=np.asarray(st["kind"])
+        bgk=np.ma.masked_where(kind==0,kind.astype(float))
+        ax.pcolormesh(H,Vv,bgk,cmap=ListedColormap([C["ins"],C["metal"]]),vmin=1,vmax=2,shading="nearest")
+        Q=self._cmp_field(d,q,kp)
+        cm={"E":"E","phi":"phi","lgn":"sce","lgp":"sce","dop":"dop","gen":"gen"}[q]
+        vmin,vmax=sc if sc else (None,None)
+        if Q is not None and sc is None and np.isfinite(Q).any():
+            a=Q[np.isfinite(Q)]; vmin,vmax=float(a.min()),float(a.max())
+            if q=="E": vmin=0.
+            elif q in ("lgn","lgp"): vmin=max(vmin,vmax-16.)
+            elif q=="gen": vmin=max(vmin,vmax-10.)
+            elif q=="dop": mm=max(abs(vmin),abs(vmax)) or 1.; vmin,vmax=-mm,mm
+            if vmax<=vmin: vmax=vmin+1e-9
+        im=None
+        if Q is not None:
+            im=ax.pcolormesh(H,Vv,np.ma.masked_invalid(Q),cmap=cmap_for(cm),vmin=vmin,vmax=vmax,shading="nearest")
+        cut=d["cuts"][self._cmp_pidx(d,kp)] if d["cuts"] else None
+        Nn=np.asarray(st.get("Nnet"),float)
+        with np.errstate(all="ignore"):
+            if cut is not None:
+                car=np.log10(10.**np.nan_to_num(np.asarray(cut["lgn"],float),nan=-300.)+
+                             10.**np.nan_to_num(np.asarray(cut["lgp"],float),nan=-300.))
+                lr=np.where(kind==0,car-np.log10(np.abs(Nn)),np.nan)
+                if np.isfinite(lr).any() and np.nanmin(lr)<np.log10(0.5)<np.nanmax(lr):
+                    ax.contour(H,Vv,lr,levels=[np.log10(0.5)],colors=C["outline"],linewidths=1.1,linestyles="solid")
+            if np.isfinite(Nn).any() and np.nanmin(Nn)<0<np.nanmax(Nn):
+                ax.contour(H,Vv,np.where(kind==0,np.sign(Nn),np.nan),levels=[0.],colors=C["outline"],linewidths=0.8,
+                           linestyles="dashed",alpha=0.8)
+            if self.cmp_eq.get() and cut is not None:
+                phi=np.asarray(cut["phi"],float)
+                if np.isfinite(phi).any() and np.nanmax(phi)>np.nanmin(phi):
+                    lv=np.linspace(np.nanmin(phi),np.nanmax(phi),14)[1:-1]
+                    ax.contour(H,Vv,phi,levels=lv,colors="#cbd5e1",linewidths=0.45,alpha=0.55,linestyles="solid")
+        ax.set_xlim(H.min(),H.max())
+        if d["plane"] in ("xy","yz"): ax.set_ylim(Vv.max(),Vv.min())          # y = depth, down
+        else: ax.set_ylim(Vv.min(),Vv.max())
+        un="µm" if um else "nm"; hn,vn={"xy":("x","y"),"xz":("x","z"),"yz":("z","y")}[d["plane"]]
+        if xlabel: ax.set_xlabel(f"{hn} ({un})",fontsize=7.5,labelpad=1)
+        ax.set_ylabel(f"{vn} ({un})"+(" depth" if vn=="y" else ""),fontsize=7.5,labelpad=1)
+        ax.tick_params(labelsize=7)
+        return im
+    def _cmp_curve(self,d):
+        """(V, |current|, its resolution floor, unit label, converged mask,
+        resolved mask: converged and above the floor) of a cell's observed terminal."""
+        R=d["R"]; m=d["metrics"]; info=d["info"]; okey=m.get("okey")
+        V=np.asarray(R["V"],float); I=np.asarray(R["I"],float); cv=np.asarray(R["conv"],bool)
+        gd=dict(d["groups"]); idx=gd.get(okey) or [0]
+        Io=np.abs(I[:,idx].sum(axis=1)) if I.ndim==2 and len(V) else np.zeros(len(V))
+        F=np.asarray(R.get("F",np.zeros_like(I)),float)
+        Fo=np.abs(F[:,idx].sum(axis=1)) if F.shape==I.shape and len(V) else np.zeros(len(V))
+        res=cv&(Io>=Fo)
+        A=info.get("A") or []; a=float(sum(A[c] for c in idx)) if A else 0.
+        if a>0: return V,Io/(a*1e4),Fo/(a*1e4),f"|J_{okey}| (A/cm²)",cv,res
+        return V,Io,Fo,f"|I_{okey}| (A per cell)",cv,res
+    @staticmethod
+    def _cmp_short(m):
+        f=lambda v,fmt: (format(v,fmt) if isinstance(v,(int,float)) and v==v else "–")
+        if "BV" in m: return f"BV {f(m['BV'],'.4g')} V"
+        if "BV_stall" in m: return f"BV ≈ {f(m['BV_stall'],'.4g')} V"
+        if "Ronsp" in m: return f"R_on,sp {f(m['Ronsp'],'.3g')} mΩ·cm²"
+        if m.get("Vth") is not None: return f"V_th {f(m['Vth'],'.3g')} V"
+        return ""
+    def _cmp_iv(self,ax,d,xlabel=True,col=None,label=None):
+        V,Y,Ff,ylab,cv,res=self._cmp_curve(d); m=d["metrics"]; info=d["info"]
+        col=col or C["accent"]; logy=self.cmp_log.get() and m.get("kind")!="output"
+        if logy:
+            ax.plot(V[res&(Y>0)],Y[res&(Y>0)],color=col,marker=".",ms=3,lw=1.3,label=label)
+            low=cv&~res&(Ff>0)                         # below the solver's resolution: drawn at the floor
+            if low.any(): ax.plot(V[low],Ff[low],".",color=C["sub"],ms=2.5,alpha=0.6)
+        else: ax.plot(V[cv],Y[cv],color=col,marker=".",ms=3,lw=1.3,label=label)
+        bad=~cv
+        if bad.any(): ax.plot(V[bad],np.where(Y[bad]>0,Y[bad],np.maximum(Ff[bad],1e-30)) if logy else Y[bad],
+                              "x",color=C["red"],ms=4)
+        if logy and ((res&(Y>0)).any() or (cv&(Ff>0)).any()): ax.set_yscale("log")
+        if label is None and len(V)>1 and np.ptp(V)>0:
+            pad=0.02*np.ptp(V); ax.set_xlim(V.min()-pad,V.max()+pad)
+        if "BV" in m:
+            sgn=-1. if (len(V) and np.nanmean(V)<0) else 1.
+            ax.axvline(sgn*m["BV"],color=C["red"],ls="--",lw=1.1,alpha=0.85)
+            if label is None: ax.text(sgn*m["BV"],0.97,f" BV {m['BV']:.4g} V",color=C["red"],fontsize=7,va="top",
+                                      transform=ax.get_xaxis_transform())
+        if m.get("Vth") is not None and m["Vth"]==m["Vth"]: ax.axvline(m["Vth"],color=C["yellow"],ls=":",lw=1)
+        if label is None:
+            if xlabel: ax.set_xlabel(f"V_{info.get('tkey','')} (V)",fontsize=7.5,labelpad=1)
+            ax.set_ylabel(ylab,fontsize=7.5,labelpad=1); ax.tick_params(labelsize=7); ax.grid(True,lw=0.3,ls="--")
+    def _cmp_overlay(self,fig):
+        ax=fig.add_subplot(111); fig.subplots_adjust(left=0.08,right=0.75,top=0.9,bottom=0.1); ylab=None; n=0
+        for r in range(len(self._cmp["rows"])):
+            for c in range(len(self._cmp["cols"])):
+                k=cmp_key(r,c); d=self._cmp_data.get(k); cell=self._cmp["cells"].get(k)
+                if d is None or cell is None or d.get("stale"): continue
+                col=TCOLS[n%len(TCOLS)]; n+=1
+                s=self._cmp_short(d["metrics"]); nm=cell["name"]; nm=nm if len(nm)<=40 else "…"+nm[-39:]
+                self._cmp_iv(ax,d,col=col,label=nm+(f"  ({s})" if s else ""))
+                ylab=ylab or self._cmp_curve(d)[3]
+        if not n:
+            ax.text(0.5,0.5,"nothing computed yet - ▶ Run missing",ha="center",va="center",transform=ax.transAxes,color=C["sub"])
+            return
+        ax.set_xlabel("swept voltage (V)",fontsize=9); ax.set_ylabel(ylab or "",fontsize=9); ax.grid(True,lw=0.3,ls="--")
+        ax.legend(fontsize=7.5,loc="upper left",bbox_to_anchor=(1.01,1.0),framealpha=0.7)
+        fig.suptitle(f"{self._cmp['title']}   ·   all cells in one plot (dashed: BV; grey dots: below the solver's "
+                     f"resolution)",color=C["text"],fontsize=10.5)
+    def _cmp_png(self):
+        p=filedialog.asksaveasfilename(parent=self._cmp_top,defaultextension=".png",
+                                       filetypes=[("PNG","*.png"),("PDF","*.pdf"),("SVG","*.svg")],
+                                       initialfile=f"comparison_{self.cmp_view.get()}.png")
+        if not p: return
+        try: self._cmp_fig.savefig(p,dpi=150,facecolor=C["bg"]); self._cmp_msg(f"Saved {p}")
+        except Exception as e: messagebox.showerror("Export",str(e),parent=self._cmp_top)
+    def _cmp_gif(self):
+        try: from PIL import Image
+        except Exception: messagebox.showerror("Export GIF","Needs Pillow (pip install pillow).",parent=self._cmp_top); return
+        p=filedialog.asksaveasfilename(parent=self._cmp_top,defaultextension=".gif",filetypes=[("Animated GIF","*.gif")],
+                                       initialfile="comparison_maps.gif")
+        if not p: return
+        keepv,keepk=self.cmp_view.get(),self.cmp_pt.get(); frames=[]
+        try:
+            self.cmp_view.set("maps")
+            for k in range(CMP_STORE):
+                self.cmp_pt.set(k); self._cmp_draw(); self._cmp_cv.draw()
+                frames.append(Image.fromarray(np.asarray(self._cmp_cv.buffer_rgba())[:,:,:3].copy()))
+            frames[0].save(p,save_all=True,append_images=frames[1:],duration=[700]*(len(frames)-1)+[2000],loop=0)
+            self._cmp_msg(f"Saved {p} ({len(frames)} frames: the sweep from its first to its last converged point)")
+        except Exception as e: messagebox.showerror("Export GIF",str(e),parent=self._cmp_top)
+        finally:
+            self.cmp_view.set(keepv); self.cmp_pt.set(keepk); self._cmp_draw()
     def _device_parts(self,d):
         """Regions, contacts, sheets and defects of a device-file dict."""
         regs=[Reg(**r) for r in d["regs"]]; cons=[Con(**c) for c in d["cons"]]
@@ -10672,7 +13080,7 @@ class App(tk.Tk):
         return top
     def _styled_text(self,parent):
         fr=tk.Frame(parent,bg=C["panel"])
-        t=tk.Text(fr,wrap="word",bg="#07111e",fg=C["text"],relief="flat",font=self.F["ui"],padx=14,pady=10,
+        t=tk.Text(fr,wrap="word",bg=C["field"],fg=C["text"],relief="flat",font=self.F["ui"],padx=14,pady=10,
                   highlightthickness=0,spacing1=2,spacing3=2,insertbackground=C["text"])
         vs=ttk.Scrollbar(fr,orient="vertical",command=t.yview); t.configure(yscrollcommand=vs.set)
         t.pack(side=tk.LEFT,fill=tk.BOTH,expand=True); vs.pack(side=tk.RIGHT,fill=tk.Y)
@@ -10680,9 +13088,9 @@ class App(tk.Tk):
         t.tag_configure("h2",font=self.F["head"],foreground=C["yellow"],spacing1=8,spacing3=3)
         t.tag_configure("bullet",lmargin1=10,lmargin2=30)
         t.tag_configure("bullet2",lmargin1=10,lmargin2=52)
-        t.tag_configure("code",font=self.F["mono"],foreground="#86efac")
-        t.tag_configure("pre",font=self.F["mono"],foreground="#cbd5e1",lmargin1=16,lmargin2=16)
-        t.tag_configure("hit",background="#6b5a00",foreground="#ffffff")
+        t.tag_configure("code",font=self.F["mono"],foreground=C["code"])
+        t.tag_configure("pre",font=self.F["mono"],foreground=C["pre"],lmargin1=16,lmargin2=16)
+        t.tag_configure("hit",background=C["hitbg"],foreground=C["hitfg"])
         return fr,t
 
     def _help(self,topic=None):
@@ -10693,12 +13101,12 @@ class App(tk.Tk):
         top=self._text_window(f"SemiSim 3D {VERSION} - Help",980,700); self._helpwin=top
         bar=tk.Frame(top,bg=C["panel"]); bar.pack(fill=tk.X,padx=6,pady=4)
         tk.Label(bar,text="Find",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=4)
-        q=tk.StringVar(); e=tk.Entry(bar,textvariable=q,bg="#07111e",fg=C["text"],insertbackground=C["text"],
+        q=tk.StringVar(); e=tk.Entry(bar,textvariable=q,bg=C["field"],fg=C["text"],insertbackground=C["text"],
                                      relief="flat",font=self.F["ui"],width=28)
         e.pack(side=tk.LEFT,padx=4)
         pw=ttk.PanedWindow(top,orient=tk.HORIZONTAL); pw.pack(fill=tk.BOTH,expand=True,padx=6,pady=(0,6))
         lf=tk.Frame(pw,bg=C["panel"])
-        lb=tk.Listbox(lf,bg="#07111e",fg=C["text"],selectbackground=C["accent"],relief="flat",font=self.F["ui"],
+        lb=tk.Listbox(lf,bg=C["field"],fg=C["text"],selectbackground=C["accent"],relief="flat",font=self.F["ui"],
                       activestyle="none",highlightthickness=0,width=24)
         lb.pack(fill=tk.BOTH,expand=True)
         fr,t=self._styled_text(pw)

@@ -18,7 +18,7 @@ solution), or triangular prisms (`semimesh.py`) that follow round and sloped
 interfaces. The core (`semiconductor_3d.c`, OpenMP) returns bands, quasi-Fermi
 levels, fields, currents, mobilities, recombination and trapped charge; the
 interface (`main.py`, Python/Tk) builds the device, runs bias points and sweeps
-and draws the results. The 56 templates range from textbook diodes to FinFETs,
+and draws the results. The 65 templates range from textbook diodes to FinFETs,
 a CMOS inverter, SiC/GaN power devices, comb-emitter power BJTs and parts
 modelled on real components (device class only - not their real dies).
 
@@ -261,7 +261,10 @@ View → `WSL: turn maximise into fill screen` switches this off.
   visible plot (PNG/PDF/SVG) are also in the File menu.
 * Analysis → `Capacitances at this bias…` and `On-resistance by region…`
   work on the present solution (see [MOSFET: R_DS(on),
-  capacitances](#mosfet-r_dson-capacitances)).
+  capacitances](#mosfet-r_dson-capacitances)); `Short-channel effects…` and
+  `Compare devices…` open the two grids (see below).
+* Options → `Theme` (dark / light) and `Plot colours…` (see [Themes and plot
+  colours](#themes-and-plot-colours)).
 
 **Gate stacks.** A gate on a semiconductor face takes an optional layer
 stack in the Contacts page, semiconductor side first, in nm:
@@ -612,10 +615,187 @@ charge also scatters the channel electrons (Coulomb scattering). These are
 values of older oxides; the SiC MOSFET templates use D_edge = 1.5e13
 (NO-annealed).
 
+## Results files: compute once, look later
+
+File → **Save results as…** writes the device together with its solution to
+one `.npz` file: the device file, the solver state of every node (potential
+and both quasi-Fermi levels) with the contact voltages it solves, the last
+sweep and the pinned sweeps. File → **Open results…** rebuilds the mesh from
+the device, checks it against the fingerprint stored in the file and puts the
+solution back: every tab shows it, the I-V tab its sweeps, and ▶ Run
+continues from it. Nothing is solved again - opening takes seconds, however
+long the run was.
+
+That is the way to use a computer that would otherwise sit idle: load a
+device, make the mesh fine, start the sweep in the evening, and save the
+results when it is done (Save results needs the solution the solver holds
+now, so it refuses after the device was edited - run again first). The
+short-channel grid (below) saves its cells by itself.
+
+- The mesh must come out exactly the same: a results file from a version
+  whose mesher differs is refused with a message rather than placed on the
+  wrong nodes.
+- A file is written to `<name>.part` first and renamed when complete, so a
+  crash or power cut never leaves half a file.
+- The file opens in Python too: `numpy.load(path)` gives the arrays (`st0__psi`,
+  `sw0__V`, `sw0__I`, …); the description (device, mesh, contact voltages,
+  sweep settings) is the JSON in the `results_json` entry
+  (`json.loads(bytes(z["results_json"]))`).
+- Sizes: about 50 bytes per node and state (compressed), e.g. 0.3-1.3 MB for
+  the grid's cells.
+- A **light copy** (`main.results_light_copy`) keeps the device, the sweeps
+  and the tools' data (the grids' maps and numbers) without the solver state
+  - a tenth of the size or less. The results that come with the program are
+  light copies; opening one shows its curves and solves the stored state
+  (ramping the contact voltages), which takes seconds to minutes.
+
+## Short-channel effects: planar, FinFET, GAA
+
+Analysis → **Short-channel effects** opens a 3×3 grid. Rows are gate lengths
+(100, 30, 12 nm); columns are the three ways to put a gate on silicon:
+
+| Column | Device | Natural length λ |
+|---|---|---|
+| Planar (bulk) | one gate on top of a 1e18 p-body; n+ source/drain 20 nm deep | ≈ 10 nm (single-gate λ with the 35 nm depletion depth for the film) |
+| FinFET (tri-gate) | 8 nm wide, 35 nm tall undoped fin, gate on top and both sidewalls, punch-through stopper below | ≈ 4.3 nm (t_eff/π, double gate) |
+| Gate all around | 8 nm undoped round nanowire, gate on every side | ≈ 2.8 nm (d_eff/4.81) |
+
+All nine (`SCE …` templates) share the gate stack (0.5 nm SiO2 + 2.5 nm HfO2,
+EOT 0.94 nm), abrupt n+ source/drain at the gate edges and V_DD = 0.7 V;
+quantum confinement (MLDA) and surface mobility are on, gate tunnelling off.
+
+**The grid comes computed**: the nine cells on both meshes, computed for this
+release, ship with the program (`data/short_channel`, 18 light copies,
+1.2 MB) and show as soon as the window opens (**Results that come with the
+program**, on by default). **▶ Run missing** computes whatever is not shown:
+each cell gate-off (V_G = 0) at V_D = 0.05 and 0.7 V and its transfer curve
+0 → 0.7 V at both - all nine take some minutes on two cores. Each cell is
+saved as a results file in the grid's folder (`~/SemiSim3D/short-channel`,
+**Folder…** to change it) as soon as it is done, and your own files take the
+place of the bundled ones; Stop keeps the finished cells. **Click a panel**
+to open that device in the main window with its two transfer curves (a
+bundled light copy has its fields solved first) or to compute it again.
+**Fine mesh** solves the nine on 2.5-3× the nodes into their own files
+(about four times as long). On the fine mesh the verdicts are the same, SS
+changes by less than 0.5 % and DIBL by up to 6 % (planar, 30 nm: 296 → 313
+mV/V): the grid is converged in its mesh.
+
+The three views:
+
+- **Depletion & potential** - a vertical cut along the channel through its
+  middle, gate off. Colour: electron density; white line: edge of the
+  depletion regions (carriers below half the doping); thin lines:
+  equipotentials every 0.1 V. Switch V_D (or export the GIF): in the short
+  planar device the drain's depletion region spreads under the gate and
+  meets the source's below the surface, where the gate has least control,
+  and electrons flow there (punch-through).
+- **Barrier along the channel** - the lowest conduction-band edge of every
+  cross-section, relative to the source Fermi level: the barrier electrons
+  must climb along the leakiest path. The panels print how much the drain
+  lowers it (DIBL).
+- **Transfer curves** - I_D(V_G) at both drain voltages, per µm of gate
+  width, with V_th (constant current 100 nA × W/L).
+
+| L | Planar | FinFET | GAA |
+|---|---|---|---|
+| 100 nm | works: SS 68 mV/dec, DIBL 23 mV/V | works: 60, 4 | works: 60, 3 |
+| 30 nm | short-channel effects: SS 107, DIBL 296, I_off 2.7 µA/µm | works: 63, 20 | works: 60, 6 |
+| 12 nm | no gate control (I_off ≈ I_on) | short-channel effects: SS 104, DIBL 224 | works: 73, 67 |
+
+(works: SS ≤ 80 mV/dec and DIBL ≤ 100 mV/V.) Each column works down to
+about 4-7 λ and fails at about 3 λ, in line with Yan, Ourmazd and Lee's
+L ≈ 5-10 λ for reasonable subthreshold behaviour. Not modelled: ballistic
+transport and source-drain tunnelling (important below ~10 nm), the wire's
+subband quantisation beyond the MLDA correction, and the halos, extensions
+and strain that real planar devices used to push their limit down; the
+on-currents are drift-diffusion estimates.
+
+## Comparing devices: your own grid
+
+Analysis → **Compare devices** opens a table of up to 6 × 6 devices that you
+fill yourself - the short-channel grid for any devices: doping variants of a
+power MOSFET, an IGBT next to VDMOS transistors, one structure in Si, 4H-SiC
+and GaN, one device at several temperatures.
+
+**Cells.** Every cell is a whole device file: structure, mesh, physics
+models, temperature and its own sweep (the Sweep page). Set a device up in
+the main window (a template or your edits) with its sweep, click a cell and
+press **Put the editor's device here**. For a blocking voltage sweep the
+drain (collector, cathode) from 0 V to beyond the expected breakdown, the
+gate at 0 V, impact ionisation on (Solver page). **Load into the editor**
+brings a cell's device back to change it; put it back the same way.
+
+**Fill a row / column…** makes variants of the selected cell: the doping of
+a region (`1e15, 3e15, 1e16`), the material of a region or of every region of
+one material (`Si, 4H-SiC, GaN`), the temperature (`300, 375, 450`) or the
+sweep's end voltage (a wide-gap device needs a longer sweep). The first value
+replaces the selected cell, the next ones go to its right (or below it), and
+the headers take the values. **Same sweep for all** copies the selected
+cell's sweep to every cell that has a terminal of that name. Click a header
+to rename it; right-click (or double-click) a cell for its menu. **Save**
+writes the comparison as a `.json` file.
+
+**Running.** **▶ Run missing** solves every cell without up-to-date results -
+a cell changed after its run counts as missing - as the Sweep button would
+(with impact ionisation on, a sweep stops after two failed points in a row:
+breakdown). Each cell is saved as soon as it is done, as a results file in
+`<name>_results/` next to the `.json`, so the table opens instantly next
+time and a long run can be stopped and continued, or left running overnight.
+
+**What it shows.**
+
+- **Maps** - a cut through each device across its thinnest direction (the
+  cross-section of a quasi-2-D device) at one of up to nine points of its
+  sweep (the slider: first … last converged point; **GIF…** animates the
+  sweep): the electric field |E|, the potential, the electron and hole
+  densities, the net doping or the avalanche generation, with the depletion
+  edges (white), the junctions (dashed) and equipotentials. **same colour
+  scale** draws every cell on one scale - the fair comparison.
+- **I-V curves** - each cell's observed current density over its sweep, BV
+  and V_th marked; **curves in one plot** overlays them.
+- **The table** - BV, the voltage reached and the current density there,
+  R_on,sp of an output curve, V_th and SS of a transfer curve, the peak field
+  in the semiconductor at the last converged point and the run time (CSV…).
+  BV follows the I-V tab's rules; "≈ … stall" means the solver could not
+  pass that voltage while the current was still below its resolution: in a
+  wide-gap material at room temperature there are almost no carriers to
+  multiply, so the avalanche shows only as the stall - refine the sweep
+  there to confirm.
+- **Open this cell in the main window** opens its results file (the last
+  converged point) in every tab.
+
+**Examples** (Examples ▾), computed for this release:
+
+| Example | Result |
+|---|---|
+| One p⁺n diode (1 µm p⁺, 4 µm drift) in Si, 4H-SiC and GaN, N_D = 1e16 and 1e17 cm⁻³ | BV 53 / 931 / 1022 V and 14 / 304 / 333 V; peak field 0.40 / 2.7 / 2.95 MV/cm at 1e16 |
+| Si VDMOS with a 2e15, 5e15 and 1.5e16 cm⁻³ drift region and a 600 V superjunction MOSFET: blocking (gate 0 V) and on-state (gate 10 V) | BV 156 / 86 / 44 / 762 V; R_on,sp 70 / 2.9 / 0.76 / 17 mΩ·cm² (at 2e15 the p-bodies pinch the JFET neck) |
+
+IGBT forward blocking does not converge yet: the n⁻ base floats between two
+junctions with almost no current (the open-base case) and the Gummel
+iteration stalls below 1 V. The `RW: SiC MOSFET 900V` template was built for
+the on-state: its p-body is only 0.5 µm of 1e17 cm⁻³ under the source, so in
+blocking it punches through at about 75 V.
+
+## Themes and plot colours
+
+**Options → Theme**: Dark (the default) or Light. The switch is immediate in
+every open window, the plots and their toolbars, and it is kept for the next
+start. **Options → Plot colours…**: the colour map of every kind of map
+(potential, carriers, band edges, quasi-Fermi levels, current, mobility,
+doping and charge, avalanche and tunnelling, traps, recombination, the
+Current tab, the comparison grid's field and the grids' carrier maps - any
+matplotlib map name can be typed), the curve palette (SemiSim bright,
+colour-blind safe Okabe-Ito, Tableau 10, Classic matplotlib or your own:
+click a colour to change it), the band edges, the short-channel grid's two
+V_D curves and the material colours of the structure views. Everything is
+drawn at once and kept in the settings file (`~/.semisim3d.json`); the theme
+sets the defaults and your choices override them.
+
 ## Validation
 
-`python3 validate.py` runs 220 checks against closed-form theory (about 9 min
-on two cores); `--templates` adds section 9: all 276 checks in about 16 min.
+`python3 validate.py` runs 250 checks against closed-form theory (about 14 min
+on two cores); `--templates` adds section 9: all 315 checks in about 22 min.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -630,7 +810,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 56 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 65 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -645,6 +825,8 @@ example of driving the core without the interface. The references are in
 | 21 | 4H-SiC channel mobility: Coulomb term vs Uhnevionak's Eq. 26, interface charge N_C (oxide charge, fixed charge on oxide nodes, trapped charge), field-effect mobility of a long-channel NMOS, temperature, the 900 V template as a die | formula 1e-15; N_C exact; peak µ_FE 34.5 (measured 30-40), 12 at 1 MV/cm (10-20); I(400 K)/I(300 K) 1.8 at N_A 5e17; die 65 mΩ, ×1.47 at 150 °C (datasheet ×1.38) |
 | 22 | Incomplete ionisation: neutral p-SiC (Al) and n-SiC (N, two sites) at 300/450 K vs closed-form neutrality, a p-SiC resistor, the section-4 junction at 1 kV, Si unchanged | 1e-15; R exact; field within 0.12 %; Si bit-identical |
 | 23 | Doping profiles: Gaussian node values (both meshes), junction depth, dose, mask edge (peak/2, lateral junction), sheet resistance, the profile-free path, the diffused IRLZ44N-like cell | node values 2e-16; junctions within 0.1 nm; dose −0.37 %; R_sh +0.5 %; V_GS(th) 1.32 V (datasheet 1.0-2.0) |
+| 24 | Results files and the short-channel grid: a template's device file builds the same mesh (tensor and prism), save → open → the solution (potential, current, sweep bit for bit), a differing mesh refused; five grid cells (planar 100/30, FinFET 30/12, GAA 12 nm) | resolve moves ψ by 7e-12 V in 2 Gummel iterations; verdicts as expected; DIBL planar/FinFET at 30 nm ×15, FinFET/GAA at 12 nm ×3.3 |
+| 25 | Comparison grid and the bundled results: the 18 bundled short-channel cells (verdicts, light copies, fine vs normal mesh), Fill (doping along a row, Si → GaN), comparison files, a Si p⁺n diode's BV vs Baliga, the same diode in GaN, saved cells, stale results, light copies, theme colours | all 18 verdicts; SS fine/normal +0.1 %; BV 52.7 V vs 53.4 V (−1.4 %), E_max 0.40 MV/cm; GaN/Si BV ×19 |
 
 ## Device templates
 
@@ -665,6 +847,7 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | **FinFET (bulk tri-gate)** | 22 nm class: 10 nm fin, L_g 30 nm, 0.5 nm SiO2 + 2.5 nm HfO2, metal gate on three sides | V_G = V_D = 0.8 V | Gate 0…0.8 V: SS 67 mV/dec, I_on 48 µA/fin, I_on/I_off 3e6 |
 | **FinFET (tapered, rounded fin)** | The same FinFET with a tapered fin and rounded corners, on the triangular mesh | V_G = V_D = 0.8 V | Gate 0…0.8 V |
 | **GAA nanowire FET (round)** | 10 nm Si wire, gate all round, triangular mesh | V_G = V_D = 0.7 V | Gate 0…0.7 V: SS ≈ 65 mV/dec |
+| **SCE planar / FinFET / GAA, L = 100, 30, 12 nm** | The nine devices of the short-channel grid (Analysis → Short-channel effects): bulk planar, 8 nm tri-gate fin, 8 nm gate-all-around wire, same EOT 0.94 nm stack | V_G = V_D = 0.7 V | Gate 0…0.7 V (V_D = 0.05 V for DIBL) - see *Short-channel effects* |
 | Gate leakage: 1.2nm SiO2 / HfO2 high-k NMOS, Fowler-Nordheim: 8nm SiO2 MOS | Gate tunnelling demonstrators | V_G 1 V | Gate current sweeps |
 | **Defects: leaky p-n junction (particle, void, dislocation)** | 3-D p⁺/n diode of float-zone quality with a NiSi precipitate in the depletion region, a void and a decorated dislocation | 0 V | Anode −2…+0.6 V: leakage −1.4e-14 A from the precipitate alone; I(0.3 V) ×1900 (particle), ×12 (void), ×7 (dislocation) |
 | **Defects: NMOS after irradiation (oxide charge + D_it)** | The NMOS after a total ionizing dose: +5e11 q/cm² oxide charge, D_it 5e11 cm⁻²eV⁻¹ | V_G 1.5, V_D 0.05 V | Gate 0…1.5 V: V_th 0.574 → 0.501 V, SS 83.9 → 92.9 mV/dec, I_off ×18 |

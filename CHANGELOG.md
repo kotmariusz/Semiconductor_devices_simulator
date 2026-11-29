@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.2.6 (2026-11-29) - short-channel effects grid; comparison grids of your own; results files; themes and plot colours
+
+- Analysis → Short-channel effects: a 3×3 grid of planar (bulk), FinFET
+  (tri-gate, 8 nm fin) and gate-all-around (8 nm nanowire) n-FETs at
+  L = 100, 30 and 12 nm, all with the same gate stack (EOT 0.94 nm),
+  abrupt n+ source/drain and V_DD = 0.7 V - the nine `SCE …` templates.
+  The grid computed for this release on both meshes comes with the program
+  (18 light copies, 1.2 MB) and shows at once; ▶ Run missing computes cells
+  on your computer (each gate-off at V_D = 0.05 and 0.7 V, and its transfer
+  curve at both; some minutes for all nine on two cores), and your own
+  results take the place of the bundled ones. `Fine mesh`: 2.5-3× the nodes,
+  the same verdicts, SS within 0.5 %, DIBL within 6 %. Three views: vertical
+  cuts along the channel with the electron density, the edges of the
+  depletion regions and equipotentials (the drain's depletion region and
+  field reaching the source); the lowest conduction-band edge along the
+  channel (the source barrier and how much the drain lowers it); the
+  transfer curves. Every panel gives L/λ (natural length), SS, DIBL and a
+  verdict (works: SS ≤ 80 mV/dec and DIBL ≤ 100 mV/V). Result: planar works
+  at 100 nm and fails at 30 nm (DIBL 296 mV/V, SS 107) and 12 nm (no gate
+  control); the FinFET works down to 30 nm and fails at 12 nm (DIBL 224,
+  SS 104); gate-all-around still works at 12 nm (DIBL 67, SS 73). Click a
+  panel to open that device in the main window or to compute it. PNG export,
+  and a GIF that switches V_D. Help topic `Short-channel effects` explains
+  why.
+- Analysis → Compare devices: a table of up to 6 × 6 devices that you fill
+  yourself. Every cell is a whole device file - structure, mesh, models,
+  temperature and its own sweep - put in from the editor (`Put the editor's
+  device here`) or made from another cell with `Fill a row / column…`: the
+  doping of a region, the material of a region or of every region of one
+  material (Si → 4H-SiC → GaN), the temperature or the sweep's end voltage.
+  `Same sweep for all` copies a sweep to every cell with that terminal.
+  ▶ Run missing solves each cell as the Sweep button would and saves it as a
+  results file next to the comparison (`<name>.json` + `<name>_results/`), so
+  a long comparison can be stopped, continued or left running overnight and
+  opens instantly later; a cell changed after its run is marked and counts as
+  missing. Views: maps of a cut through every device (field |E|, potential,
+  electron and hole densities, net doping, avalanche generation; depletion
+  edges, junctions, equipotentials; one colour scale for all) at up to nine
+  points of its sweep (GIF export animates the sweep), the I-V curves with BV
+  and V_th (each in its panel or all in one plot), and a table of BV, the
+  voltage reached, the current density there, R_on,sp, V_th, SS, the peak
+  field and the run time (CSV). Any cell opens in the main window. Two
+  examples, computed (their results come with the program): one p+n diode in
+  Si, 4H-SiC and GaN at two drift dopings (BV 53 / 931 / 1022 V at 1e16 cm⁻³,
+  14 / 304 / 333 V at 1e17), and the blocking voltage and on-resistance of
+  Si VDMOS cells with three drift dopings next to a superjunction MOSFET (BV
+  156 / 86 / 44 / 762 V, R_on,sp 70 / 2.9 / 0.76 / 17 mΩ·cm²). Help topic
+  `Comparing devices`. Not yet: IGBT forward blocking does not converge (the
+  open-base case), and the `RW: SiC MOSFET 900V` template, built for the
+  on-state, punches through its thin p-body at about 75 V in blocking.
+- File → Save results / Open results: one .npz file with the device, the
+  solver state of every node and the contact voltages it solves, the last
+  sweep and the pinned sweeps. Opening it rebuilds the mesh from the device
+  (checked against the file's fingerprint) and puts the solution back -
+  every tab, and a Run continues from it - without solving. Both grids keep
+  one such file per cell. Written to a temporary file first, so a crash never
+  leaves half a file. A light copy (`results_light_copy`: device, sweeps and
+  maps without the solver state) opens with its curves and solves its state.
+- Options → Theme: Dark (as before) or Light, switched at once in every open
+  window, the plots and their toolbars. Options → Plot colours…: the colour
+  map of every kind of map, the curve palette (SemiSim bright, colour-blind
+  safe Okabe-Ito, Tableau 10, Classic matplotlib, or your own colours), the
+  band edges, the short-channel grid's V_D curves and the material colours.
+  Both are kept in the settings file. Help topic `Themes and plot colours`.
+- The settings file keeps every key it holds when the program writes it.
+- The core computes the terminal currents and current densities of a state
+  that is set (api3_set_state), as at the end of a solve.
+- Validation: section 24 (results files, short-channel grid) and section 25
+  (comparison grid: variants, Si vs GaN breakdown, saved cells, stale results,
+  light copies; the bundled grid; theme colours): 315 checks (250 without the
+  templates).
+
 ## 0.2.5 (2026-11-17) - native Windows; SiC channel, ionisation and anisotropy; doping profiles
 
 - Native Windows: `install.bat` (runs `install_win.py`) checks Python, makes a

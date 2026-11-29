@@ -1,4 +1,4 @@
-# SemiSim 3D — semiconductor device simulator (v0.2.5)
+# SemiSim 3D — semiconductor device simulator (v0.2.6)
 
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
@@ -6,19 +6,38 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 56 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 65 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect and avalanche breakdown), MOSFETs, FinFETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes. New in 0.2.5: it runs natively on Windows; 4H-SiC MOSFETs get
-their interface-limited channel mobility, incomplete ionisation and the
-c-axis anisotropy; regions can carry implanted or diffused doping profiles.
+photodiodes. New in 0.2.6: a short-channel-effects grid that compares planar,
+FinFET and gate-all-around transistors at three gate lengths and shows why
+each one fails where it does (it comes computed); comparison grids you build
+yourself (up to 6 × 6 devices - doping variants, materials, device types -
+solved, saved and shown side by side as field maps, I-V curves and a table of
+BV, R_on, V_th and peak field); results files, so a long run (a fine mesh, a
+big comparison) is computed once and opened later without solving; a light
+theme and adjustable plot colours. Since 0.2.5 it runs natively on Windows.
 
-> **v0.2.5 is an early public version and still a test version.** Its results
+> **v0.2.6 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
+
+**Short-channel effects** (Analysis → Short-channel effects): planar, FinFET and gate-all-around n-FETs at
+L = 100, 30 and 12 nm, gate off at V_D = 0.7 V. The drain's depletion region and field (white lines,
+equipotentials) reach the source in the short planar device - electrons leak through its body - while the fin
+and, at 12 nm, only the wire with the gate all around keep a gate-controlled barrier.
+
+![Short-channel grid: planar, FinFET and GAA at three gate lengths](docs/screenshots/short_channel_grid.png)
+
+**Compare devices** (Analysis → Compare devices): a grid you fill yourself - here the example that comes with
+the program: Si VDMOS cells with three drift dopings and a superjunction MOSFET, blocking (top: the field at
+breakdown, BV 156 / 86 / 44 / 762 V) and conducting (bottom: R_on,sp 70 / 2.9 / 0.76 / 17 mΩ·cm²). Another
+example puts one p⁺n diode in Si, 4H-SiC and GaN (BV 53 / 931 / 1022 V at 1e16 cm⁻³).
+
+![Comparison grid: VDMOS drift doping and a superjunction MOSFET, field maps at breakdown and in the on-state](docs/screenshots/compare_mosfet_doping.png)
 
 | Electron flow in a 55 V VDMOS cell: the map, with equal-current flowlines | … and through the 3-D view |
 |---|---|
@@ -31,7 +50,7 @@ c-axis anisotropy; regions can carry implanted or diffused doping profiles.
 | ![Comb (interdigitated) emitter of the MJ21193-like power PNP, top view](docs/screenshots/comb_bjt_structure.png) | ![Lateral PNP of an LDO regulator going into dropout: collector, base and substrate currents](docs/screenshots/ldo_dropout.png) |
 | ![A/B compare: Gummel plots, gain and f_T of an NPN with a 1e16 and a 1e17 collector (Kirk effect)](docs/screenshots/kirk_ab_iv.png) | ![Emitter current crowding: current density map and the current under a 20 um emitter](docs/screenshots/crowding_current.png) |
 | ![Current arrows through a FinFET with the device structure drawn see-through around them](docs/screenshots/current_structure.png) | ![Parameter table: V_th, SS and I_on/I_off of an NMOS at 300, 350 and 400 K with their differences](docs/screenshots/param_table.png) |
-| ![Quasi-static capacitances C_iss, C_oss and C_rss of the 55 V VDMOS cell against the drain voltage](docs/screenshots/vdmos_cv.png) | |
+| ![Quasi-static capacitances C_iss, C_oss and C_rss of the 55 V VDMOS cell against the drain voltage](docs/screenshots/vdmos_cv.png) | ![The light theme (Options → Theme): band diagram of a p-n diode](docs/screenshots/light_theme.png) |
 
 ## Install
 
@@ -81,13 +100,18 @@ Update with `git pull`. Details: [docs/MANUAL.md](docs/MANUAL.md#install).
 2. `▶ Run` (F5) solves it - look at the Bands, Current and Field tabs.
 3. `↔ Sweep` (F6) runs an I-V sweep; `■ Stop` (Esc) stops.
 4. Change regions, contacts or defects in the editor and run again.
+5. File → Save results keeps the solution and the sweeps; File → Open results
+   shows them again later without solving.
+6. Analysis → Compare devices: put devices (or variants of one) into a grid,
+   ▶ Run missing, compare maps, curves and numbers; Examples ▾ has two ready ones.
+7. Options → Theme (dark / light) and Options → Plot colours.
 
 F1 opens the help. F11 fills the screen (on WSL use it instead of the
 maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 276
+- The physics is checked against textbook theory (`validate.py`, 315
   checks), not yet against measurements of real devices.
 - Results can be wrong; band-to-band tunnelling, light, self-heating and
   transients are not modelled, avalanche breakdown is a local-field model,
@@ -97,6 +121,8 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
   independently.
 - `RW:` devices follow the class and ratings of real parts, not their dies.
 - macOS support is new and lightly tested.
+- IGBT forward blocking does not converge yet (the open-base case); the
+  IGBT on-state and MOSFET blocking sweeps work.
 
 Problems and ideas:
 [Issues](https://github.com/kotmariusz/Semiconductor_devices_simulator/issues)

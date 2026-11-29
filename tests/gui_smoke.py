@@ -32,6 +32,7 @@ M.messagebox.showerror = lambda *a, **k: ERRORS.append(("error dialog",) + a)
 M.messagebox.showwarning = lambda *a, **k: print("warning dialog:", a, flush=True)
 M.messagebox.showinfo = lambda *a, **k: print("info dialog:", a, flush=True)
 M.messagebox.askyesno = lambda *a, **k: True
+M.messagebox.askyesnocancel = lambda *a, **k: False
 
 app = M.App()
 _orig_report = app.report_callback_exception
@@ -272,6 +273,150 @@ try:
         app._open_device(); pump(0.5)
         assert len(app.implants) == 4 and app.implants[0].label == "p-body L (diffused)"
     step("doping profiles: editor, structure view, device file", profiles)
+
+    def results_files():                 # File -> Save results / Open results: no solving, then continue
+        app._load("NMOS"); pump(0.3)
+        app.ivN.set(4); app._sweep(); wait()
+        I_before = list(app.sol["I"]); n_iv = len(app.ivd["R"]["V"])
+        p = os.path.join(TMP, "nmos_results.npz")
+        M.filedialog.asksaveasfilename = lambda *a, **k: p
+        app._save_results(); pump(0.3)
+        assert os.path.isfile(p), "results file not written"
+        app._load("PN Diode"); pump(0.3); app._run(); wait()       # another device in the editor and the core
+        app._load_results(p); wait()
+        assert "Results opened" in app.sv.get(), app.sv.get()
+        assert app.tname.startswith("NMOS") and app.ivd is not None and len(app.ivd["R"]["V"]) == n_iv
+        assert np.allclose(app.sol["I"], I_before, rtol=1e-3, atol=1e-18), (app.sol["I"], I_before)
+        for tab in (app.tb, app.ti): app.nb.select(tab); pump(0.5)
+        app._run(); wait()                                          # continues from the opened solution
+        assert "continued" in app.cv2.get(), app.cv2.get()
+    step("results files: save, open without solving, continue", results_files)
+
+    def short_channel():                 # the grid: one cell computed, the three views, PNG, GIF, the cell opened
+        app._sce_win(); pump(0.5)
+        app._sce_dir = os.path.join(TMP, "sce"); app._sce_reload(); pump(0.3)
+        app._sce_run(False, cells=[("planar", 100.)]); wait()
+        assert ("planar", 100.) in app._sce_data, app._sce_status.cget("text")
+        assert app._sce_data[("planar", 100.)]["metrics"]["verdict"] == "works"
+        for v in ("depletion", "barrier", "transfer"):
+            app.sce_view.set(v); app._sce_draw(); pump(0.4)
+        png, gif = os.path.join(TMP, "grid.png"), os.path.join(TMP, "grid.gif")
+        M.filedialog.asksaveasfilename = lambda *a, **k: png; app._sce_png(); pump(0.2)
+        M.filedialog.asksaveasfilename = lambda *a, **k: gif; app._sce_gif(); pump(0.2)
+        assert os.path.getsize(png) > 10000 and os.path.getsize(gif) > 10000
+        app._sce_top.destroy(); pump(0.3)
+        app._load_results(M.sce_cell_path(app._sce_dir, "planar", 100.)); wait()
+        assert "Results opened" in app.sv.get() and any(p["name"].startswith("V_D") for p in app.pins), app.sv.get()
+        app.nb.select(app.ti); pump(0.6)
+    step("short-channel grid: one cell, three views, PNG and GIF, the cell in the main window", short_channel)
+
+    def sce_bundled():                   # the grid that comes with the program: shown without computing, a cell opened
+        app._sce_win(); pump(0.5)
+        app._sce_dir = os.path.join(TMP, "sce_empty"); app.sce_bundled.set(True); app._sce_reload(); pump(0.3)
+        assert len(app._sce_data) == 9 and all(c["bundled"] and c["light"] for c in app._sce_data.values()), \
+            app._sce_status.cget("text")
+        app.sce_fine.set(True); app._sce_reload(); pump(0.3)
+        assert len(app._sce_data) == 9 and all(c["fine"] for c in app._sce_data.values())
+        app.sce_fine.set(False); app._sce_reload(); pump(0.3)
+        for v in ("depletion", "barrier", "transfer"):
+            app.sce_view.set(v); app._sce_draw(); pump(0.3)
+        app._sce_open(("planar", 100.)); wait()
+        assert "light copy" in app.sv.get() and app.sol is not None, app.sv.get()
+        app._sce_top.destroy(); pump(0.3)
+    step("short-channel grid: the bundled results, a light cell opened (solved)", sce_bundled)
+
+    def comparison():                    # a grid made by hand: device in, a row filled, run, views, exports, opened
+        app._load("Avalanche: Si p+n diode breakdown"); pump(0.4)
+        app._cmp_win(); pump(0.5)
+        app._cmp_set(M.cmp_new(1, 1, "smoke test")); pump(0.3)
+        app._cmp_put_editor(); pump(0.3)
+        assert "0,0" in app._cmp["cells"], app._cmp_status.cget("text")
+        vals, labs = M.cmp_parse_values("doping", "1e16, 3e16")
+        M.cmp_fill(app._cmp, 0, 0, "row", "doping", 0, vals, labs); app._cmp_changed(); app._cmp_reload(); pump(0.3)
+        assert len(app._cmp["cols"]) == 2
+        p = os.path.join(TMP, "cmp", "smoke.json"); os.makedirs(os.path.dirname(p), exist_ok=True)
+        M.filedialog.asksaveasfilename = lambda *a, **k: p
+        app._cmp_run("missing"); wait()
+        assert os.path.isfile(p) and len(app._cmp_data) == 2, app._cmp_status.cget("text")
+        assert all(d["metrics"].get("BV") for d in app._cmp_data.values()), [d["metrics"] for d in app._cmp_data.values()]
+        for v, ov in (("maps", False), ("curves", False), ("curves", True)):
+            app.cmp_view.set(v); app.cmp_overlay.set(ov); app._cmp_draw(); pump(0.3)
+        app.cmp_overlay.set(False); app.cmp_view.set("maps")
+        for q in M.CMP_QTY:
+            app.cmp_qty.set(q[1]); app._cmp_draw(); pump(0.2)
+        outs = {e: os.path.join(TMP, f"cmp.{e}") for e in ("png", "gif", "csv")}
+        for e, fn in (("png", app._cmp_png), ("gif", app._cmp_gif), ("csv", app._cmp_csv)):
+            M.filedialog.asksaveasfilename = lambda *a, e=e, **k: outs[e]; fn(); pump(0.2)
+            assert os.path.getsize(outs[e]) > 200, e
+        app._cmp_select("0,1"); app._cmp_open_cell(); wait()
+        assert "Results opened" in app.sv.get(), app.sv.get()
+        M.filedialog.askopenfilename = lambda *a, **k: p
+        app._cmp_open(); pump(0.4)
+        assert len(app._cmp_data) == 2 and not any(d["stale"] for d in app._cmp_data.values())
+        ex = sorted(M.glob_files(M.CMP_EXAMPLES, ".json"))
+        assert ex, "no example comparisons"
+        app._cmp_example(ex[0]); pump(0.4)
+        app._cmp_top.destroy(); pump(0.3)
+    step("comparison grid: a device in, a row filled, run, views, PNG/GIF/CSV, opened", comparison)
+
+    def comparison_edit():               # the Fill dialog (doping along a row, materials down a column) and editing
+        from tkinter import simpledialog
+        simpledialog.askstring = lambda *a, **k: "renamed"
+        app._load("VDMOS"); pump(0.3)
+        app._cmp_win(); pump(0.3); app._cmp_set(M.cmp_new(1, 1, "edit")); app._cmp_put_editor(); app._cmp_select("0,0")
+        def walk(w):
+            yield w
+            for c in w.winfo_children(): yield from walk(c)
+        def fill(direction, kind_index, values):
+            app._cmp_fill_win(); pump(0.3)
+            dlg = [w for w in app._cmp_top.winfo_children() if isinstance(w, M.tk.Toplevel)][-1]
+            [w for w in walk(dlg) if isinstance(w, M.tk.Radiobutton)][0 if direction == "row" else 1].invoke()
+            cb = [w for w in walk(dlg) if isinstance(w, M.ttk.Combobox)][0]
+            cb.set([lab for _, lab in M.CMP_VARY][kind_index]); cb.event_generate("<<ComboboxSelected>>"); pump(0.2)
+            e = [w for w in walk(dlg) if type(w) is M.tk.Entry][0]; e.delete(0, "end"); e.insert(0, values)
+            [w for w in walk(dlg) if isinstance(w, (M.tk.Button, M.FlatButton)) and w.cget("text") == "Fill"][0].invoke()
+            pump(0.3)
+        fill("row", 0, "2e15, 5e15, 1e16")
+        assert len(app._cmp["cols"]) == 3 and app._cmp["cells"]["0,2"]["device"]["regs"][0]["doping"] == 1e16
+        app._cmp_select("0,0"); fill("col", 2, "Si, 4H-SiC, GaN")
+        assert app._cmp["rows"] == ["Si", "4H-SiC", "GaN"]
+        assert all(r["mat"] == "GaN" for r in app._cmp["cells"]["2,0"]["device"]["regs"])
+        app._cmp_select("0,0"); app._cmp_same_sweep(); app._cmp_rename("0,1"); app._cmp_header("row", 0); pump(0.2)
+        assert app._cmp["cells"]["0,1"]["name"] == "renamed" and app._cmp["rows"][0] == "renamed"
+        app._cmp_size(0, -1); app._cmp_select("1,0"); app._cmp_clear(); pump(0.3)
+        assert sorted(app._cmp["cells"]) == ["0,0", "0,1", "2,0"], sorted(app._cmp["cells"])
+        app._cmp_top.destroy(); pump(0.3)
+    step("comparison grid editing: the Fill dialog, same sweep, rename, resize, clear", comparison_edit)
+
+    def themes():                        # Options: theme switched live, plot colours changed and kept
+        import json
+        dark = {M.THEMES["Dark"][k].lower() for k in M.CHROME_KEYS}
+        light = {M.THEMES["Light"][k].lower() for k in M.CHROME_KEYS}
+        def stale(w, old, bad):
+            for o in app._COLOUR_OPTS:
+                try: v = str(w.cget(o)).lower()
+                except Exception: continue
+                if v in old and not (getattr(w, "_autofg", False) and o in ("foreground", "activeforeground")):
+                    bad.append((str(w), o, v))
+            for ch in w.winfo_children(): stale(ch, old, bad)
+        app._help(); app._sce_win(); app._cmp_win(); pump(0.5)
+        app._set_theme("Light"); pump(0.8)
+        bad = []; stale(app, dark - light, bad)
+        assert not bad, bad[:5]
+        app._plot_colours_win(); pump(0.4)
+        app._pc_cm["phi"].set("viridis"); app._pc_set_cmap("phi")
+        app._pc_pal.set("Tableau 10"); app._pc_set_palette(); pump(0.6)
+        assert M.cmap_for("phi") == "viridis" and M.TCOLS[0] == M.LINE_PALETTES["Tableau 10"][0]
+        st = json.load(open(os.environ["SEMISIM_SETTINGS"], encoding="utf-8"))
+        assert st.get("theme") == "Light" and st["plot_colors"]["cmaps"]["phi"] == "viridis", st
+        app._set_theme("Dark"); pump(0.8)
+        bad = []; stale(app, light - dark, bad)
+        assert not bad, bad[:5]
+        app._pc_reset(); pump(0.6)
+        assert M.cmap_for("phi") == "RdBu_r" and M.TCOLS[0] == M.LINE_PALETTES["SemiSim bright"][0]
+        for w in (app._pc_top, app._sce_top, app._cmp_top, app._helpwin): w.destroy()
+        pump(0.3)
+    step("themes (dark ↔ light, live) and plot colours", themes)
 
     def window():
         app._toggle_drawer(); pump(0.4); app._toggle_drawer(); pump(0.4)

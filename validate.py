@@ -6,7 +6,7 @@ Every section builds a device directly on the C core, solves it and compares
 the result with closed-form semiconductor theory.  Each check prints PASS or
 FAIL with the tolerance used; the script exits non-zero if anything fails.
 
-    python3 validate.py                 # sections 1-8, 10-16 (about 5 minutes on 2 cores)
+    python3 validate.py                 # sections 1-8, 10-25 (about 14 minutes on 2 cores)
     python3 validate.py --only 3,10     # selected sections
     python3 validate.py --templates     # + section 9: every GUI template solves
 
@@ -1736,19 +1736,149 @@ def s23_doping_profiles():
           "range", f"[R_on,sp at 10 V: {rd:.3f} mOhm cm2 diffused, {rb:.3f} box]")
 
 
+def s24_results_short_channel():
+    print("24. Results files and the short-channel grid: save/open round trip, mesh check, planar vs FinFET vs GAA")
+    import tempfile, shutil
+    tmp = tempfile.mkdtemp(prefix="semisim_v24_")
+    try:
+        # a device file written from a template opens to the same mesh (the GUI's path) - tensor and prism mesh
+        for arch, Lg in (("finfet", 12.), ("gaa", 12.)):
+            t0 = dict(finfet=M._sce_finfet, gaa=M._sce_gaa)[arch](Lg)
+            M.setup_device(t0, models=t0["models"]); fa = M.mesh_fingerprint()
+            t, solver, models, T, graded = M.device_from_json(M.template_device_json("x", t0))
+            M.setup_device(t, solver=solver, models=models, T=T, graded=graded); fb = M.mesh_fingerprint()
+            check(24, f"{arch}: the device file of a template builds the same mesh ({fa['kind']}, {fa['nodes']:,} nodes)",
+                  float(fa == fb and models == t0["models"]), 1., 0., "abs")
+        # one cell: solved, saved, read back and put onto a freshly built mesh
+        cells = {}
+        cells[("planar", 100.)] = c = M.sce_run_cell("planar", 100., folder=tmp)
+        res = M.read_results(c["path"])
+        t, solver, models, T, graded = M.device_from_json(res["device"])
+        M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+        s = M.restore_state(res, 1)
+        I0 = s["I"][1]; phi0 = np.asarray(s["phi"])
+        L.api3_resolve(); s2 = M.pull()
+        check(24, "opened results = the solution: a resolve moves the potential by < 1 uV",
+              float(np.nanmax(np.abs(np.asarray(s2["phi"]) - phi0))), 0., 1e-6, "range")
+        check(24, "... and the drain current shown on opening is the solved one", I0, s2["I"][1], 1e-3)
+        check(24, "... in a few Gummel iterations", float(M.api_stat(3)), 0., 5., "range")
+        sw = [x for x in res["sweeps"] if "pin" not in x["info"]][0]
+        check(24, "the stored transfer curve is the computed one (bit for bit)",
+              float(np.array_equal(np.abs(np.asarray(sw["R"]["I"])[:, 1]), c["curves"]["hi"][1])), 1., 0., "abs")
+        bad = dict(res, device=dict(res["device"], Nx=res["device"]["Nx"] + 1))
+        t, solver, models, T, graded = M.device_from_json(bad["device"])
+        M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+        try: M.restore_state(bad, 1); refused = 0.
+        except ValueError: refused = 1.
+        check(24, "a state is refused on a mesh that differs from the file's", refused, 1., 0., "abs")
+        # the grid's diagonal: planar fails at 30 nm, the FinFET at 12 nm, gate-all-around still works at 12 nm
+        for arch, Lg in (("planar", 30.), ("finfet", 30.), ("finfet", 12.), ("gaa", 12.)):
+            cells[(arch, Lg)] = M.sce_run_cell(arch, Lg)
+        want = {("planar", 100.): "works", ("planar", 30.): "short-channel effects", ("finfet", 30.): "works",
+                ("finfet", 12.): "short-channel effects", ("gaa", 12.): "works"}
+        for k, v in want.items():
+            m = cells[k]["metrics"]
+            check(24, f"{k[0]} L = {k[1]:g} nm: {v} (SS {m['SS']:.0f} mV/dec, DIBL {m['DIBL']:.0f} mV/V)",
+                  float(m["verdict"] == v), 1., 0., "abs")
+        d = {k: cells[k]["metrics"]["DIBL"] for k in cells}
+        check(24, "L = 30 nm: planar DIBL > 5x FinFET DIBL", d[("planar", 30.)] / d[("finfet", 30.)], 5., 1e9, "range")
+        check(24, "L = 12 nm: FinFET DIBL > 2x gate-all-around DIBL", d[("finfet", 12.)] / d[("gaa", 12.)], 2., 1e9, "range")
+        check(24, "long channel (100 nm planar): SS close to the 60 mV/dec limit",
+              cells[("planar", 100.)]["metrics"]["SS"], 60., 75., "range")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def s25_comparison_grid():
+    print("25. Comparison grid and the bundled results: cells, variants, breakdown in Si vs GaN, light copies")
+    import tempfile, shutil, copy, glob
+    tmp = tempfile.mkdtemp(prefix="semisim_v25_")
+    try:
+        # the short-channel grid that comes with the program: 18 light copies, the same verdicts on both meshes
+        files = sorted(glob.glob(os.path.join(M.SCE_BUNDLED, "sce_*.npz")))
+        check(25, "the short-channel grid comes with the program (9 cells x 2 meshes)", float(len(files)), 18., 0., "abs")
+        want = {("planar", 100.): "works", ("planar", 30.): "short-channel effects", ("planar", 12.): "no gate control",
+                ("finfet", 100.): "works", ("finfet", 30.): "works", ("finfet", 12.): "short-channel effects",
+                ("gaa", 100.): "works", ("gaa", 30.): "works", ("gaa", 12.): "works"}
+        good = 0; light = 0; ss = {}
+        for fine in (False, True):
+            for (a, Lg), v in want.items():
+                c = M.sce_load_cell(M.sce_cell_path(M.SCE_BUNDLED, a, Lg, fine))
+                good += c["metrics"]["verdict"] == v; light += bool(c["light"]); ss[(a, Lg, fine)] = c["metrics"]["SS"]
+        check(25, "... every bundled cell has the expected verdict (normal and fine mesh)", float(good), 18., 0., "abs")
+        check(25, "... and is a light copy (curves and maps, no solver state)", float(light), 18., 0., "abs")
+        check(25, "... mesh convergence: SS of the 100 nm planar FET on the fine vs the normal mesh",
+              ss[("planar", 100., True)], ss[("planar", 100., False)], 0.01)
+        # a comparison built by hand: the avalanche diode, its drift doping varied along a row, then in GaN
+        name = "Avalanche: Si p+n diode breakdown"
+        dev = M.template_device_json(name, M.TEMPLATES[name]())
+        cmp = M.cmp_new(1, 1, "validate")
+        M.cmp_put(cmp, 0, 0, dev, "p+n diode")
+        vals, labs = M.cmp_parse_values("doping", "1e16, 1e17")
+        M.cmp_fill(cmp, 0, 0, "row", "doping", 0, vals, labs)
+        ok = (len(cmp["cols"]) == 2 and cmp["cells"]["0,1"]["device"]["regs"][0]["doping"] == 1e17
+              and cmp["cells"]["0,0"]["device"]["regs"][0]["doping"] == 1e16 and cmp["cols"][1].startswith("N = 1.0e17"))
+        check(25, "Fill: the row grows, every cell gets its doping, the headers name it", float(ok), 1., 0., "abs")
+        M.cmp_resize(cmp, 2, 2)
+        gan = M.cmp_vary(cmp["cells"]["0,0"]["device"], "allmat", "Si", "GaN")
+        M.cmp_put(cmp, 1, 0, gan, "p+n diode in GaN")
+        cmp["cells"]["1,0"]["device"]["sweep"].update(Ve=-1400., N=141)
+        ok = all(r["mat"] == "GaN" for r in gan["regs"]) and dev["regs"][0]["mat"] == "Si"
+        try: M.cmp_vary(dev, "allmat", "Si", "SiO2"); ok = False
+        except ValueError: pass
+        check(25, "material variant: every Si region becomes GaN (and a semiconductor cannot become an oxide)",
+              float(ok), 1., 0., "abs")
+        p = os.path.join(tmp, "cmp.json"); M.cmp_save(p, cmp); back = M.cmp_load(p)
+        check(25, "a comparison file reads back the same (cells, headers)",
+              float(back["cells"].keys() == cmp["cells"].keys() and back["cols"] == cmp["cols"]
+                    and all(M.cmp_device_hash(back["cells"][k]["device"]) == M.cmp_device_hash(cmp["cells"][k]["device"])
+                            for k in cmp["cells"])), 1., 0., "abs")
+        folder = M.cmp_results_dir(p)
+        si = M.cmp_run_cell(cmp["cells"]["0,0"], folder)
+        bv_th = 5.34e13 * 1e16 ** -0.75                          # Baliga: Si one-sided abrupt junction (V)
+        check(25, f"Si p+n diode, 1e16: BV vs the textbook {bv_th:.1f} V", si["metrics"]["BV"], bv_th, 0.05)
+        check(25, "... peak field at breakdown (MV/cm, Si: about 0.4)", si["metrics"]["Emax"], 0.35, 0.45, "range")
+        cut = si["cuts"][-1]; Ec = float(np.nanmax(cut["E"]))
+        check(25, "... the map's field peak is the reported E_max", Ec, si["metrics"]["Emax"], 0.01)
+        g = M.cmp_run_cell(cmp["cells"]["1,0"], folder)
+        check(25, "the same diode in GaN blocks > 10x more (wide gap)", g["metrics"]["BV"] / si["metrics"]["BV"],
+              10., 1e9, "range")
+        d = M.cmp_load_cell(si["path"])
+        ok = (d["metrics"]["BV"] == si["metrics"]["BV"] and len(d["cuts"]) == len(si["cuts"])
+              and np.array_equal(d["cuts"][-1]["E"], si["cuts"][-1]["E"]))
+        check(25, "the saved cell reads back (numbers and maps)", float(ok), 1., 0., "abs")
+        changed = copy.deepcopy(cmp["cells"]["0,0"]["device"]); changed["regs"][0]["doping"] = 2e16
+        check(25, "a cell changed after its run is recognised (stale results)",
+              float(M.cmp_device_hash(changed) != d["dhash"] and M.cmp_device_hash(cmp["cells"]["0,0"]["device"]) == d["dhash"]),
+              1., 0., "abs")
+        # light copies: a tenth of the size, curves and maps kept, no state to restore
+        lp = os.path.join(tmp, "light.npz"); M.results_light_copy(si["path"], lp); lr = M.read_results(lp)
+        dl = M.cmp_load_cell(lp)
+        ok = lr["light"] and all(st["state"] is None for st in lr["states"]) and dl["metrics"]["BV"] == si["metrics"]["BV"]
+        try: M.restore_state(lr, 1); ok = False
+        except ValueError: pass
+        check(25, "light copy: curves and numbers kept, no state (opening it solves)", float(ok), 1., 0., "abs")
+        # themes: every chrome colour distinct within a theme (the live switch maps old -> new by value)
+        ok = all(len({M.THEMES[t][k].lower() for k in M.CHROME_KEYS}) == len(M.CHROME_KEYS) for t in M.THEMES)
+        check(25, "themes: the window colours of each theme are distinct (live switching)", float(ok), 1., 0., "abs")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
             15: s15_defects, 16: s16_amr_predictor, 17: s17_avalanche_bjt,
             18: s18_parameters_analysis, 19: s19_mosfet_analysis, 20: s20_sic_anisotropy,
-            21: s21_sic_channel, 22: s22_incomplete_ionisation, 23: s23_doping_profiles}
+            21: s21_sic_channel, 22: s22_incomplete_ionisation, 23: s23_doping_profiles,
+            24: s24_results_short_channel, 25: s25_comparison_grid}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", default="", help="comma-separated section numbers")
     ap.add_argument("--templates", action="store_true", help="also run section 9 (all GUI templates)")
     a = ap.parse_args()
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25] + ([9] if a.templates else [])
     T0 = time.time()
     for s in sel:
         t = time.time(); SECTIONS[s](); print(f"   ({time.time()-t:.1f} s)\n")
