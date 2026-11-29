@@ -338,7 +338,11 @@ try:
         M.filedialog.asksaveasfilename = lambda *a, **k: p
         app._cmp_run("missing"); wait()
         assert os.path.isfile(p) and len(app._cmp_data) == 2, app._cmp_status.cget("text")
-        assert all(d["metrics"].get("BV") for d in app._cmp_data.values()), [d["metrics"] for d in app._cmp_data.values()]
+        # breakdown: BV, or where the solver stalls with the leakage still below its resolution - near
+        # avalanche the numbers differ a little between compilers and CPUs, the voltage does not
+        bv = {k: d["metrics"].get("BV", d["metrics"].get("BV_stall")) for k, d in app._cmp_data.items()}
+        assert bv.get("0,0") and bv.get("0,1") and 45. < bv["0,0"] < 60. and 20. < bv["0,1"] < 32., \
+            [d["metrics"] for d in app._cmp_data.values()]
         for v, ov in (("maps", False), ("curves", False), ("curves", True)):
             app.cmp_view.set(v); app.cmp_overlay.set(ov); app._cmp_draw(); pump(0.3)
         app.cmp_overlay.set(False); app.cmp_view.set("maps")

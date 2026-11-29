@@ -12968,11 +12968,12 @@ class App(tk.Tk):
         if logy and ((res&(Y>0)).any() or (cv&(Ff>0)).any()): ax.set_yscale("log")
         if label is None and len(V)>1 and np.ptp(V)>0:
             pad=0.02*np.ptp(V); ax.set_xlim(V.min()-pad,V.max()+pad)
-        if "BV" in m:
+        bvv=m.get("BV",m.get("BV_stall"))
+        if bvv is not None:
             sgn=-1. if (len(V) and np.nanmean(V)<0) else 1.
-            ax.axvline(sgn*m["BV"],color=C["red"],ls="--",lw=1.1,alpha=0.85)
-            if label is None: ax.text(sgn*m["BV"],0.97,f" BV {m['BV']:.4g} V",color=C["red"],fontsize=7,va="top",
-                                      transform=ax.get_xaxis_transform())
+            ax.axvline(sgn*bvv,color=C["red"],ls="--" if "BV" in m else ":",lw=1.1,alpha=0.85)
+            if label is None: ax.text(sgn*bvv,0.97,f" BV {'' if 'BV' in m else '≈ '}{bvv:.4g} V",color=C["red"],
+                                      fontsize=7,va="top",transform=ax.get_xaxis_transform())
         if m.get("Vth") is not None and m["Vth"]==m["Vth"]: ax.axvline(m["Vth"],color=C["yellow"],ls=":",lw=1)
         if label is None:
             if xlabel: ax.set_xlabel(f"V_{info.get('tkey','')} (V)",fontsize=7.5,labelpad=1)
