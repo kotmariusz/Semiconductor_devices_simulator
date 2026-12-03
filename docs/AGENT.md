@@ -1,0 +1,147 @@
+# SemiSim 3D agent toolkit and AI assistant
+
+`semiagent.py` is a set of tools that does without the window what the editor, ▶ Run and
+↔ Sweep do, and checks the physics before and after a run. It is written for an AI
+assistant (every command has a `--json` output), and it is just as usable by hand. On top
+of it the repository carries a Claude agent and a skill, so Claude can design, check, run,
+debug and judge devices for you.
+
+> **Status: new and experimental, like the rest of SemiSim 3D 0.2.x.** The checks are
+> estimates from closed-form theory; the simulations are checked against textbook theory,
+> not against measurements of real devices.
+
+## Quick start
+
+In a terminal in the program's folder (Windows: `py` instead of `python3`):
+
+```bash
+python3 semiagent.py info                                    # program, core, threads
+python3 semiagent.py templates --search "power mosfet"       # the template library
+python3 semiagent.py new pn --Na 1e17 --Nd 1e16 --bias 0.5 -o pn.json --check
+python3 semiagent.py run pn.json --out pn_run --assess       # solve, then judge
+```
+
+Open `pn.json` with File → Open device (its description, with the design numbers, is on
+the Device page) or `pn_run/results.npz` with File → Open results (fields and curves
+without solving).
+
+## Commands
+
+| Command | What it does | Writes |
+|---|---|---|
+| `info` | version, core library, CPU threads, free memory | - |
+| `templates [--search W] [--group G]` | the template library with short descriptions | - |
+| `show DEVICE` | regions, contacts (EOT, metals, barriers), profiles, mesh size, models, sweep | - |
+| `families [NAME]` | the parametric families and their parameters | - |
+| `new FAMILY --param value … -o FILE [--check]` | a complete device from a few numbers | device `.json` |
+| `derive DEVICE --set PATH=VALUE … -o FILE` | a template / file with edits | device `.json` |
+| `check DEVICE` | the physics before a run (nothing is solved); exit code 1 on errors | - |
+| `run DEVICE [--out DIR] [--amr] [--cap] [--no-sweep] [--threads N] [--assess]` | bias point + sweep | `device.json`, `results.npz`, `sweep.csv`, `iv.png`, `params.json`, `summary.txt` |
+| `assess RUN_DIR or results.npz` | the results against theory and typical values | - |
+| `diagnose DEVICE [--sweep] [--budget S]` | why it does not converge; a remedy that works | - |
+| `grid DEVICE --vary PATH=v1,v2 [--vary2 …] [--auto-bv] -o FILE [--run]` | a comparison grid; `--auto-bv` makes every cell a breakdown sweep (reverse, to 1.15 × its own estimated BV, avalanche on) | comparison `.json` (+ `_results/`) |
+| `grid-run FILE [--force]` | solve a grid's missing cells (overnight runs) | `_results/cell_*.npz` |
+| `waveform DEVICE --terminal T --shape sine …` | experimental quasi-static response to V(t) | `waveform.csv`, `.png`, `.json` |
+
+`DEVICE` is a device file (`.json`), a results file (`.npz`), a run folder or a template
+name (exact or a unique part of it: `"IRLZ44N), diffused"`).
+
+### Families (`new`)
+
+| Family | Builds | Design rules |
+|---|---|---|
+| `pn` | abrupt p-n diode in any material, 1-D column, anode on top | layer thicknesses leave room for the depletion at the largest reverse bias; `--bias` sets ▶ Run's voltage; `--sweep iv/forward/reverse/breakdown` (breakdown: impact ionisation on, sweep to 1.15 × BV) |
+| `pin` | p⁺ / drift / n⁺ power diode | `--bv 600` picks the drift doping (ionisation integral) and thickness (non-punch-through, +10 %) |
+| `schottky` | metal on n or p layer, ohmic back | barrier from the metal table or the Cowley-Sze pinning model |
+| `moscap` | MOS capacitor, any stack and metal | gate sweep from V_FB − 1.5 V to V_th + 1.5 V with C-V on |
+| `nmos`, `pmos` | planar bulk MOSFET, 2-D section | body doping for a target V_th (`--vth`); MLDA for thin oxides, Lombardi on, tunnelling below 2 nm EOT; description gives λ and L/λ |
+| `npn`, `pnp` | vertical BJT with extrinsic base | Gummel or output sweep; design estimates of β and the Kirk current |
+| `resistor` | uniform bar | analytic R = L/(qµNA) and the velocity-saturation field |
+
+### Editing by path (`derive`, `grid`)
+
+`regs[1].doping=2e17`, `regs[n drift].doping=…` (a label, or a unique part of it),
+`regs[*].mat=4H-SiC` (every semiconductor region), `cons[Gate].V=1.2`,
+`cons[Gate].stack=SiO2 0.5, HfO2 2`, `cons[Gate].metal=TiN`, `implants[0].peak=5e17`,
+`sweep.Ve=-600`, `sweep.N=121`, `sweep.cap=true`, `solver.avalanche=true`, `solver.T=400`,
+`solver.tau0=1e-7`, `Nx=80`. Shortcuts: `--bias "Gate=1,Drain=0.05"`,
+`--sweep "tgt=Gate,Vs=0,Ve=1.2,N=49"`, `--material Si=4H-SiC`, `--scale-mesh 1.5`.
+
+## What `check` computes
+
+From the device file alone (no solving), with the solver's own material parameters:
+
+- **Doping islands**: connected n- and p-type parts of the semiconductor, which contacts
+  touch them, which gates sit over them; islands with no contact (they float - the
+  open-base case that slows or stalls the Gummel loop when they block).
+- **Junctions**: for every touching n/p pair, along a line through it (both orientations
+  when the junction has two large faces): V_bi, the depletion width at 0 V and at the
+  largest reverse voltage the bias point and the sweep apply, the peak field, punch-through
+  (the depletion reaches the next junction at another potential), reach-through (it reaches
+  a contact), pinch-off (a neck between two layers at the same potential, e.g. a JFET neck
+  or a JBS gap), and the avalanche breakdown voltage by the ionisation integral - against
+  those voltages and the impact-ionisation switch. Mesh lines across each depletion layer.
+- **Gates** (oxide boundary conditions): V_FB, long-channel V_th, maximum depletion, the
+  oxide field over the bias conditions, the channel length and natural length λ (L/λ),
+  whether the gate sweep reaches V_th; model advice (MLDA, Lombardi, tunnelling).
+- **Contacts**: metal "ohmic" contacts on light doping (they rectify), Schottky contacts on
+  heavy doping (they tunnel), contacts touching no semiconductor, shorts.
+- **Mesh and cost**: node count and memory; **sweep**: terminal, range and steps.
+
+Levels: ✖ error (cannot run, or meaningless), ⚠ warning (likely a wrong or misleading
+result), ℹ note, ✔ passed. The same check is in the program: Analysis → Check the device's
+physics….
+
+## What `assess` compares
+
+Convergence of the bias point and every sweep point; then, depending on the sweep: diode
+ideality and J₀ against Shockley's theory for that structure (neutral widths, the core's
+mobility, lifetimes and band-gap narrowing); Schottky barrier from J₀ against the metal's;
+BV against the 1-D ionisation integral; R_on,sp against the material's unipolar limit at
+that BV; MOSFET subthreshold swing against 59.5 mV/dec·(1 + C_dep/C_ox) and the thermionic
+limit, V_th against the long-channel value, field-effect mobility against the universal
+curve, I_on/I_off; β, collector ideality, f_T and the Kirk current of a BJT; C_max against
+C_ox. It ends with the mesh-confidence advice.
+
+## Time-varying inputs (experimental)
+
+`waveform` applies V(t) - `sine`, `square`, `pulse`, `triangle` or `pwl "t:v,…"` - to one
+terminal and solves the steady state at every time point (each continuing from the last).
+The terminal current is I(t) = I_DC(V(t)) + dQ/dt, with the terminal charges of the
+program's charge partition: the **quasi-static** large-signal picture. It reports the
+device's response times and the frequency up to which the picture holds:
+
+- a forward-biased junction stores minority charge for ~τ (Si µs): ~1/(2π·10·τ);
+- a MOS capacitor's inversion layer forms by thermal generation in ~2τN/nᵢ (seconds in
+  good Si) - above ~1-100 Hz a real capacitor follows the high-frequency C-V, not the
+  quasi-static one;
+- majority-carrier devices are limited by transit and dielectric relaxation (GHz).
+
+It cannot show diode reverse recovery, transit-time delay or any non-quasi-static
+effect. A transient solver (time stepping in the core) is the planned next step.
+Outputs: `waveform.csv` (V, DC current, charge and total current of every terminal),
+`waveform.png` (input, current, I-V loop), `waveform.json` (harmonics, phase to V, THD,
+energy per cycle, validity).
+
+## Using it with Claude
+
+- **Claude Code** in this repository: the agent `.claude/agents/semisim-device-engineer.md`
+  preloads the skill `.claude/skills/semisim-device-design` (workflow, file format, physics
+  rules, debugging). Ask for it by name, e.g. *"Use the semisim-device-engineer agent to
+  design a 1.2 kV 4H-SiC PiN diode, find its breakdown voltage and compare it with silicon."*
+- **Claude apps**: the same skill can be added to your account; Claude then needs the
+  program's folder (a connected folder, or a clone of the repository).
+
+The agent works in its own folder, runs `check` before every run, reports numbers with
+their theory comparison and caveats, and never changes the program's source.
+
+## For developers
+
+`semiagent.py` uses only GUI-independent functions of `main.py` (`template_device_json`,
+`device_from_json`, `setup_device`, `run_point`, `run_sweep`, `cmp_run_cell`, the
+extraction functions, `save_results`) and mirrors the core's material table
+(`mat_init`). `tests/test_agent.py` (about a minute) checks the mirror against the core
+(n_i, E_g, mobility through solved resistors), the breakdown calculator against the bundled
+comparison results, the check on every template, every family (check, run, assess), derive,
+results files, grids, the waveform and the command line. Change `MATERIALS` in
+semiagent.py together with `mat_init()`.

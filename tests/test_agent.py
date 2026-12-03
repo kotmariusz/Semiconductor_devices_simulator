@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Tests of the agent toolkit (semiagent.py): its material mirror against the
+solver core, its breakdown calculator against the program's own results, the
+physics check on every template, the device families (check, run, assess),
+derive, results files, comparison grids, the quasi-static waveform and the
+command line.  No display needed; about a minute on two cores.
+
+    python3 tests/test_agent.py
+"""
+import os, sys, json, time, shutil, tempfile, subprocess
+
+for _s in (sys.stdout, sys.stderr):        # a Windows console may not be UTF-8
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+os.environ.setdefault("MPLBACKEND", "Agg")
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+import numpy as np  # noqa: E402
+import main as M  # noqa: E402
+import semiagent as SA  # noqa: E402
+
+TMP = tempfile.mkdtemp(prefix="semiagent_test_")
+RESULTS = []
+
+
+def check(name, ok, info=""):
+    RESULTS.append((name, bool(ok)))
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name}{': ' + info if info else ''}", flush=True)
+    return ok
+
+
+def rel(a, b):
+    return abs(a / b - 1.)
+
+
+def section(title):
+    print(f"\n{title}", flush=True)
+
+
+def t_materials():
+    section("1. Material mirror against the core (n_i, E_g at 300 and 400 K)")
+    for T in (300., 400.):
+        M.api_init()
+        worst = 0.; worst_eg = 0.
+        for mat in SA.MATERIALS:
+            slot = M.api_addmat(M.MATS[mat], T)
+            ni_core = M.api_mat_ni(slot) * 1e-6               # m^-3 -> cm^-3
+            eg_core = M.api_mat_Eg(slot)
+            worst = max(worst, rel(SA.ni(mat, T), ni_core)); worst_eg = max(worst_eg, abs(SA.Eg(mat, T) - eg_core))
+        check(f"n_i of {len(SA.MATERIALS)} semiconductors at {T:g} K", worst < 1e-6, f"worst relative difference {worst:.1e}")
+        check(f"E_g at {T:g} K", worst_eg < 1e-9, f"worst {worst_eg:.1e} eV")
+
+
+def t_mobility():
+    section("2. Low-field mobility mirror against a solved resistor")
+    for mat, typ, N in (("Si", "n", 1e16), ("Si", "p", 1e17), ("Si", "n", 1e19), ("4H-SiC", "n", 1e16), ("GaAs", "n", 1e17)):
+        d = SA.new_device("resistor", mat=mat, dtype=typ, N=N, L=2000., V=0.02, points=3)
+        d["solver"]["ionisation"] = False                     # full ionisation: N carriers
+        d["solver"]["bgn"] = False
+        d["solver"]["vsat"] = False                           # the low-field value alone (GaAs: beta = 1 bends early)
+        P = SA.run_device(d, out=os.path.join(TMP, f"res_{mat}_{typ}_{N:.0e}"), point=False, plot=False)
+        data = np.genfromtxt(os.path.join(P["out"], "sweep.csv"), delimiter=",", names=True)
+        V = data[data.dtype.names[0]]; I = data[[n for n in data.dtype.names if n.startswith("I_Right")][0]]
+        R = (V[-1] - V[0]) / (I[-1] - I[0])
+        R0 = d["agent"]["design"]["R_ohm"]
+        check(f"{mat} {typ} {N:.0e}: R against L/(q mu N A)", rel(R, R0) < 0.01, f"{R:.5g} vs {R0:.5g} ({(R / R0 - 1) * 100:+.2f} %)")
+
+
+def t_breakdown():
+    section("3. Breakdown calculator against the bundled comparison results (Si / 4H-SiC / GaN diodes)")
+    path = os.path.join(M.CMP_EXAMPLES, "blocking_si_sic_gan.json")
+    cmp = M.cmp_load(path); folder = M.cmp_results_dir(path)
+    for key in sorted(cmp["cells"], key=M.cmp_rc):
+        cell = cmp["cells"][key]
+        res = M.cmp_load_cell(M.cmp_cell_path(folder, cell))
+        bv_sim = res["metrics"].get("BV")
+        R = SA.check_device(cell["device"])
+        est = [j["BV"] for j in R.facts["junctions"] if j.get("BV")]
+        if bv_sim and est:
+            check(f"{cell['name']}: 1-D ionisation integral", rel(min(est), bv_sim) < 0.06,
+                  f"{min(est):.4g} V vs simulated {bv_sim:.4g} V")
+    p = SA._abrupt_profile("Si", 1e19, 1e16, 1000., 4000., 300., n=6000, Wnp=500., Nnp=1e19)
+    b = p.breakdown(p.junctions()[0])
+    check("Si p+ (1e19) / n (1e16, 4 um): BV", abs(b["BV"] - 51.9) < 1.0, f"{b['BV']:.2f} V (validate.py's integral: 51.9 V)")
+
+
+def t_templates():
+    section("4. The physics check on every template")
+    n_err = n_exc = 0; warns = 0; t0 = time.time()
+    for name in M.TEMPLATES:
+        try:
+            R = SA.check_device(name)
+        except Exception as e:
+            n_exc += 1; print(f"     {name}: {type(e).__name__}: {e}"); continue
+        c = R.counts(); warns += c["warn"]
+        if c["error"]:
+            n_err += 1; print(f"     {name}: " + "; ".join(f["msg"][:90] for f in R.findings if f["level"] == "error"))
+    check(f"{len(M.TEMPLATES)} templates checked without an exception", n_exc == 0, f"{time.time() - t0:.0f} s")
+    check("no template has an error finding", n_err == 0, f"{warns} warnings in all (see semiagent.py check NAME)")
+    # power MOSFET gates lie mostly over the n-type JFET / drift: the channel is still the p-body
+    for name in ("VDMOS", "RW: Si MOSFET 55V (IRLZ44N)", "RW: Si superjunction 600V", "NMOS"):
+        g = SA.check_device(name).facts["gates"][0]
+        check(f"{name}: the gate's channel is found in the p-body", g["body"].startswith("p") and g["Vth"] > 0
+              and (g["L_nm"] or 0) > 50, f"{g['body']} cm⁻³, V_th {g['Vth']:.2f} V, L {g['L_nm'] or 0:.0f} nm")
+
+
+def t_families():
+    section("5. Device families: valid, clean check, solve, assessment")
+    quick = dict(pn={}, schottky={}, moscap={}, resistor={}, nmos=dict(points=13), pmos=dict(points=13),
+                 npn=dict(points=7), pnp=dict(points=7), pin=dict(bv=200, sweep="forward", points=11))
+    for fam, kw in quick.items():
+        d = SA.new_device(fam, **kw)
+        R = SA.check_device(d); c = R.counts()
+        check(f"{fam}: check has no error or warning", not c["error"] and not c["warn"],
+              "; ".join(f["msg"][:80] for f in R.findings if f["level"] in ("error", "warn")))
+        P = SA.run_device(d, out=os.path.join(TMP, f"fam_{fam}"), plot=(fam == "nmos"))
+        sw = P.get("sweep") or {}
+        check(f"{fam}: bias point and all {sw.get('points')} sweep points converge",
+              P["bias_point"]["converged"] and sw.get("converged") == sw.get("points"), f"{P['seconds']:.1f} s")
+        A = SA.assess(P["out"])
+        check(f"{fam}: assessment has no error", not A.counts()["error"],
+              "; ".join(f["msg"][:90] for f in A.findings if f["level"] == "error"))
+
+
+def t_pn_physics():
+    section("6. The PN Diode template against Shockley's theory")
+    P = SA.run_device("PN Diode", out=os.path.join(TMP, "pn_template"), plot=False)
+    dio = P["metrics"]["extras"]["diode"]
+    check("ideality factor", 0.98 <= dio["n"] <= 1.06, f"n = {dio['n']:.4f}")
+    A = SA.assess(P["out"])
+    j0t = A.facts.get("J0_theory_A_cm2")
+    check("J0 against the Shockley estimate", j0t and 0.7 <= dio["J0_A_cm2"] / j0t <= 1.4,
+          f"{dio['J0_A_cm2']:.3g} vs {j0t:.3g} A/cm²")
+    # the results file opens the way File -> Open results does: same mesh, state accepted
+    res = M.read_results(os.path.join(P["out"], "results.npz"))
+    t, solver, models, T, graded = SA.unpack(res["device"])
+    M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+    try:
+        s = M.restore_state(res, 0); ok = s is not None
+    except ValueError as e:
+        ok = False; print("    ", e)
+    check("results.npz reopens on the same mesh (File → Open results)", ok)
+
+
+def t_derive():
+    section("7. derive: edits by path")
+    d, ch = SA.derive("PN Diode", sets=["regs[n-Si cathode].doping=2e17", "cons[Anode].V=0.4", "sweep.Ve=0.7"])
+    check("label, contact and sweep edits", d["regs"][1]["doping"] == 2e17 and d["cons"][0]["V"] == 0.4
+          and d["sweep"]["Ve"] == 0.7, "; ".join(ch))
+    d, ch = SA.derive(SA.new_device("pin", bv=300, sweep="forward"), sets=["regs[*].mat=4H-SiC"])
+    check("wildcard: every semiconductor region", all(r["mat"] == "4H-SiC" for r in d["regs"]), ch[0])
+    d, ch = SA.derive("NMOS", sets=["cons[Gate].stack=SiO2 0.5, HfO2 2"])
+    check("gate stack from text", d["cons"][2]["stack"] == [["SiO2", 0.5], ["HfO2", 2.0]], str(d["cons"][2]["stack"]))
+    for bad, why in ((["regs[n].doping=1e17"], "an ambiguous label"), (["regs[0].doping=lots"], "a non-number"),
+                     (["regs[0].mat=Unobtainium"], "an unknown material")):
+        try:
+            SA.derive("NMOS", sets=bad); ok = False
+        except SA.AgentError:
+            ok = True
+        check(f"refuses {why}", ok)
+
+
+def t_grid():
+    section("8. Comparison grid: made, solved, readable by the program")
+    base = SA.new_device("pn", Na=1e19, Nd=1e16, Wn=6000., sweep="breakdown")
+    p = SA.make_grid(base, "regs[1].doping=1e16,3e16", out=os.path.join(TMP, "grid.json"), auto_bv=True)
+    tab = SA.run_grid(p)
+    bvs = [r[3] for r in tab["rows"]]
+    check("both cells break down", all(b for b in bvs), str([SA._fmt(b) for b in bvs]))
+    check("BV falls with doping", bvs[0] > bvs[1] if all(bvs) else False)
+    cmp = M.cmp_load(p)
+    cells = [M.cmp_load_cell(M.cmp_cell_path(M.cmp_results_dir(p), c)) for c in cmp["cells"].values()]
+    check("the cells open as the GUI's comparison results", all(c is not None and c["metrics"] for c in cells))
+    for name, sign in (("PN Diode", -1.), ("NMOS", 1.)):          # forward I-V / transfer sweeps, avalanche off
+        d, _ = SA.derive(name)
+        txt, why = SA.auto_breakdown_sweep(d)
+        sw = d["sweep"]
+        check(f"--auto-bv makes '{name}' a breakdown sweep ({'-' if sign < 0 else '+'})",
+              bool(txt) and sw["Vs"] == 0. and sw["Ve"] * sign > 1. and d["solver"].get("avalanche") is True, txt or why)
+
+
+def t_waveform():
+    section("9. Quasi-static waveform (experimental)")
+    r = SA.waveform(SA.new_device("moscap"), "Gate", shape="sine", offset=-0.5, amplitude=1.0, freq=1e3, points=24,
+                    out=os.path.join(TMP, "wf_mos"))
+    data = np.genfromtxt(os.path.join(r["out"], "waveform.csv"), delimiter=",", names=True)
+    Qs = [n for n in data.dtype.names if n.startswith("Q_")]; Its = [n for n in data.dtype.names if n.startswith("I_total")]
+    Qsum = np.abs(sum(data[q] for q in Qs)); Qmax = max(np.max(np.abs(data[q])) for q in Qs)
+    check("charge neutrality of the terminal charges", np.max(Qsum) < 1e-6 * Qmax, f"max |ΣQ| / max|Q| = {np.max(Qsum) / Qmax:.1e}")
+    Isum = np.abs(sum(data[i] for i in Its)); Imax = max(np.max(np.abs(data[i])) for i in Its)
+    check("Kirchhoff with the displacement current", np.max(Isum) < 1e-6 * Imax, f"{np.max(Isum) / Imax:.1e}")
+    ph = r["harmonics"]["Gate"]["phase_vs_V_deg"]
+    check("the gate current leads the voltage by 90° (a capacitor)", abs(ph - 90.) < 3., f"{ph:+.2f}°")
+    r = SA.waveform(SA.new_device("pn"), "Anode", shape="sine", amplitude=0.7, freq=50., points=32,
+                    out=os.path.join(TMP, "wf_pn"))
+    data = np.genfromtxt(os.path.join(r["out"], "waveform.csv"), delimiter=",", names=True)
+    Idc = data["I_dc_Anode_A"][:-1]; Itot = data["I_total_Anode_A"][:-1]
+    check("over a period the charging current averages out", abs(Itot.mean() - Idc.mean()) < 1e-6 * np.max(np.abs(Idc)),
+          f"mean I_total {Itot.mean():.4g} A, mean I_dc {Idc.mean():.4g} A")
+    check("a 50 Hz signal is quasi-static for a Si diode", bool(r["valid"]), f"limit {r['f_quasi_static_Hz']:.3g} Hz")
+
+
+def t_cli():
+    section("10. Command line")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    r = subprocess.run(exe + ["check", "PN Diode", "--json"], capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout); ok = js["kind"] == "check" and r.returncode == 0
+    except Exception:
+        ok = False
+    check("check --json gives JSON", ok, r.stderr.strip()[-200:])
+    out = os.path.join(TMP, "cli_nmos.json")
+    r = subprocess.run(exe + ["new", "nmos", "--L", "120", "--tox", "3", "-o", out], capture_output=True, text=True,
+                       encoding="utf-8")
+    ok = r.returncode == 0 and os.path.isfile(out)
+    if ok:
+        with open(out, encoding="utf-8") as f:
+            ok = json.load(f)["agent"]["params"]["L"] == 120.
+    check("new FAMILY --param value -o FILE", ok, r.stderr.strip()[-200:])
+    r = subprocess.run(exe + ["new", "jfet"], capture_output=True, text=True, encoding="utf-8")
+    check("an unknown family is refused with exit code 2", r.returncode == 2, r.stderr.strip()[-120:])
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    try:
+        for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
+                   t_waveform, t_cli):
+            fn()
+    finally:
+        shutil.rmtree(TMP, ignore_errors=True)
+    bad = [n for n, ok in RESULTS if not ok]
+    print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} passed in {time.time() - t0:.0f} s")
+    if bad:
+        print("FAILED: " + "; ".join(bad))
+        sys.exit(1)

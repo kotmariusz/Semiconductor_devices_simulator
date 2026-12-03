@@ -700,6 +700,7 @@ def check_device_json(d):
         num(c.get("bc"),f"{w} type (bc)",0,len(Con.BCNAME)-1,integer=True)
         num(c.get("V",0.),f"{w} voltage",-1e5,1e5)
     if len(d["cons"])>32: raise ValueError(f"{len(d['cons'])} contacts: the solver holds at most 32")
+    if "desc" in d and not isinstance(d["desc"],str): raise ValueError("'desc' (the device's description) must be text")
     ims=d.get("implants") or []
     if not isinstance(ims,list): raise ValueError("'implants' must be a list")
     for i,im in enumerate(ims):
@@ -6118,6 +6119,19 @@ Analysis → Compare devices opens a table of up to {CMP_MAX} × {CMP_MAX} devic
 Examples ▾ holds two ready-made comparisons, computed for this release (their results come with the program): the same p+n diode in Si, 4H-SiC and GaN at two drift dopings (BV 53 / 931 / 1022 V at 1e16 cm⁻³), and Si VDMOS cells with three drift dopings next to a superjunction MOSFET, blocking and conducting (BV 156 / 86 / 44 / 762 V, R_on,sp 70 / 2.9 / 0.76 / 17 mΩ·cm² - the trade-off of a plain drift region, broken by the superjunction). An example opens unsaved; Run asks where to save it first.
 IGBT forward blocking does not converge yet (see Limitations), and the `RW: SiC MOSFET 900V` template, built for the on-state, punches through its thin p-body at about 75 V in blocking.
 """),
+("Agent toolkit", """
+# Agent toolkit: design, check, run and judge devices from the command line
+`semiagent.py` (next to main.py) is a set of tools for an AI assistant - or for you - that does without the window what the editor, Run and Sweep do, and checks the physics before and after. Every command takes `--json` (for an agent) and opens a terminal in the program's folder:
+- `python3 semiagent.py templates --search avalanche` - the template library; `show "NMOS"` - what a device is made of.
+- `families`, then e.g. `new pn --Na 1e17 --Nd 1e16 --bias 0.5 -o pn.json` - a complete device from a few numbers: `pn`, `pin` (also from a target breakdown voltage: `--bv 600`), `schottky`, `moscap`, `nmos`, `pmos` (from a target V_th), `npn`, `pnp`, `resistor`. Each file carries a description with its design numbers, shown in the Device page when you open it.
+- `derive "PN Diode" --set "regs[n-Si cathode].doping=2e17" --bias "Anode=0.4" -o pn2.json` - any template or file with a few edits (`regs[*].mat=4H-SiC` changes every semiconductor region).
+- `check DEVICE` - the physics before a run (also Analysis → Check the device's physics…): the depletion of every junction at the voltages the bias and the sweep apply, punch-through and reach-through, the avalanche breakdown voltage (ionisation integral with the solver's own coefficients) against those voltages and the impact-ionisation switch, MOS threshold, oxide field and natural length, metal contacts that would rectify, floating regions, the mesh across each junction, the sweep's range and steps.
+- `run DEVICE` - the bias point and the sweep, saved as a results file (File → Open results), a CSV, a plot and the extracted numbers; `assess RUN_FOLDER` - those numbers against theory for that very device (Shockley J₀, ideality, BV, subthreshold swing, V_th, mobility, C_ox, the unipolar R_on-BV limit) and typical values of real devices.
+- `diagnose DEVICE` - why it does not converge: one remedy at a time (smaller steps, gates first, one model off, a finer mesh, a shorter lifetime) until one works.
+- `grid DEVICE --vary "regs[1].doping=1e15,1e16,1e17" --run` - a comparison grid for Analysis → Compare devices, solved in the background (overnight).
+- `waveform DEVICE --terminal Anode --shape sine --amplitude 0.7 --freq 50` - experimental: the quasi-static response to a time-varying voltage, I(t) = I_DC(V(t)) + dQ/dt, with the frequency up to which that picture holds for this device (stored charge, inversion-layer generation, transit). Not a transient simulation: no reverse recovery, no transit-time delay.
+The checks are estimates from closed-form theory (the depletion approximation, the 1-D ionisation integral, long-channel MOS formulas) computed with the same material parameters as the core - a guide for setting up a run and reading its results, not a replacement for either. `tests/test_agent.py` checks the toolkit against the core. For Claude, the repository has an agent (`.claude/agents/semisim-device-engineer.md`) and a skill (`.claude/skills/semisim-device-design`); see docs/AGENT.md.
+"""),
 ("Themes and plot colours", """
 # Themes and plot colours
 - Options → Theme: Dark (the default) or Light. The switch happens at once - every open window, all plots and the plot toolbars take the new colours - and is kept for the next start (the settings file `.semisim3d.json` in your home folder).
@@ -6331,7 +6345,7 @@ class App(tk.Tk):
         # ── state ──
         self.regs:list[Reg]=[]; self.cons:list[Con]=[]; self.sheets:list[Sheet]=[]; self.implants:list[Implant]=[]
         self.sol=None; self.ivd=None; self.busy=False; self.job=None
-        self.tname=""; self.tmeta={}
+        self.tname=""; self.tmeta={}; self.tdesc=""        # tdesc: a device file's own description ('desc')
         self.dense_x=[]; self.dense_y=[]; self.dense_z=[]
         self._c_sig=None; self._c_ok=False; self._grid=None; self._mesh_cache=(None,None)
         self._q=queue.Queue(); self._live=[]; self._live_last=0.; self._poll_id=None
@@ -7154,6 +7168,8 @@ class App(tk.Tk):
         rm.add_command(label="Forget solution (next run starts from equilibrium)",command=self._forget)
         mb.add_cascade(label="Run",menu=rm)
         an=tk.Menu(mb,**mkw)
+        an.add_command(label="Check the device's physics…",command=self._physics_check)
+        an.add_separator()
         an.add_command(label="Capacitances at this bias…",command=self._cap_here)
         an.add_command(label="On-resistance by region…",command=self._ron_here)
         an.add_separator()
@@ -8427,7 +8443,7 @@ class App(tk.Tk):
         """Put a template dict into the editor; base = the template a variant
         belongs to (its documentation and menu category)."""
         base=base or name
-        self.tname=name
+        self.tname=name; self.tdesc=""
         self.tmeta={k:copy.deepcopy(t.get(k)) for k in ("nodes","clear","refine","view","ivnet","ivfloat","ivout","wl","extrude")}
         self.mesh_type.set(t.get("mesh","rect")); self.prism_ax.set("auto")
         self.Lx.set(t["Lx"]); self.Ly.set(t["Ly"]); self.Lz.set(t["Lz"])
@@ -9000,6 +9016,27 @@ class App(tk.Tk):
                 "refine the mesh where the current crowds for a closer match."]
         if s.get("mesh")=="tri": lines.append("Triangular mesh: computed on its tensor-line resampling (approximate).")
         self._report("On-resistance by region","\n".join(lines))
+    def _physics_check(self):
+        """Analysis → Check the device's physics: the agent toolkit's check
+        (semiagent.check_device) of the editor's device before anything is
+        solved - junction depletion, punch- and reach-through, breakdown
+        against the voltages applied, MOS threshold and oxide field, contacts,
+        floating regions, the mesh and the sweep.  Pure Python: the solver
+        core and the solution are not touched."""
+        try:
+            import semiagent as SA
+        except Exception as e:
+            messagebox.showerror("Check the device's physics",f"semiagent.py could not be loaded:\n{e}"); return
+        try:
+            R=SA.check_device(_jsonable(self._device_json()))
+        except Exception as e:
+            messagebox.showerror("Check the device's physics",f"{type(e).__name__}: {e}"); return
+        c=R.counts()
+        msg=f"Physics check: {c['error']} error(s), {c['warn']} warning(s), {c['info']} note(s)"
+        self._log(msg); self.sv.set(msg+" - see the window")
+        self._report("Check the device's physics (before a run)",R.text()+
+                     "\n\nEstimates from closed-form theory with the solver's own material parameters (semiagent.py; "
+                     "Help → Agent toolkit) - a guide for setting up a run, not a replacement for it.")
     def _report(self,title,text):
         top=self._text_window(title,w=980,h=560)
         fr,t=self._styled_text(top); fr.pack(fill=tk.BOTH,expand=True,padx=6,pady=6)
@@ -11860,6 +11897,7 @@ class App(tk.Tk):
     def _device_json(self):
         """The editor's device as the device-file dict (what Save writes)."""
         return dict(format="semisim3d-device",version=2 if self.implants else 1,name=self.tname,
+                   **({"desc":self.tdesc} if self.tdesc else {}),
                    Lx=self.Lx.get(),Ly=self.Ly.get(),Lz=self.Lz.get(),Nx=self.Nx.get(),Ny=self.Ny.get(),Nz=self.Nz.get(),
                    graded=self.use_graded.get(),dense_x=self.dense_x,dense_y=self.dense_y,dense_z=self.dense_z,
                    meta=self.tmeta,regs=[obj_dict(r) for r in self.regs],cons=[obj_dict(c) for c in self.cons],
@@ -13029,6 +13067,7 @@ class App(tk.Tk):
         """Put a device-file dict into the editor (Open device, A/B 'Load')."""
         p=src
         self.tname=d.get("name") or os.path.basename(p); self.tmeta=copy.deepcopy(d.get("meta") or {})
+        self.tdesc=str(d.get("desc") or "")
         for v,k in ((self.Lx,"Lx"),(self.Ly,"Ly"),(self.Lz,"Lz"),(self.Nx,"Nx"),(self.Ny,"Ny"),(self.Nz,"Nz")): v.set(d[k])
         self.use_graded.set(d.get("graded",True))
         ms=d.get("mesh") or {}
@@ -13060,7 +13099,8 @@ class App(tk.Tk):
         self.t_name.config(text=self.tname); self.t_cat.config(text=label or f"from {os.path.basename(p)}")
         self.t_doc.configure(state="normal"); self.t_doc.delete("1.0","end")
         base=self.tname.split(" [")[0]
-        self.t_doc.insert("end",template_doc(base) if base in TEMPLATES else f"Device loaded from {p}")
+        self.t_doc.insert("end",template_doc(base) if base in TEMPLATES else
+                          (self.tdesc+f"\n\n(loaded from {p})" if self.tdesc else f"Device loaded from {p}"))
         self.t_doc.configure(state="disabled"); self.tmpl_btn.config(text=self.tname[:30])
         self.sol=None; self.ivd=None; self._clear_solution_plots(); self._fill_results(None)
         self._fresh_cuts=True

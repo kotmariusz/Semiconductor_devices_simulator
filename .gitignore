@@ -22,3 +22,7 @@ dist/
 .idea/
 .vscode/
 *.swp
+
+# Claude Code: personal settings; the folders the device agent works in
+.claude/settings.local.json
+agent_runs/

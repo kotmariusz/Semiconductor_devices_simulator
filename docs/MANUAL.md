@@ -777,6 +777,63 @@ iteration stalls below 1 V. The `RW: SiC MOSFET 900V` template was built for
 the on-state: its p-body is only 0.5 µm of 1e17 cm⁻³ under the source, so in
 blocking it punches through at about 75 V.
 
+## Agent toolkit: design, check, run and judge devices without the window
+
+`semiagent.py` (next to `main.py`) does from a terminal what the editor, ▶ Run
+and ↔ Sweep do, and checks the physics before and after a run. It is written
+for an AI assistant - every command has `--json` - and works just as well by
+hand. Full reference: [AGENT.md](AGENT.md).
+
+```bash
+python3 semiagent.py templates --search "power mosfet"    # the library
+python3 semiagent.py new pin --bv 600 -o pin600.json --check
+python3 semiagent.py run pin600.json --out pin600 --assess
+python3 semiagent.py derive "PN Diode" --set "regs[*].mat=4H-SiC" -o pn_sic.json
+python3 semiagent.py new pn --mat 4H-SiC --Na 1e19 --Nd 1e16 --sweep breakdown -o pn.json
+python3 semiagent.py grid pn.json --vary "regs[1].doping=1e16,3e16,1e17" --auto-bv -o g.json --run
+```
+
+The last two make a 4H-SiC diode thick enough to block its own breakdown
+voltage and a grid of three drift dopings, each swept to 1.15 × its own
+estimated BV (1951, 789 and 298 V) - open `g.json` in Analysis → Compare
+devices. A grid keeps the base device's thicknesses, so design the base for
+the cell with the highest BV.
+
+- **Families** (`new`): `pn`, `pin` (from a target BV), `schottky`, `moscap`,
+  `nmos`/`pmos` (from a target V_th), `npn`/`pnp`, `resistor`. Each device file
+  carries a description with its design numbers, shown on the Device page.
+- **Check** (`check`, and in the program Analysis → Check the device's
+  physics…): doping islands and what touches them, every junction's depletion
+  at the voltages the bias point and the sweep apply, punch-through,
+  reach-through and pinch-off, the avalanche breakdown voltage (ionisation
+  integral with the core's coefficients) against those voltages and the
+  impact-ionisation switch, MOS V_FB/V_th, oxide field and natural length,
+  contacts that would rectify, floating regions, the mesh across each
+  depletion layer, the sweep's range and steps.
+- **Run and assess** (`run --assess`, `assess`): the results file (File → Open
+  results), a CSV, a plot and the extracted numbers, compared with theory for
+  that very device (Shockley J₀ and ideality, BV, R_on,sp against the
+  material's unipolar limit, subthreshold swing, V_th, field-effect mobility,
+  β, f_T, C_ox) and with typical values of real devices.
+- **Diagnose** (`diagnose`): tries one remedy at a time (smaller steps, gates
+  first, one model off, looser tolerance, finer mesh, shorter lifetime) and
+  reports the first that converges.
+- **Waveform** (`waveform`, experimental): a sine, square, pulse, triangle or
+  piecewise-linear voltage on one terminal, solved as a sequence of steady
+  states: I(t) = I_DC(V(t)) + dQ/dt with the program's terminal charges. It
+  reports the frequency up to which this quasi-static picture holds for the
+  device (stored charge ~τ in a forward-biased junction, inversion-layer
+  generation ~2τN/nᵢ in a MOS capacitor, transit in majority-carrier
+  devices). It cannot show reverse recovery or transit-time delay; a
+  transient solver is planned.
+
+The checks are estimates from closed-form theory with the core's own material
+parameters - a guide for setting up a run and reading its results, not a
+replacement for either. `python3 tests/test_agent.py` (about a minute) checks
+the toolkit against the core. For Claude, the repository includes an agent
+(`.claude/agents/semisim-device-engineer.md`) and a skill
+(`.claude/skills/semisim-device-design`).
+
 ## Themes and plot colours
 
 **Options → Theme**: Dark (the default) or Light. The switch is immediate in

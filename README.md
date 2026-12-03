@@ -105,6 +105,12 @@ Update with `git pull`. Details: [docs/MANUAL.md](docs/MANUAL.md#install).
 6. Analysis → Compare devices: put devices (or variants of one) into a grid,
    ▶ Run missing, compare maps, curves and numbers; Examples ▾ has two ready ones.
 7. Options → Theme (dark / light) and Options → Plot colours.
+8. Analysis → Check the device's physics: depletion, punch-through, breakdown
+   voltage, threshold, contacts and mesh, estimated before you run.
+
+Without the window, or with an AI assistant: `python3 semiagent.py` makes
+devices from a few numbers (`new pin --bv 600`), checks, runs and judges them
+against theory ([docs/AGENT.md](docs/AGENT.md)).
 
 F1 opens the help. F11 fills the screen (on WSL use it instead of the
 maximise button). On a Mac, ⌘R runs and ⌘. stops.
@@ -132,6 +138,7 @@ Problems and ideas:
 
 - [docs/MANUAL.md](docs/MANUAL.md) - user manual (also Help, F1)
 - [docs/SOURCES.md](docs/SOURCES.md) - all sources: models, parameters, devices, tests, software
+- [docs/AGENT.md](docs/AGENT.md) - the agent toolkit (`semiagent.py`) and the Claude agent and skill
 - [CHANGELOG.md](CHANGELOG.md) - versions
 - [CITATION.cff](CITATION.cff) - how to cite SemiSim 3D
 

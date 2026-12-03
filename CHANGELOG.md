@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased - agent toolkit, physics check before a run, experimental time-varying input
+
+- `semiagent.py`: the program without its window, for an AI assistant or a
+  terminal (every command has `--json`; reference in docs/AGENT.md).
+  `templates`, `show`, `families` and `new` (complete devices from a few
+  numbers: p-n, PiN from a target breakdown voltage, Schottky, MOS capacitor,
+  n/p-MOSFET from a target V_th, NPN/PNP, resistor - each with a description
+  of its design numbers), `derive` (a template or file with edits by path:
+  `regs[*].mat=4H-SiC`, `cons[Gate].stack=SiO2 0.5, HfO2 2`), `check`, `run`
+  (bias point and sweep → results file, CSV, plot, extracted numbers),
+  `assess`, `diagnose`, `grid` / `grid-run` (comparison grids for Analysis →
+  Compare devices, `--auto-bv` sweeps each cell past its breakdown voltage)
+  and `waveform`.
+- Analysis → Check the device's physics…: before a run, from the device
+  alone - doping islands and what touches them, the depletion of every
+  junction at the voltages the bias point and the sweep apply, punch-through,
+  reach-through and pinch-off, the avalanche breakdown voltage (ionisation
+  integral with the core's coefficients) against those voltages and the
+  impact-ionisation switch, MOS V_FB, V_th, oxide field and natural length,
+  metal contacts that would rectify, floating regions, mesh lines across each
+  depletion layer, the sweep's range and steps. On the 65 templates it finds
+  no errors.
+- `assess` compares a run with theory for that device: diode ideality and J₀
+  (Shockley, short/long diode with the core's lifetimes and band-gap
+  narrowing; PN Diode template 1.05× theory, n = 1.01), BV against the
+  ionisation integral, R_on,sp against the material's unipolar limit,
+  subthreshold swing, V_th and field-effect mobility of a MOSFET (NMOS: SS
+  81 vs 80.5 mV/dec, V_th 0.457 vs 0.450 V), β, f_T and the Kirk current of a
+  BJT, C_max against C_ox.
+- `waveform` (experimental): a sine, square, pulse, triangle or
+  piecewise-linear voltage on one terminal, solved as a sequence of steady
+  states with I(t) = I_DC(V(t)) + dQ/dt from the terminal charges; harmonics,
+  phase, energy per cycle and the frequency up to which this quasi-static
+  picture holds for the device. Not a transient simulation (no reverse
+  recovery, no transit-time delay) - a step towards one.
+- Device files can carry a description (`desc`), shown on the Device page
+  and kept when saved.
+- For Claude: an agent (`.claude/agents/semisim-device-engineer.md`) and a
+  skill (`.claude/skills/semisim-device-design`) with the workflow, the file
+  format, physics rules and debugging advice. Help topic `Agent toolkit`.
+- `tests/test_agent.py` (about a minute; also in CI): the toolkit's material
+  table against the core, the breakdown calculator against the bundled
+  comparison results, the check on every template, every family (check, run,
+  assess), derive, results files, grids, the waveform and the command line.
+
 ## 0.2.6 (2026-11-29) - short-channel effects grid; comparison grids of your own; results files; themes and plot colours
 
 - Analysis → Short-channel effects: a 3×3 grid of planar (bulk), FinFET

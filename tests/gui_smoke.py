@@ -72,6 +72,27 @@ try:
         assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
     step("PN diode solves", diode)
 
+    def physics_check():                 # Analysis → Check the device's physics (semiagent.py), and a family device
+        import json
+        import semiagent as SA
+        app._load("NMOS"); pump(0.3)
+        app._physics_check(); pump(0.5)
+        title, text = app._last_report
+        assert title.startswith("Check the device's physics") and "Gates" in text and "Junctions" in text, title
+        d = SA.new_device("pn", bias=0.5)
+        p = os.path.join(TMP, "agent_pn.json")
+        with open(p, "w", encoding="utf-8") as f: json.dump(d, f)
+        M.filedialog.askopenfilename = lambda *a, **k: p
+        app._open_device(); pump(0.3)
+        assert "made by semiagent" in app.t_doc.get("1.0", "end") and app.tdesc, "device description"
+        assert app._device_json()["desc"] == d["desc"]
+        app._run(); wait()
+        assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
+        app._load("PN Diode"); pump(0.3)
+        assert app.tdesc == "" and "desc" not in app._device_json()
+        app._run(); wait()                      # the next steps look at the PN diode's solution
+    step("Analysis → Check the device's physics; a device made by semiagent.py opens and solves", physics_check)
+
     def tabs():
         for i in range(len(app._TABS)):
             app.nb.select(i); pump(0.6)
