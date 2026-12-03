@@ -18,7 +18,7 @@ solution), or triangular prisms (`semimesh.py`) that follow round and sloped
 interfaces. The core (`semiconductor_3d.c`, OpenMP) returns bands, quasi-Fermi
 levels, fields, currents, mobilities, recombination and trapped charge; the
 interface (`main.py`, Python/Tk) builds the device, runs bias points and sweeps
-and draws the results. The 65 templates range from textbook diodes to FinFETs,
+and draws the results. The 67 templates range from textbook diodes to FinFETs,
 a CMOS inverter, SiC/GaN power devices, comb-emitter power BJTs and parts
 modelled on real components (device class only - not their real dies).
 
@@ -651,8 +651,9 @@ short-channel grid (below) saves its cells by itself.
 
 ## Short-channel effects: planar, FinFET, GAA
 
-Analysis → **Short-channel effects** opens a 3×3 grid. Rows are gate lengths
-(100, 30, 12 nm); columns are the three ways to put a gate on silicon:
+Analysis → **Short-channel effects** opens a 3×3 grid in the Compare devices
+window (it is also one of its Examples). Rows are gate lengths (100, 30,
+12 nm); columns are the three ways to put a gate on silicon:
 
 | Column | Device | Natural length λ |
 |---|---|---|
@@ -666,21 +667,24 @@ quantum confinement (MLDA) and surface mobility are on, gate tunnelling off.
 
 **The grid comes computed**: the nine cells on both meshes, computed for this
 release, ship with the program (`data/short_channel`, 18 light copies,
-1.2 MB) and show as soon as the window opens (**Results that come with the
-program**, on by default). **▶ Run missing** computes whatever is not shown:
-each cell gate-off (V_G = 0) at V_D = 0.05 and 0.7 V and its transfer curve
-0 → 0.7 V at both - all nine take some minutes on two cores. Each cell is
-saved as a results file in the grid's folder (`~/SemiSim3D/short-channel`,
-**Folder…** to change it) as soon as it is done, and your own files take the
-place of the bundled ones; Stop keeps the finished cells. **Click a panel**
-to open that device in the main window with its two transfer curves (a
-bundled light copy has its fields solved first) or to compute it again.
-**Fine mesh** solves the nine on 2.5-3× the nodes into their own files
-(about four times as long). On the fine mesh the verdicts are the same, SS
+1.2 MB) and show as soon as the grid opens. **▶ Run missing** (or **Run this
+cell**) computes cells on your computer: each gate-off (V_G = 0) at
+V_D = 0.05 and 0.7 V and its transfer curve 0 → 0.7 V at both - all nine take
+some minutes on two cores. The grid asks where to save itself first; each cell
+is saved as a results file in its folder as soon as it is done, and your own
+files take the place of the bundled ones; Stop keeps the finished cells.
+**Open this cell in the main window** opens a device with its two transfer
+curves (a bundled light copy has its fields solved first). **Fine mesh**
+shows the nine on 2.5-3× the nodes (computing them takes about four times as
+long). On the fine mesh the verdicts are the same, SS
 changes by less than 0.5 % and DIBL by up to 6 % (planar, 30 nm: 296 → 313
 mV/V): the grid is converged in its mesh.
 
-The three views:
+Besides the views every comparison has - **Maps** (any quantity of the same
+cut at the V_D chosen on the grid's bar, one colour scale for all nine) and
+**Curves** (the transfer curves; **curves in one plot** puts the nine 0.7 V
+curves together, colour by architecture, line by length) - the grid has three
+of its own:
 
 - **Depletion & potential** - a vertical cut along the channel through its
   middle, gate off. Colour: electron density; white line: edge of the
@@ -727,8 +731,10 @@ brings a cell's device back to change it; put it back the same way.
 
 **Fill a row / column…** makes variants of the selected cell: the doping of
 a region (`1e15, 3e15, 1e16`), the material of a region or of every region of
-one material (`Si, 4H-SiC, GaN`), the temperature (`300, 375, 450`) or the
-sweep's end voltage (a wide-gap device needs a longer sweep). The first value
+one material (`Si, 4H-SiC, GaN`), the temperature (`300, 375, 450`), the
+sweep's end voltage (a wide-gap device needs a longer sweep), the carrier
+lifetime τ0 (`1e-7, 1e-6, 1e-5`) or, for a device in Transient mode, the
+source frequency (`1e3, 1e5, 1e6`). The first value
 replaces the selected cell, the next ones go to its right (or below it), and
 the headers take the values. **Same sweep for all** copies the selected
 cell's sweep to every cell that has a terminal of that name. Click a header
@@ -763,6 +769,12 @@ time and a long run can be stopped and continued, or left running overnight.
   there to confirm.
 - **Open this cell in the main window** opens its results file (the last
   converged point) in every tab.
+- **Time-domain cells** - a device whose Sweep page is in Transient mode is
+  run in time (see *Transient*): its maps are moments of the last period of
+  the source, Curves shows I(t) over that period (t/T, so different
+  frequencies line up), and the table has η, I_RM, t_rr and Q_rr.
+
+The table shows only the columns some cell fills.
 
 **Examples** (Examples ▾), computed for this release:
 
@@ -770,12 +782,81 @@ time and a long run can be stopped and continued, or left running overnight.
 |---|---|
 | One p⁺n diode (1 µm p⁺, 4 µm drift) in Si, 4H-SiC and GaN, N_D = 1e16 and 1e17 cm⁻³ | BV 53 / 931 / 1022 V and 14 / 304 / 333 V; peak field 0.40 / 2.7 / 2.95 MV/cm at 1e16 |
 | Si VDMOS with a 2e15, 5e15 and 1.5e16 cm⁻³ drift region and a 600 V superjunction MOSFET: blocking (gate 0 V) and on-state (gate 10 V) | BV 156 / 86 / 44 / 762 V; R_on,sp 70 / 2.9 / 0.76 / 17 mΩ·cm² (at 2e15 the p-bodies pinch the JFET neck) |
+| A 600 V Si PiN rectifier (10 mm², ±100 V sine through 10 Ω) at 1 kHz, 100 kHz and 1 MHz with lifetimes of 100 ns, 1 µs and 10 µs | η = 1.000 / 1.000 / 0.999 at 1 kHz, 0.995 / 0.895 / 0.688 at 100 kHz, 0.777 / 0.269 / 0.098 at 1 MHz - the diode stops rectifying once the half period nears the lifetime |
+| The short-channel grid (above) | planar, FinFET, GAA at 100, 30, 12 nm |
 
 IGBT forward blocking does not converge yet: the n⁻ base floats between two
 junctions with almost no current (the open-base case) and the Gummel
 iteration stalls below 1 V. The `RW: SiC MOSFET 900V` template was built for
 the on-state: its p-body is only 0.5 µm of 1e17 cm⁻³ under the source, so in
 blocking it punches through at about 75 V.
+
+## Transient: switching and frequency response in time
+
+Sweep page → **Transient** (in place of *I-V sweep*) solves the device in
+time. One terminal - a contact or a net - follows a source; every other
+contact keeps its Contacts-page voltage. **⏱ Run transient** (F6) puts the
+result in the Transient tab.
+
+- **Source**: sine, square wave (duty, edge time), pulse (width, rise, fall;
+  frequency 0 = a single pulse), step (ramped over the rise time; 0 = a jump),
+  triangle, constant, piecewise linear (`t,V; t,V; …`).
+- **Circuit**: a voltage source with a series R and L (R limits the forward
+  current and sets di/dt at turn-off; L gives the inductive turn-off of a
+  double-pulse test), a voltage source directly on the terminal, or a
+  current source (the waveform in amperes). With Power device → **Active
+  area** the cell is scaled to the die: currents, R and L are die values.
+- **Run length**: periods of a periodic source or an end time. **Accuracy**:
+  the local error allowed per step (1e-3; 1e-4 for precise waveforms).
+
+**How it is solved.** The drift-diffusion equations with the time
+derivatives of both carrier densities and the displacement current at the
+contacts, implicit in time: backward Euler for the first steps and after
+every corner of the source, then second-order BDF with variable steps. The
+local truncation error of each step (Milne's estimate from the predictor)
+sets the next one, and steps land on the source's corners. The run starts
+from the DC state at the source's value at t = 0 (with a series R or L, the
+circuit's own DC point). A device one cell across in two directions (the PiN
+templates, any 1-D stack) is solved by a coupled Newton method on the
+potential and both densities with the circuit equation in the same banded
+system - seconds; a 2-D or 3-D mesh uses the Gummel loop - minutes (the
+Transient form says which).
+
+**What it shows.** The source and terminal voltages, the current into the
+driven terminal, the charge stored in the device and the carriers along it.
+The **time slider** picks one of 60 stored moments; **Show in all tabs** puts
+it into Bands, the 3D Slicer, Current and Field (watch the plasma being swept
+out); **GIF…** animates the run; File → **Save results** keeps it. The
+numbers: the reverse recovery of the last turn-off - I_RM, t_rr (IEC 60747-2:
+from the zero crossing to where the line through 90 % and 25 % of I_RM
+reaches zero), Q_rr (until the current is back within 10 % of I_RM), the
+softness t_b/t_a - and, for a periodic source over the last period, the
+rectification η = (Q_f − Q_r)/(Q_f + Q_r) and the mean power.
+
+| Template | Result |
+|---|---|
+| `Transient: Si PiN reverse recovery (t_rr)` - 600 V PiN, 10 mm², τ = 1 µs; 10 A, then the source ramps to −300 V (−52 A/µs) | I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC, softness 1.8 |
+| `Transient: Si PiN rectifier vs frequency` - the same diode on a ±100 V sine through 10 Ω | 100 kHz: η = 0.895, I_RM −3.2 A, 4.5 W; change the frequency or τ0 (Solver page) |
+
+**Why a rectifier stops rectifying.** While the PiN diode conducts, its n⁻
+region fills with an electron-hole plasma of about lifetime × current. When
+the voltage reverses the junction cannot block until that charge is gone:
+it flows back as reverse current (and recombines). With a half period long
+against the lifetime that is a short spike at each turn-off; once the half
+period nears the lifetime, the diode conducts backwards for much of every
+reverse half-wave and η falls towards 0 - the Compare devices example
+(above) shows it. Fast-recovery diodes shorten the lifetime (platinum, gold,
+electron irradiation) at the cost of a higher forward voltage; Schottky
+diodes store no minority charge.
+
+Validation (section 26): a constant source keeps the DC state, Kirchhoff
+with the displacement current, charge conservation during a reverse ramp,
+observed order of accuracy 1 (backward Euler) and 2 (BDF2), and Kingston's
+storage time of a long-base diode, erf √(t_s/τ) = I_F/(I_F + I_R), within 3 %
+for I_R/I_F = 0.3, 1 and 3.
+
+Not modelled: self-heating (the run is isothermal), a circuit beyond one
+source with a series R and L, more than one driven terminal.
 
 ## Agent toolkit: design, check, run and judge devices without the window
 
@@ -818,19 +899,21 @@ the cell with the highest BV.
 - **Diagnose** (`diagnose`): tries one remedy at a time (smaller steps, gates
   first, one model off, looser tolerance, finer mesh, shorter lifetime) and
   reports the first that converges.
-- **Waveform** (`waveform`, experimental): a sine, square, pulse, triangle or
-  piecewise-linear voltage on one terminal, solved as a sequence of steady
-  states: I(t) = I_DC(V(t)) + dQ/dt with the program's terminal charges. It
-  reports the frequency up to which this quasi-static picture holds for the
-  device (stored charge ~τ in a forward-biased junction, inversion-layer
-  generation ~2τN/nᵢ in a MOS capacitor, transit in majority-carrier
-  devices). It cannot show reverse recovery or transit-time delay; a
-  transient solver is planned.
+- **Transient** (`transient`): a device's Transient settings, or a source given
+  on the command line (`--shape sine --freq 1e6 --R 10 --tau 1e-7`), run in
+  time into a results file, CSV, plot and its numbers; `assess` compares Q_rr
+  with the plasma stored at the zero crossing, I_RM with di/dt·t_a, the
+  storage time of an abrupt switch with Kingston's, the half period with the
+  lifetime, and t_rr with the classes of real diodes.
+- **Waveform** (`waveform`): the quasi-static sketch of a time-varying voltage
+  - a sequence of steady states, I(t) = I_DC(V(t)) + dQ/dt - with the
+  frequency up to which that picture holds for the device. No reverse
+  recovery or transit-time delay: that is what `transient` is for.
 
 The checks are estimates from closed-form theory with the core's own material
 parameters - a guide for setting up a run and reading its results, not a
-replacement for either. `python3 tests/test_agent.py` (about a minute) checks
-the toolkit against the core. For Claude, the repository includes an agent
+replacement for either. `python3 tests/test_agent.py` (about a minute and a
+half) checks the toolkit against the core. For Claude, the repository includes an agent
 (`.claude/agents/semisim-device-engineer.md`) and a skill
 (`.claude/skills/semisim-device-design`).
 
@@ -851,8 +934,8 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 250 checks against closed-form theory (about 14 min
-on two cores); `--templates` adds section 9: all 315 checks in about 22 min.
+`python3 validate.py` runs 265 checks against closed-form theory (about 15 min
+on two cores); `--templates` adds section 9: all 332 checks in about 24 min.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -867,7 +950,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 65 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 67 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -884,6 +967,7 @@ example of driving the core without the interface. The references are in
 | 23 | Doping profiles: Gaussian node values (both meshes), junction depth, dose, mask edge (peak/2, lateral junction), sheet resistance, the profile-free path, the diffused IRLZ44N-like cell | node values 2e-16; junctions within 0.1 nm; dose −0.37 %; R_sh +0.5 %; V_GS(th) 1.32 V (datasheet 1.0-2.0) |
 | 24 | Results files and the short-channel grid: a template's device file builds the same mesh (tensor and prism), save → open → the solution (potential, current, sweep bit for bit), a differing mesh refused; five grid cells (planar 100/30, FinFET 30/12, GAA 12 nm) | resolve moves ψ by 7e-12 V in 2 Gummel iterations; verdicts as expected; DIBL planar/FinFET at 30 nm ×15, FinFET/GAA at 12 nm ×3.3 |
 | 25 | Comparison grid and the bundled results: the 18 bundled short-channel cells (verdicts, light copies, fine vs normal mesh), Fill (doping along a row, Si → GaN), comparison files, a Si p⁺n diode's BV vs Baliga, the same diode in GaN, saved cells, stale results, light copies, theme colours | all 18 verdicts; SS fine/normal +0.1 %; BV 52.7 V vs 53.4 V (−1.4 %), E_max 0.40 MV/cm; GaN/Si BV ×19 |
+| 26 | Transient: a constant source keeps the DC state; Kirchhoff on each contact's own flux with the displacement current; the charge through the anode during a reverse ramp against the hole charge the junction gives up; observed order of accuracy with fixed steps; Kingston's storage time of a long-base p⁺n diode (τ = 100 µs, I_R/I_F = 0.3, 1, 3); the PiN rectifier's η against frequency; the reverse-recovery template | DC 2e-8; Kirchhoff ≤ 3e-6 of the peak (median 1e-10); charge 1e-4; order 0.99 (backward Euler), 2.01 (BDF2); Kingston +1.1 / +0.9 / +2.7 %; η 1.000 / 0.895 / 0.270 at 1 kHz / 100 kHz / 1 MHz |
 
 ## Device templates
 
@@ -893,7 +977,8 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 
 | Template | What it shows | Default bias | Sweep |
 |---|---|---|---|
-| PN / PIN Diode, GaAs LED | Textbook diodes | 0 V | Anode −1…+1 V, forward positive |
+| PN Diode | Textbook Si p-n diode (1e17 / 1e17, junction at 200 nm) | Anode 0.6 V: forward, current flows | Anode −0.8…+0.8 V |
+| PIN Diode, GaAs LED | Textbook diodes | 0 V | Anode −1…+1 V, forward positive |
 | Schottky | W/n-Si diode (W contact metal: φB 0.67 eV) | 0 V | Metal −1.5…+0.7 V |
 | **Metal contacts: ohmic vs Schottky (Al)** | Two aluminium contacts on n-Si: on an n⁺ implant (1e20) electrons tunnel through the 3 nm barrier - ohmic; on the n⁻ layer (2e16) only thermionic emission is left - a Schottky diode | 0 V | Right contact −2…+0.5 V: 4 nA at +0.3 V (ideality 1.04), −0.06 pA at −0.3 V, rectification 6e4 |
 | NPN / PNP BJT | Vertical BJT with p⁺ extrinsic base | V_BE 0.7, V_CE 2 V | Base (Gummel plot of all terminals) |
@@ -927,6 +1012,8 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | RW: IGBT 1200 V (IKW40N120) | Field-stop trench IGBT with a transparent collector | V_GE 15, V_CE 1.5 V | Collector 0…1.8 V |
 | RW: GaN RF HEMT 28 V, GaN HEMT 650 V (GS66508) | RF HEMT; e-mode p-GaN gate | V_D 28 / 1 V | Drain / gate |
 | RW: Thyristor 800 V (BT151) | 4-layer pnpn; latching near V_G ≈ 0.65 V | V_AK 2 V | Gate 0…1 V |
+| **Transient: Si PiN reverse recovery (t_rr)** | 600 V PiN diode (10 mm², τ = 1 µs), Sweep page in Transient mode: 10 A, then the source ramps to −300 V through 1.9 Ω | Source 20 V | Transient: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC - see *Transient* |
+| **Transient: Si PiN rectifier vs frequency** | The same diode on a ±100 V sine through 10 Ω | - | Transient (3 periods of 100 kHz): η = 0.895 |
 
 For the blocking state of a power switch, set its gate to 0 V and sweep the
 drain or collector to the rated voltage. The field distribution and E_max are
@@ -1067,9 +1154,11 @@ described in [BJT effects, breakdown and comparing designs](#bjt-effects-breakdo
 * **Drift-diffusion transport.** No ballistic transport, strain or
   remote-phonon scattering; Lombardi has Si parameters, and 4H-SiC
   electron parameters with Coulomb scattering (see below).
-* **Not modelled:** self-heating, field plates, transients/AC. Capacitances
-  are quasi-static (low frequency): no high-frequency MOS C-V and no
-  switching gate charge; with a channel on, the split of its charge between
+* **Not modelled:** self-heating, field plates, small-signal AC. Transients
+  have one driven terminal (a source with a series R and L, or a current
+  source) and are isothermal; a 2-D or 3-D mesh runs on the Gummel loop
+  (minutes). Capacitances are quasi-static (low frequency): no
+  high-frequency MOS C-V and no switching gate charge; with a channel on, the split of its charge between
   source and drain is approximate.
 * **SiC MOSFET channels.** The surface model (the Lombardi switch: surface
   phonons, roughness and Coulomb scattering on the interface charge) is

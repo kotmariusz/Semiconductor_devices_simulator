@@ -1,0 +1,1653 @@
+{
+ "format": "semisim3d-comparison",
+ "version": 1,
+ "title": "PiN rectifier: frequency \u00d7 lifetime (reverse recovery)",
+ "program": "0.2.7",
+ "created": "2026-12-01 23:19:01",
+ "rows": [
+  "f = 1 kHz",
+  "f = 100 kHz",
+  "f = 1 MHz"
+ ],
+ "cols": [
+  "\u03c4 = 100 ns",
+  "\u03c4 = 1 \u00b5s",
+  "\u03c4 = 10 \u00b5s"
+ ],
+ "cells": {
+  "0,0": {
+   "id": "c001",
+   "name": "Si PiN rectifier \u00b7 f = 1 kHz",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 1,
+    "name": "Si PiN rectifier",
+    "Lx": 1000.0,
+    "Ly": 70000.0,
+    "Lz": 1000.0,
+    "Nx": 2,
+    "Ny": 120,
+    "Nz": 2,
+    "graded": true,
+    "dense_x": [],
+    "dense_y": [
+     5000.0,
+     65000.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": null,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 100000000000000.0,
+      "label": "n- drift",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 5000.0,
+      "z1": 1000.0,
+      "dtype": "p",
+      "doping": 1e+19,
+      "label": "p+ anode",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 65000.0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 1e+19,
+      "label": "n+ cathode",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Anode",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Cathode",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Anode",
+     "flt": null,
+     "out": null,
+     "Vs": -100.0,
+     "Ve": 1.2,
+     "N": 41,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "transient",
+    "transient": {
+     "tgt": "Anode",
+     "wave": {
+      "kind": "sine",
+      "v0": -100.0,
+      "v1": 100.0,
+      "f": 1000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 10.0,
+      "L": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0
+    },
+    "power": {
+     "area": 10.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": false,
+     "lombardi": false,
+     "tunnel": false,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": true,
+     "tau0": "1e-07",
+     "caxis": "y"
+    }
+   }
+  },
+  "0,1": {
+   "id": "c002",
+   "name": "Si PiN rectifier \u00b7 f = 1 kHz",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 1,
+    "name": "Si PiN rectifier",
+    "Lx": 1000.0,
+    "Ly": 70000.0,
+    "Lz": 1000.0,
+    "Nx": 2,
+    "Ny": 120,
+    "Nz": 2,
+    "graded": true,
+    "dense_x": [],
+    "dense_y": [
+     5000.0,
+     65000.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": null,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 100000000000000.0,
+      "label": "n- drift",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 5000.0,
+      "z1": 1000.0,
+      "dtype": "p",
+      "doping": 1e+19,
+      "label": "p+ anode",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 65000.0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 1e+19,
+      "label": "n+ cathode",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Anode",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Cathode",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Anode",
+     "flt": null,
+     "out": null,
+     "Vs": -100.0,
+     "Ve": 1.2,
+     "N": 41,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "transient",
+    "transient": {
+     "tgt": "Anode",
+     "wave": {
+      "kind": "sine",
+      "v0": -100.0,
+      "v1": 100.0,
+      "f": 1000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 10.0,
+      "L": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0
+    },
+    "power": {
+     "area": 10.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": false,
+     "lombardi": false,
+     "tunnel": false,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": true,
+     "tau0": "1e-06",
+     "caxis": "y"
+    }
+   }
+  },
+  "0,2": {
+   "id": "c003",
+   "name": "Si PiN rectifier \u00b7 f = 1 kHz",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 1,
+    "name": "Si PiN rectifier",
+    "Lx": 1000.0,
+    "Ly": 70000.0,
+    "Lz": 1000.0,
+    "Nx": 2,
+    "Ny": 120,
+    "Nz": 2,
+    "graded": true,
+    "dense_x": [],
+    "dense_y": [
+     5000.0,
+     65000.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": null,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 100000000000000.0,
+      "label": "n- drift",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 5000.0,
+      "z1": 1000.0,
+      "dtype": "p",
+      "doping": 1e+19,
+      "label": "p+ anode",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 65000.0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 1e+19,
+      "label": "n+ cathode",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Anode",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Cathode",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Anode",
+     "flt": null,
+     "out": null,
+     "Vs": -100.0,
+     "Ve": 1.2,
+     "N": 41,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "transient",
+    "transient": {
+     "tgt": "Anode",
+     "wave": {
+      "kind": "sine",
+      "v0": -100.0,
+      "v1": 100.0,
+      "f": 1000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 10.0,
+      "L": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0
+    },
+    "power": {
+     "area": 10.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": false,
+     "lombardi": false,
+     "tunnel": false,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": true,
+     "tau0": "1e-05",
+     "caxis": "y"
+    }
+   }
+  },
+  "1,0": {
+   "id": "c004",
+   "name": "Si PiN rectifier \u00b7 f = 100 kHz",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 1,
+    "name": "Si PiN rectifier",
+    "Lx": 1000.0,
+    "Ly": 70000.0,
+    "Lz": 1000.0,
+    "Nx": 2,
+    "Ny": 120,
+    "Nz": 2,
+    "graded": true,
+    "dense_x": [],
+    "dense_y": [
+     5000.0,
+     65000.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": null,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 100000000000000.0,
+      "label": "n- drift",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 5000.0,
+      "z1": 1000.0,
+      "dtype": "p",
+      "doping": 1e+19,
+      "label": "p+ anode",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 65000.0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 1e+19,
+      "label": "n+ cathode",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Anode",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Cathode",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Anode",
+     "flt": null,
+     "out": null,
+     "Vs": -100.0,
+     "Ve": 1.2,
+     "N": 41,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "transient",
+    "transient": {
+     "tgt": "Anode",
+     "wave": {
+      "kind": "sine",
+      "v0": -100.0,
+      "v1": 100.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 10.0,
+      "L": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0
+    },
+    "power": {
+     "area": 10.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": false,
+     "lombardi": false,
+     "tunnel": false,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": true,
+     "tau0": "1e-07",
+     "caxis": "y"
+    }
+   }
+  },
+  "2,0": {
+   "id": "c005",
+   "name": "Si PiN rectifier \u00b7 f = 1 MHz",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 1,
+    "name": "Si PiN rectifier",
+    "Lx": 1000.0,
+    "Ly": 70000.0,
+    "Lz": 1000.0,
+    "Nx": 2,
+    "Ny": 120,
+    "Nz": 2,
+    "graded": true,
+    "dense_x": [],
+    "dense_y": [
+     5000.0,
+     65000.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": null,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 100000000000000.0,
+      "label": "n- drift",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 5000.0,
+      "z1": 1000.0,
+      "dtype": "p",
+      "doping": 1e+19,
+      "label": "p+ anode",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 65000.0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 1e+19,
+      "label": "n+ cathode",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Anode",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Cathode",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Anode",
+     "flt": null,
+     "out": null,
+     "Vs": -100.0,
+     "Ve": 1.2,
+     "N": 41,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "transient",
+    "transient": {
+     "tgt": "Anode",
+     "wave": {
+      "kind": "sine",
+      "v0": -100.0,
+      "v1": 100.0,
+      "f": 1000000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 10.0,
+      "L": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0
+    },
+    "power": {
+     "area": 10.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": false,
+     "lombardi": false,
+     "tunnel": false,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": true,
+     "tau0": "1e-07",
+     "caxis": "y"
+    }
+   }
+  },
+  "1,1": {
+   "id": "c006",
+   "name": "Si PiN rectifier \u00b7 f = 100 kHz",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 1,
+    "name": "Si PiN rectifier",
+    "Lx": 1000.0,
+    "Ly": 70000.0,
+    "Lz": 1000.0,
+    "Nx": 2,
+    "Ny": 120,
+    "Nz": 2,
+    "graded": true,
+    "dense_x": [],
+    "dense_y": [
+     5000.0,
+     65000.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": null,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 100000000000000.0,
+      "label": "n- drift",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 5000.0,
+      "z1": 1000.0,
+      "dtype": "p",
+      "doping": 1e+19,
+      "label": "p+ anode",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 65000.0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 1e+19,
+      "label": "n+ cathode",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Anode",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Cathode",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Anode",
+     "flt": null,
+     "out": null,
+     "Vs": -100.0,
+     "Ve": 1.2,
+     "N": 41,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "transient",
+    "transient": {
+     "tgt": "Anode",
+     "wave": {
+      "kind": "sine",
+      "v0": -100.0,
+      "v1": 100.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 10.0,
+      "L": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0
+    },
+    "power": {
+     "area": 10.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": false,
+     "lombardi": false,
+     "tunnel": false,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": true,
+     "tau0": "1e-06",
+     "caxis": "y"
+    }
+   }
+  },
+  "2,1": {
+   "id": "c007",
+   "name": "Si PiN rectifier \u00b7 f = 1 MHz",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 1,
+    "name": "Si PiN rectifier",
+    "Lx": 1000.0,
+    "Ly": 70000.0,
+    "Lz": 1000.0,
+    "Nx": 2,
+    "Ny": 120,
+    "Nz": 2,
+    "graded": true,
+    "dense_x": [],
+    "dense_y": [
+     5000.0,
+     65000.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": null,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 100000000000000.0,
+      "label": "n- drift",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 5000.0,
+      "z1": 1000.0,
+      "dtype": "p",
+      "doping": 1e+19,
+      "label": "p+ anode",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 65000.0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 1e+19,
+      "label": "n+ cathode",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Anode",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Cathode",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Anode",
+     "flt": null,
+     "out": null,
+     "Vs": -100.0,
+     "Ve": 1.2,
+     "N": 41,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "transient",
+    "transient": {
+     "tgt": "Anode",
+     "wave": {
+      "kind": "sine",
+      "v0": -100.0,
+      "v1": 100.0,
+      "f": 1000000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 10.0,
+      "L": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0
+    },
+    "power": {
+     "area": 10.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": false,
+     "lombardi": false,
+     "tunnel": false,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": true,
+     "tau0": "1e-06",
+     "caxis": "y"
+    }
+   }
+  },
+  "1,2": {
+   "id": "c008",
+   "name": "Si PiN rectifier \u00b7 f = 100 kHz",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 1,
+    "name": "Si PiN rectifier",
+    "Lx": 1000.0,
+    "Ly": 70000.0,
+    "Lz": 1000.0,
+    "Nx": 2,
+    "Ny": 120,
+    "Nz": 2,
+    "graded": true,
+    "dense_x": [],
+    "dense_y": [
+     5000.0,
+     65000.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": null,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 100000000000000.0,
+      "label": "n- drift",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 5000.0,
+      "z1": 1000.0,
+      "dtype": "p",
+      "doping": 1e+19,
+      "label": "p+ anode",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 65000.0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 1e+19,
+      "label": "n+ cathode",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Anode",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Cathode",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Anode",
+     "flt": null,
+     "out": null,
+     "Vs": -100.0,
+     "Ve": 1.2,
+     "N": 41,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "transient",
+    "transient": {
+     "tgt": "Anode",
+     "wave": {
+      "kind": "sine",
+      "v0": -100.0,
+      "v1": 100.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 10.0,
+      "L": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0
+    },
+    "power": {
+     "area": 10.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": false,
+     "lombardi": false,
+     "tunnel": false,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": true,
+     "tau0": "1e-05",
+     "caxis": "y"
+    }
+   }
+  },
+  "2,2": {
+   "id": "c009",
+   "name": "Si PiN rectifier \u00b7 f = 1 MHz",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 1,
+    "name": "Si PiN rectifier",
+    "Lx": 1000.0,
+    "Ly": 70000.0,
+    "Lz": 1000.0,
+    "Nx": 2,
+    "Ny": 120,
+    "Nz": 2,
+    "graded": true,
+    "dense_x": [],
+    "dense_y": [
+     5000.0,
+     65000.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": null,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 100000000000000.0,
+      "label": "n- drift",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 5000.0,
+      "z1": 1000.0,
+      "dtype": "p",
+      "doping": 1e+19,
+      "label": "p+ anode",
+      "shape": null
+     },
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 65000.0,
+      "z0": 0,
+      "x1": 1000.0,
+      "y1": 70000.0,
+      "z1": 1000.0,
+      "dtype": "n",
+      "doping": 1e+19,
+      "label": "n+ cathode",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Anode",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Cathode",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Anode",
+     "flt": null,
+     "out": null,
+     "Vs": -100.0,
+     "Ve": 1.2,
+     "N": 41,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "transient",
+    "transient": {
+     "tgt": "Anode",
+     "wave": {
+      "kind": "sine",
+      "v0": -100.0,
+      "v1": 100.0,
+      "f": 1000000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 10.0,
+      "L": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0
+    },
+    "power": {
+     "area": 10.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": false,
+     "lombardi": false,
+     "tunnel": false,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": true,
+     "tau0": "1e-05",
+     "caxis": "y"
+    }
+   }
+  }
+ },
+ "next_id": 10,
+ "plane": "auto",
+ "pos": 0.5,
+ "note": "A 600 V Si PiN diode (10 mm\u00b2) rectifying a \u00b1100 V sine through 10 \u03a9. Rows: the source frequency; columns: the carrier lifetime. Where the half period is longer than the lifetime the diode recovers in time and rectifies (\u03b7 \u2248 1); at 1 MHz with \u03c4 \u2265 1 \u00b5s the stored charge outlives the half period and the diode conducts backwards through most of it (\u03b7 falls towards 0).",
+ "bundled": "pin_rectifier_frequency_lifetime_results"
+}

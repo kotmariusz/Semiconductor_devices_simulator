@@ -2,8 +2,9 @@
 """Tests of the agent toolkit (semiagent.py): its material mirror against the
 solver core, its breakdown calculator against the program's own results, the
 physics check on every template, the device families (check, run, assess),
-derive, results files, comparison grids, the quasi-static waveform and the
-command line.  No display needed; about a minute on two cores.
+derive, results files, comparison grids, the quasi-static waveform, the
+transient solver (reverse recovery, rectification against frequency) and the
+command line.  No display needed; about a minute and a half on two cores.
 
     python3 tests/test_agent.py
 """
@@ -202,8 +203,37 @@ def t_waveform():
     check("a 50 Hz signal is quasi-static for a Si diode", bool(r["valid"]), f"limit {r['f_quasi_static_Hz']:.3g} Hz")
 
 
+def t_transient():
+    section("10. Transient: reverse recovery and rectification (the core's time-domain solver)")
+    P = SA.transient("PiN reverse recovery", out=os.path.join(TMP, "tr_rr"), plot=False)
+    m = P["transient"]["metrics"]
+    check("the run reaches its end", m.get("done") and P["transient"]["stats"].get("steps", 0) > 50,
+          f"{P['transient']['stats'].get('steps')} steps, {P['seconds']:.1f} s")
+    check("I_RM, t_rr, Q_rr of the switching template", -13. < m.get("IRM", 0) < -8.5 and 450e-9 < m.get("trr", 0) < 800e-9
+          and 2.5e-6 < m.get("Qrr", 0) < 4.5e-6, M.tr_summary(m))
+    res = M.read_results(P["files"]["results"]); tr = M.tr_from_results(res)
+    g = tr["tgt"][0]; Rs = tr["s"]["circ"]["R"]
+    kvl = np.asarray(tr["Vs"]) - np.asarray(tr["V"])[:, g] - Rs * np.asarray(tr["I"])[:, g] * tr["m"]
+    kv = np.max(np.abs(kvl)) / np.max(np.abs(tr["Vs"]))
+    check("the circuit: source = V(anode) + R·I at every step (die values)", kv < 1e-6, f"max error {kv:.1e} of the source")
+    check("the results file holds the run (states for the time slider)", (res.get("extra") or {}).get("tool") == "transient"
+          and len(res["states"]) >= 10, f"{len(res['states'])} states")
+    A = SA.assess(P["out"]); lv = {f["code"]: f["level"] for f in A.findings}
+    check("assess: Q_rr within the plasma stored at the zero crossing, I_RM ≈ di/dt·t_a",
+          lv.get("physics.qrr_charge") == "ok" and lv.get("physics.ta") == "ok" and not A.counts()["error"], str(lv))
+    eta = {}
+    for f in (1e4, 1e6):
+        P = SA.transient("PiN rectifier", out=os.path.join(TMP, f"tr_f{f:g}"), plot=False, freq=f, periods=2)
+        eta[f] = P["transient"]["metrics"].get("eta", float("nan"))
+    check("a PiN rectifier (τ = 1 µs) rectifies at 10 kHz and fails at 1 MHz", eta[1e4] > 0.98 and eta[1e6] < 0.6,
+          f"η = {eta[1e4]:.3f} at 10 kHz, {eta[1e6]:.3f} at 1 MHz")
+    d, ch = SA.derive("PiN rectifier", sets=["transient.wave.f=2e5", "transient.circ.R=5", "solver.tau0=1e-7"])
+    check("derive edits the transient block (nested paths)", d["transient"]["wave"]["f"] == 2e5
+          and d["transient"]["circ"]["R"] == 5 and d["transient"]["wave"]["kind"] == "sine", "; ".join(ch))
+
+
 def t_cli():
-    section("10. Command line")
+    section("11. Command line")
     exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
     r = subprocess.run(exe + ["check", "PN Diode", "--json"], capture_output=True, text=True, encoding="utf-8")
     try:
@@ -221,13 +251,20 @@ def t_cli():
     check("new FAMILY --param value -o FILE", ok, r.stderr.strip()[-200:])
     r = subprocess.run(exe + ["new", "jfet"], capture_output=True, text=True, encoding="utf-8")
     check("an unknown family is refused with exit code 2", r.returncode == 2, r.stderr.strip()[-120:])
+    r = subprocess.run(exe + ["transient", "PiN reverse recovery", "--no-plot", "--json", "--rtol", "3e-3",
+                              "-o", os.path.join(TMP, "cli_tr")], capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout); ok = js["kind"] == "transient" and js["transient"]["metrics"]["trr"] > 0
+    except Exception:
+        ok = False
+    check("transient --json gives the reverse recovery", ok, r.stderr.strip()[-200:])
 
 
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_cli):
+                   t_waveform, t_transient, t_cli):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

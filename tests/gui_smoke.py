@@ -193,7 +193,7 @@ try:
 
     def panels():
         redraw = {"td": app._ddev, "ts": app._upd_slice, "tb": app._upd_band_plot, "tc": app._upd_curr_plot,
-                  "tf": app._upd_fi_plot, "ti": app._replot_iv}
+                  "tf": app._upd_fi_plot, "ti": app._replot_iv, "tt": app._plot_tr}
         for tab, keys in M.App._PANELS.items():
             for k, _ in keys:                      # each panel off on its own, then all off, then all on
                 app._panels_all(tab, True); app.pv[tab][k].set(False); redraw[tab](); pump(0.15)
@@ -313,38 +313,78 @@ try:
         assert "continued" in app.cv2.get(), app.cv2.get()
     step("results files: save, open without solving, continue", results_files)
 
-    def short_channel():                 # the grid: one cell computed, the three views, PNG, GIF, the cell opened
-        app._sce_win(); pump(0.5)
-        app._sce_dir = os.path.join(TMP, "sce"); app._sce_reload(); pump(0.3)
-        app._sce_run(False, cells=[("planar", 100.)]); wait()
-        assert ("planar", 100.) in app._sce_data, app._sce_status.cget("text")
-        assert app._sce_data[("planar", 100.)]["metrics"]["verdict"] == "works"
-        for v in ("depletion", "barrier", "transfer"):
-            app.sce_view.set(v); app._sce_draw(); pump(0.4)
+    def short_channel():                 # the grid in Compare devices: one cell computed, every view, PNG, GIF, opened
+        app._cmp_sce_open(); pump(0.6)
+        assert app._cmp_is_sce() and len(app._cmp_sce) == 9, app._cmp_status.cget("text")
+        p = os.path.join(TMP, "sce", "sce.json"); os.makedirs(os.path.dirname(p), exist_ok=True)
+        M.filedialog.asksaveasfilename = lambda *a, **k: p
+        app._cmp_select(M.sce_cmp_key(app._cmp, "planar", 100.)); app._cmp_sce_run("sel"); wait()
+        c = app._cmp_sce[("planar", 100.)]
+        assert not c.get("bundled") and c["metrics"]["verdict"] == "works", app._cmp_status.cget("text")
+        for v in ("maps", "curves", "depletion", "barrier", "transfer"):
+            app.cmp_view.set(v); app._cmp_view_changed(); pump(0.4)
+        app.cmp_view.set("curves"); app.cmp_overlay.set(True); app._cmp_draw(); pump(0.4); app.cmp_overlay.set(False)
+        app.cmp_view.set("depletion"); app._cmp_view_changed(); pump(0.3)
         png, gif = os.path.join(TMP, "grid.png"), os.path.join(TMP, "grid.gif")
-        M.filedialog.asksaveasfilename = lambda *a, **k: png; app._sce_png(); pump(0.2)
-        M.filedialog.asksaveasfilename = lambda *a, **k: gif; app._sce_gif(); pump(0.2)
+        M.filedialog.asksaveasfilename = lambda *a, **k: png; app._cmp_png(); pump(0.2)
+        M.filedialog.asksaveasfilename = lambda *a, **k: gif; app._cmp_gif(); pump(0.2)
         assert os.path.getsize(png) > 10000 and os.path.getsize(gif) > 10000
-        app._sce_top.destroy(); pump(0.3)
-        app._load_results(M.sce_cell_path(app._sce_dir, "planar", 100.)); wait()
+        app._cmp_open_cell(); wait()
         assert "Results opened" in app.sv.get() and any(p["name"].startswith("V_D") for p in app.pins), app.sv.get()
+        app._cmp_top.destroy(); pump(0.3)
         app.nb.select(app.ti); pump(0.6)
-    step("short-channel grid: one cell, three views, PNG and GIF, the cell in the main window", short_channel)
+    step("short-channel grid in Compare devices: one cell, every view, PNG and GIF, the cell in the main window",
+         short_channel)
 
     def sce_bundled():                   # the grid that comes with the program: shown without computing, a cell opened
-        app._sce_win(); pump(0.5)
-        app._sce_dir = os.path.join(TMP, "sce_empty"); app.sce_bundled.set(True); app._sce_reload(); pump(0.3)
-        assert len(app._sce_data) == 9 and all(c["bundled"] and c["light"] for c in app._sce_data.values()), \
-            app._sce_status.cget("text")
-        app.sce_fine.set(True); app._sce_reload(); pump(0.3)
-        assert len(app._sce_data) == 9 and all(c["fine"] for c in app._sce_data.values())
-        app.sce_fine.set(False); app._sce_reload(); pump(0.3)
-        for v in ("depletion", "barrier", "transfer"):
-            app.sce_view.set(v); app._sce_draw(); pump(0.3)
-        app._sce_open(("planar", 100.)); wait()
+        app._cmp_win(); pump(0.4)
+        app._cmp_example(os.path.join(M.CMP_EXAMPLES, "short_channel_planar_finfet_gaa.json")); pump(0.5)
+        assert len(app._cmp_sce) == 9 and all(c["bundled"] and c["light"] for c in app._cmp_sce.values()), \
+            app._cmp_status.cget("text")
+        app.cmp_sce_fine.set(True); app._cmp_reload(); pump(0.3)
+        assert len(app._cmp_sce) == 9 and all(c["fine"] for c in app._cmp_sce.values())
+        app.cmp_sce_fine.set(False); app._cmp_reload(); pump(0.3)
+        for v in ("maps", "depletion", "barrier", "transfer"):
+            app.cmp_view.set(v); app._cmp_view_changed(); pump(0.3)
+        app._cmp_select(M.sce_cmp_key(app._cmp, "planar", 100.)); app._cmp_open_cell(); wait()
         assert "light copy" in app.sv.get() and app.sol is not None, app.sv.get()
-        app._sce_top.destroy(); pump(0.3)
+        app._cmp_top.destroy(); pump(0.3)
     step("short-channel grid: the bundled results, a light cell opened (solved)", sce_bundled)
+
+    def transient():                     # Sweep page in Transient mode: run, slider, every tab, GIF, results file
+        app._load("Transient: Si PiN reverse recovery (t_rr)"); pump(0.4)
+        assert app.run_mode.get() == "transient", app.run_mode.get()
+        app._sweep(); wait()
+        m = app.trd["R"]["metrics"]
+        assert -13. < m.get("IRM", 0) < -8.5 and 450e-9 < m.get("trr", 0) < 800e-9, M.tr_summary(m)
+        for v in (0, 20, 59): app.tr_scale.set(v); pump(0.3)
+        app._tr_show_snap(); wait()
+        for tab in (app.tb, app.ts, app.tc, app.tt): app.nb.select(tab); pump(0.4)
+        gif, p = os.path.join(TMP, "rr.gif"), os.path.join(TMP, "rr.npz")
+        M.filedialog.asksaveasfilename = lambda *a, **k: gif; app._tr_gif(); pump(0.2)
+        M.filedialog.asksaveasfilename = lambda *a, **k: p; app._save_results(); pump(0.3)
+        assert os.path.getsize(gif) > 10000 and os.path.isfile(p)
+        app._load("PN Diode"); pump(0.3)
+        app._load_results(p); wait()
+        assert app.trd and app.run_mode.get() == "transient" and app.trd["R"]["metrics"].get("trr"), app.sv.get()
+        js = app._device_json(); M.check_device_json(js)
+        assert js["run"] == "transient" and js["transient"]["wave"]["kind"] == "step"
+        app._load("Transient: Si PiN rectifier vs frequency"); pump(0.3)
+        app.tr_f.set(1e6); app.tr_periods.set(2); app._sweep(); wait()
+        assert app.trd["R"]["metrics"].get("eta", 1.) < 0.6, M.tr_summary(app.trd["R"]["metrics"])
+        app.run_mode.set("sweep"); app._run_mode_changed(); pump(0.3)
+    step("transient: reverse recovery, slider into every tab, GIF, results file; a rectifier at 1 MHz", transient)
+
+    def transient_cmp():                 # the PiN rectifier example: bundled time-domain cells, views
+        app._cmp_win(); pump(0.4)
+        app._cmp_example(os.path.join(M.CMP_EXAMPLES, "pin_rectifier_frequency_lifetime.json")); pump(0.5)
+        tr = [d for d in app._cmp_data.values() if d.get("tr") is not None]
+        assert len(tr) == 9, app._cmp_status.cget("text")
+        for v, ov in (("maps", False), ("curves", False), ("curves", True)):
+            app.cmp_view.set(v); app.cmp_overlay.set(ov); app._cmp_view_changed(); pump(0.4)
+        app.cmp_overlay.set(False); app.cmp_view.set("maps")
+        app._cmp_top.destroy(); pump(0.3)
+    step("comparison: the PiN rectifier example (time-domain cells that come with the program)", transient_cmp)
 
     def comparison():                    # a grid made by hand: device in, a row filled, run, views, exports, opened
         app._load("Avalanche: Si p+n diode breakdown"); pump(0.4)
@@ -424,7 +464,7 @@ try:
                 if v in old and not (getattr(w, "_autofg", False) and o in ("foreground", "activeforeground")):
                     bad.append((str(w), o, v))
             for ch in w.winfo_children(): stale(ch, old, bad)
-        app._help(); app._sce_win(); app._cmp_win(); pump(0.5)
+        app._help(); app._cmp_win(); pump(0.5)
         app._set_theme("Light"); pump(0.8)
         bad = []; stale(app, dark - light, bad)
         assert not bad, bad[:5]
@@ -439,7 +479,7 @@ try:
         assert not bad, bad[:5]
         app._pc_reset(); pump(0.6)
         assert M.cmap_for("phi") == "RdBu_r" and M.TCOLS[0] == M.LINE_PALETTES["SemiSim bright"][0]
-        for w in (app._pc_top, app._sce_top, app._cmp_top, app._helpwin): w.destroy()
+        for w in (app._pc_top, app._cmp_top, app._helpwin): w.destroy()
         pump(0.3)
     step("themes (dark ↔ light, live) and plot colours", themes)
 

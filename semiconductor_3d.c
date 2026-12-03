@@ -361,6 +361,22 @@ typedef struct {
        neutral (m^-3: the doping scale of the solver's heuristics); NULL:
        every dopant ionised */
     double *ion;
+    /* transient (api3_tr_*): time derivative of the carrier densities on the
+       semiconductor nodes that are not contact nodes, by backward
+       differentiation, dc/dt = (a0 c + a1 c_0 + a2 c_1)/dt with c_0, c_1 the
+       last two accepted time levels (BDF1: 1, -1, 0; BDF2 with the step
+       ratio w = dt/h_0: (1+2w)/(1+w), -(1+w), w^2/(1+w)).  Held levels
+       (newest first): psi, phi_n, phi_p, n, p, their time, the step that led
+       to each, the contact voltages and electrode charges.  tr_on = 0:
+       steady state (the storage terms are off). */
+    int    tr_on, tr_nh;           /* storage terms on; levels held (1..3) */
+    double tr_dt, tr_a[3];         /* step and coefficients of the present solve */
+    double tr_lo, tr_hi;           /* quasi-Fermi range of the levels used (clamp, V) */
+    double tr_t[3], tr_h[3], tr_V[3][NC_MAX], tr_Q[3][NC_MAX], tr_I[3][NC_MAX];
+    double *tr_x[3][5];
+    double tr_Qn[NC_MAX], tr_Cab[NC_MAX];  /* electrode charge of the present state, its coupling (F) */
+    double tr_Ic[NC_MAX], tr_Id[NC_MAX];   /* conduction and displacement current of the last solve (A) */
+    double tr_Sfl;                 /* density floor of the error norm (m^-3) */
 } Dev;
 
 static Dev gdev;
@@ -916,7 +932,13 @@ static void gfree(Dev *d){
 }
 
 static void coul_free(Dev *d);
+static void nw_free(void);
+static void tr_free(Dev *d){
+    for(int a=0;a<3;a++) for(int b=0;b<5;b++){ free(d->tr_x[a][b]); d->tr_x[a][b]=NULL; }
+    d->tr_on=0; d->tr_nh=0;
+}
 static void free_dev(Dev *d){
+    tr_free(d); nw_free();
     mg_free(d);
     aa_free(d);
     gfree(d);
@@ -3059,6 +3081,25 @@ static void mob_display(Dev *d){
     for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI){ d->mu_n[k]=d->wk[0][k]; d->mu_p[k]=d->wk[1][k]; }
 }
 
+/* Transient storage of node k (not a contact node): the BDF time derivative
+   vol (a0 c + a1 c_0 + a2 c_1)/dt of the carrier being solved, its implicit
+   part on the diagonal, the history on the right-hand side. */
+static inline void tr_store(const Dev *d, size_t k, int hole, double vol, double *dg, double *b){
+    double cs=vol/d->tr_dt; const int q=hole?4:3;
+    *dg+=cs*d->tr_a[0];
+    double h=d->tr_a[1]*d->tr_x[0][q][k];
+    if(d->tr_a[2]!=0.) h+=d->tr_a[2]*d->tr_x[1][q][k];
+    *b-=cs*h;
+}
+/* the same in the balance of a floating block (float_fix): the storage at
+   density c and its derivative c d/dc */
+static inline void tr_store_bal(const Dev *d, size_t k, int hole, double vol, double c, double *G, double *dG){
+    double cs=vol/d->tr_dt; const int q=hole?4:3;
+    double h=d->tr_a[1]*d->tr_x[0][q][k];
+    if(d->tr_a[2]!=0.) h+=d->tr_a[2]*d->tr_x[1][q][k];
+    *G+=cs*(d->tr_a[0]*c+h); *dG+=cs*d->tr_a[0]*c;
+}
+
 /* Scaled SG continuity. Electrons (hole=0), holes (hole=1).
    Row a (unscaled):  sum_b [self_ab c_a - nb_ab c_b] + V_a dR c_a = V_a (dR c_a0 - R_a)
      electrons: D = dphi/VT + d(lnc), self = g B(-D), nb = g B(D)
@@ -3097,6 +3138,7 @@ static void cont_assemble(Dev *d, int hole){
         dg+=vol*dR; b+=vol*(dR*car[k]-R);
         dg+=d->tk[k]; b+=d->tg[k];                 /* gate tunnelling: sink tk*c - tg */
         b+=d->gii[k];                              /* impact ionisation (pairs) */
+        if(d->tr_on && !d->con_mask[k]) tr_store(d,k,hole,vol,&dg,&b);   /* transient: storage */
         double w=1./(dg*sk);
         A->c[k]=1.; A->xm[k]=off[0]*w; A->xp[k]=off[1]*w; A->ym[k]=off[2]*w;
         A->yp[k]=off[3]*w; A->zm[k]=off[4]*w; A->zp[k]=off[5]*w;
@@ -3209,6 +3251,7 @@ static int float_fix(Dev *d, int hole){
                 double vol=volume(d,i,j,l);
                 G+=vol*R; dG+=vol*(hole?dRp:dRn)*c;
                 G+=d->tk[k]*c-d->tg[k]-d->gii[k]; dG+=d->tk[k]*c;
+                if(d->tr_on) tr_store_bal(d,k,hole,vol,c,&G,&dG);
             }
             if(!(dG>0.)) break;
             double ds=-G/dG; if(ds>2.) ds=2.; else if(ds<-2.) ds=-2.;
@@ -3665,6 +3708,10 @@ static void set_vrange(Dev *d, const double *Va){
         if(!any){ lo=hi=Va[c]; any=1; }
         else { if(Va[c]<lo)lo=Va[c]; if(Va[c]>hi)hi=Va[c]; }
     }
+    /* transient: the stored carriers keep their quasi-Fermi levels for a
+       while - a forward-biased plasma keeps its splitting after the
+       terminals are reversed - so the bound also spans the held levels */
+    if(d->tr_on){ if(d->tr_lo<lo) lo=d->tr_lo; if(d->tr_hi>hi) hi=d->tr_hi; }
     d->vlo=lo; d->vhi=hi;
 }
 
@@ -4153,10 +4200,13 @@ static int run_continuation(Dev *d){
     return ok_all;
 }
 /* the terminal currents of the present state (end of a solve, a set state) */
+static void tr_displacement(Dev *d, double *I, double *fd);
 static void report_currents(Dev *d, int ok_all){
     int nc=d->n_cons;
-    double I[NC_MAX],S[NC_MAX];
+    double I[NC_MAX],S[NC_MAX],fd[NC_MAX];
     terminal_currents(d,I,S);
+    for(int c=0;c<nc;c++) fd[c]=0.;
+    if(d->tr_on) tr_displacement(d,I,fd);   /* transient: + dQ/dt of every electrode */
     /* Terminal currents and their resolution floors.  The flux out of a
        contact is a small difference of large drift and diffusion terms when
        the contact region is heavily doped: its round-off floor is ~3e-14 of
@@ -4169,7 +4219,7 @@ static void report_currents(Dev *d, int ok_all){
     /* gates (tunnelling current, 0 without it) take part in the sum but
        always report their own, directly evaluated current */
     double ks=0., F=0., fl[NC_MAX]; int ncar=0;
-    for(int c=0;c<nc;c++){ ks+=I[c]; fl[c]=3e-14*S[c]; F+=fl[c]; if(d->cons[c].bc!=2) ncar++; }
+    for(int c=0;c<nc;c++){ ks+=I[c]; fl[c]=3e-14*S[c]+fd[c]; F+=fl[c]; if(d->cons[c].bc!=2) ncar++; }
     double scl = F>0. ? fmax(1.,2.*fabs(ks)/F) : 1.;
     for(int c=0;c<nc;c++){
         double Iv=I[c], fv=fl[c], fo=F-fl[c];
@@ -4348,6 +4398,7 @@ static void cont_assemble_g(Dev *d, int hole){
         dg+=vol*dR; b+=vol*(dR*car[k]-R);
         dg+=d->tk[k]; b+=d->tg[k];
         b+=d->gii[k];
+        if(d->tr_on && !d->con_mask[k]) tr_store(d,k,hole,vol,&dg,&b);
         double w=1./(dg*sk);
         dgv[k]=1.;
         for(int e=e0;e<e1;e++) d->gval[e]*=w;
@@ -4402,6 +4453,7 @@ static int float_fix_g(Dev *d, int hole){
                 double vol=d->gvol[k];
                 G+=vol*R; dG+=vol*(hole?dRp:dRn)*c;
                 G+=d->tk[k]*c-d->tg[k]-d->gii[k]; dG+=d->tk[k]*c;
+                if(d->tr_on) tr_store_bal(d,k,hole,vol,c,&G,&dG);
             }
             if(!(dG>0.)) break;
             double ds=-G/dG; if(ds>2.) ds=2.; else if(ds<-2.) ds=-2.;
@@ -5284,6 +5336,844 @@ int api3_terminal_charges(int nt, double *Qt){
     free(nb); free(cf); free(hh);
     return 1;
 }
+/* ================================================== transient (time domain)
+   The time derivative of the carrier densities, by backward differentiation
+   (BDF1 = backward Euler, or BDF2 with a variable step), is a storage term on
+   every semiconductor node that is not a contact node: continuity at t+dt is
+     vol (a0 c + a1 c_0 + a2 c_1)/dt + (net outflow) = vol (G - R).
+   Poisson holds at every level (the field follows the charge at once; the
+   displacement current is the time derivative of the electrode charges).
+   A step is one nonlinear solve at fixed terminal voltages - the Gummel loop
+   of a DC point with the storage terms in (they make it better conditioned:
+   a floating region is anchored by its stored charge).  The caller picks the
+   steps, the order and the terminal voltages (an external circuit is solved
+   there, by secant iteration on the driven terminal's voltage).
+   Terminal current = conduction + displacement current,
+     I_k = I_cond,k + (a0 Q_k + a1 Q_k,0 + a2 Q_k,1)/dt,
+   Q_k the charge of electrode k by Gauss's law (the flux of D out of its
+   nodes): with the same BDF formula as the storage terms the currents of all
+   terminals add up to zero, to the convergence tolerance, at every step.
+   Local truncation error (Milne's device): the new level minus the
+   polynomial extrapolation of the held levels (linear for BDF1, quadratic
+   for BDF2), times Kc/(Kc + Kp) - the error constants of the method and of
+   the extrapolation for the actual steps.  Traps and dopant ionisation stay
+   quasi-static (in equilibrium with the carriers at every instant). */
+static inline double nvol(const Dev *d, size_t k){
+    if(d->unstr) return d->gvol[k];
+    int i,j,l; unidx(d,k,&i,&j,&l); return volume(d,i,j,l);
+}
+/* Electrode charge of every contact (C): the flux of D out of its nodes into
+   every node that is not one of them; a face gate's is minus the oxide flux
+   of its interface nodes.  Cab: the sum of the couplings eps A/h of those
+   faces (F) - the charge resolution per volt. */
+static void contact_charges(Dev *d, double *Qc, double *Cab){
+    int nc=d->n_cons; size_t N=NN(d);
+    for(int c=0;c<nc;c++){ Qc[c]=0.; Cab[c]=0.; }
+    int deg=qdeg(d);
+    size_t *nb=(size_t*)malloc(deg*sizeof(size_t));
+    double *cf=(double*)malloc(deg*sizeof(double)), *hh=(double*)malloc(deg*sizeof(double));
+    if(!nb||!cf||!hh){ free(nb); free(cf); free(hh); return; }
+    for(size_t k=0;k<N;k++){                 /* serial: the same bits on every run */
+        int c=d->con_mask[k]-1; if(c<0 || c>=nc) continue;
+        int m=qnbrs(d,k,nb,cf,hh);
+        for(int e=0;e<m;e++){
+            size_t b=nb[e]; if(d->con_mask[b]==c+1) continue;
+            Qc[c]+=cf[e]*(d->phi[k]-d->phi[b]); Cab[c]+=cf[e];
+        }
+    }
+    for(int r=0;r<d->n_rob;r++){
+        size_t k=d->rob_k[r]; int c=d->rob_c[r]; if(c<0 || c>=nc) continue;
+        const Con *cn=&d->cons[c];
+        double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9);
+        double pm = cn->phi_m>0. ? cn->phi_m : d->Cref;
+        Qc[c]-=d->rob_A[r]*Cox*(d->phi[k]-(cn->V+d->Cref-pm)); Cab[c]+=d->rob_A[r]*Cox;
+    }
+    free(nb); free(cf); free(hh);
+}
+/* report_currents in a transient: add each electrode's dQ/dt (same BDF
+   formula as the storage terms) and its resolution floor */
+static void tr_displacement(Dev *d, double *I, double *fd){
+    int nc=d->n_cons;
+    contact_charges(d,d->tr_Qn,d->tr_Cab);
+    double a0=d->tr_a[0], a1=d->tr_a[1], a2=d->tr_a[2], dt=d->tr_dt;
+    double aw=fabs(a0)+fabs(a1)+fabs(a2), gt=gummel_tol(d);
+    for(int c=0;c<nc;c++){
+        double dq=a0*d->tr_Qn[c]+a1*d->tr_Q[0][c];
+        if(a2!=0.) dq+=a2*d->tr_Q[1][c];
+        d->tr_Ic[c]=I[c]; d->tr_Id[c]=dq/dt; I[c]+=dq/dt;
+        fd[c]=aw*d->tr_Cab[c]*gt/dt;
+    }
+}
+/* the quasi-Fermi range of the held levels 0..m-1 (the clamp of the solve) */
+static void tr_range(Dev *d, int m){
+    size_t N=NN(d); double lo=1e300, hi=-1e300;
+    for(int a=0;a<m;a++){
+        const double *qn=d->tr_x[a][1], *qp=d->tr_x[a][2];
+        for(size_t k=0;k<N;k++){
+            if(d->kind[k]!=K_SEMI) continue;
+            lo=fmin(lo,fmin(qn[k],qp[k])); hi=fmax(hi,fmax(qn[k],qp[k]));
+        }
+    }
+    if(lo>hi){ lo=hi=0.; }
+    d->tr_lo=lo-0.1; d->tr_hi=hi+0.1;          /* BDF2 may overshoot a little */
+}
+/* Lagrange weights of the held levels 0..m-1 at time t */
+static void tr_weights(const Dev *d, int m, double t, double *w){
+    for(int a=0;a<m;a++){
+        double p=1.;
+        for(int b=0;b<m;b++) if(b!=a) p*=(t-d->tr_t[b])/(d->tr_t[a]-d->tr_t[b]);
+        w[a]=p;
+    }
+}
+/* the present state becomes the newest held level, at time t */
+static void tr_push(Dev *d, double t){
+    size_t N=NN(d); int nc=d->n_cons;
+    for(int b=0;b<5;b++){
+        double *o=d->tr_x[2][b]; d->tr_x[2][b]=d->tr_x[1][b]; d->tr_x[1][b]=d->tr_x[0][b]; d->tr_x[0][b]=o;
+    }
+    for(int a=2;a>0;a--){
+        d->tr_t[a]=d->tr_t[a-1]; d->tr_h[a]=d->tr_h[a-1];
+        memcpy(d->tr_V[a],d->tr_V[a-1],sizeof(d->tr_V[a])); memcpy(d->tr_Q[a],d->tr_Q[a-1],sizeof(d->tr_Q[a]));
+        memcpy(d->tr_I[a],d->tr_I[a-1],sizeof(d->tr_I[a]));
+    }
+    const double *src[5]={d->phi,d->phi_n,d->phi_p,d->n,d->p};
+    for(int b=0;b<5;b++) memcpy(d->tr_x[0][b],src[b],N*sizeof(double));
+    d->tr_h[0] = d->tr_nh>0 ? t-d->tr_t[1] : 0.;
+    d->tr_t[0]=t;
+    for(int c=0;c<nc;c++){ d->tr_V[0][c]=d->cons[c].V; d->tr_I[0][c]=d->cons[c].I; }
+    contact_charges(d,d->tr_Q[0],d->tr_Cab);
+    if(d->tr_nh<3) d->tr_nh++;
+}
+/* --------------------------------------- transient: coupled Newton solve
+   On a tensor mesh a time level is solved by Newton's method on the coupled
+   unknowns (psi, n, p) of every node.  The Gummel loop above is slow there:
+   with the storage terms a neutral region keeps its densities within a step,
+   so the decoupled Poisson step (carriers at fixed quasi-Fermi levels) moves
+   its potential only from the boundaries inward.  Same discretisation as the
+   Gummel path: box method, Scharfetter-Gummel fluxes, the same
+   recombination, traps, dopant ionisation, mobility and model terms;
+   mobility, impact ionisation, gate tunnelling and the metal-contact
+   exchange are lagged (re-evaluated from the iterate at every iteration,
+   held constant in the Jacobian).  The Jacobian - 3x3 blocks of a 7-point
+   stencil, columns scaled by VT (psi) and by the densities themselves (n,
+   p), rows by their largest entry - is solved by banded LU with partial
+   pivoting, the nodes ordered with the shortest mesh axis fastest (a
+   quasi-1-D device has a bandwidth of a dozen unknowns).
+   An external circuit on one terminal adds one unknown, the terminal's
+   voltage V, and one equation, G V + I = S (I the terminal's total current):
+   a series R-L to a source (G and S from R, L and the BDF formula of the
+   inductor), or a current source (G = 0).  The bordered system is solved by
+   two back-substitutions with the same factors. */
+typedef struct {
+    size_t N, nu; int kl, ku, ld, ok;
+    size_t *pos;                     /* band position of every node */
+    double *AB; int *piv;
+    double *J;                       /* 63 per node: block s (0 the node, 1+dir a neighbour), [r][c] */
+    double *F, *dx, *cs, *rs, *bv, *cv, *y2, *b0, *tb;
+    double *tk[2], *tg[2];           /* lagged sinks (tunnelling, metal contacts): electrons, holes */
+} Nw;
+static Nw g_nw;
+static void nw_free(void){
+    free(g_nw.pos); free(g_nw.AB); free(g_nw.piv); free(g_nw.J); free(g_nw.F); free(g_nw.dx);
+    free(g_nw.cs); free(g_nw.rs); free(g_nw.bv); free(g_nw.cv); free(g_nw.y2); free(g_nw.b0); free(g_nw.tb);
+    for(int h=0;h<2;h++){ free(g_nw.tk[h]); free(g_nw.tg[h]); }
+    memset(&g_nw,0,sizeof(g_nw));
+}
+static double NW_FLOPS_MAX = 4e8;  /* banded LU flops per factorisation above which the Gummel path is used */
+static int TR_METHOD = 0;          /* 0 Newton where it fits, 1 always the Gummel loop */
+/* mesh axes ordered by node count (fastest first) */
+static void nw_axes(const Dev *d, int *ax, int *n){
+    n[0]=d->Nx; n[1]=d->Ny; n[2]=d->Nz; ax[0]=0; ax[1]=1; ax[2]=2;
+    for(int a=0;a<3;a++) for(int b=a+1;b<3;b++) if(n[ax[b]]<n[ax[a]]){ int t=ax[a]; ax[a]=ax[b]; ax[b]=t; }
+}
+/* 1 = the Newton path fits this mesh (tensor mesh, the band small enough) */
+static int nw_layout(const Dev *d, int *kl_out){
+    if(d->unstr || TR_METHOD==1) return 0;
+    int ax[3], n[3]; nw_axes(d,ax,n);
+    size_t nb=(size_t)n[ax[0]]*(size_t)n[ax[1]];
+    int kl=(int)(3*nb+2); double nu=3.*(double)NN(d);
+    if(kl_out) *kl_out=kl;
+    return 4.*nu*(double)kl*(double)kl<=NW_FLOPS_MAX && nu*(3.*kl+1.)<=6e7;
+}
+int  api3_tr_newton_ok(void){ return gdev.allocated && nw_layout(&gdev,NULL); }
+/* method: 0 = Newton where it fits (default), 1 = the Gummel loop; flops > 0:
+   the largest banded factorisation the Newton path accepts */
+void api3_tr_method(int method, double flops){
+    TR_METHOD = method==1 ? 1 : 0; if(flops>0.) NW_FLOPS_MAX=flops;
+}
+static int nw_alloc(Dev *d){
+    size_t N=NN(d);
+    if(g_nw.ok && g_nw.N==N) return 1;
+    nw_free();
+    int kl; if(!nw_layout(d,&kl)) return 0;
+    size_t nu=3*N; int ld=3*kl+1;
+    g_nw.N=N; g_nw.nu=nu; g_nw.kl=g_nw.ku=kl; g_nw.ld=ld;
+    g_nw.pos=(size_t*)malloc(N*sizeof(size_t));
+    g_nw.AB=(double*)malloc(nu*(size_t)ld*sizeof(double)); g_nw.piv=(int*)malloc(nu*sizeof(int));
+    g_nw.J=(double*)malloc(63*N*sizeof(double));
+    double **v[9]={&g_nw.F,&g_nw.dx,&g_nw.cs,&g_nw.rs,&g_nw.bv,&g_nw.cv,&g_nw.y2,&g_nw.b0,&g_nw.tb};
+    int ok = g_nw.pos && g_nw.AB && g_nw.piv && g_nw.J;
+    for(int q=0;q<9;q++){ *v[q]=(double*)calloc(nu,sizeof(double)); if(!*v[q]) ok=0; }
+    for(int h=0;h<2;h++){ g_nw.tk[h]=(double*)calloc(N,sizeof(double)); g_nw.tg[h]=(double*)calloc(N,sizeof(double));
+                          if(!g_nw.tk[h]||!g_nw.tg[h]) ok=0; }
+    if(!ok){ nw_free(); return 0; }
+    int ax[3], n[3]; nw_axes(d,ax,n);
+    for(size_t k=0;k<N;k++){
+        int c[3]; unidx(d,k,&c[0],&c[1],&c[2]);
+        g_nw.pos[k]=(size_t)c[ax[0]]+(size_t)n[ax[0]]*((size_t)c[ax[1]]+(size_t)n[ax[1]]*(size_t)c[ax[2]]);
+    }
+    g_nw.ok=1;
+    return 1;
+}
+/* banded LU with partial pivoting (the LAPACK dgbtf2 scheme): A(i,j) at
+   AB[j*ld + kl+ku+i-j], ld = 2 kl + ku + 1; 0 = singular */
+static int band_lu(double *AB, size_t n, int kl, int ku, int ld, int *piv){
+    size_t kv=(size_t)(kl+ku), ju=0;
+    for(size_t j=0;j<n;j++){
+        size_t km = (size_t)kl < n-1-j ? (size_t)kl : n-1-j;
+        double *col=AB+j*ld+kv;
+        size_t jp=0; double amax=fabs(col[0]);
+        for(size_t i=1;i<=km;i++){ double a=fabs(col[i]); if(a>amax){ amax=a; jp=i; } }
+        piv[j]=(int)(j+jp);
+        if(!(amax>0.)) return 0;
+        size_t lim=j+(size_t)ku+jp; if(lim>n-1) lim=n-1; if(lim>ju) ju=lim;
+        if(jp){
+            for(size_t c=j;c<=ju;c++){ double *a=AB+c*ld+kv+j-c, *b=a+jp, t=*a; *a=*b; *b=t; }
+        }
+        double r=1./col[0];
+        for(size_t i=1;i<=km;i++) col[i]*=r;
+        for(size_t c=j+1;c<=ju;c++){
+            double *cc=AB+c*ld+kv+j-c, f=cc[0];
+            if(f!=0.) for(size_t i=1;i<=km;i++) cc[i]-=f*col[i];
+        }
+    }
+    return 1;
+}
+static void band_solve(const double *AB, size_t n, int kl, int ku, int ld, const int *piv, double *b){
+    size_t kv=(size_t)(kl+ku);
+    for(size_t j=0;j<n;j++){
+        size_t km = (size_t)kl < n-1-j ? (size_t)kl : n-1-j;
+        size_t l=(size_t)piv[j]; if(l!=j){ double t=b[l]; b[l]=b[j]; b[j]=t; }
+        const double *col=AB+j*ld+kv; double bj=b[j];
+        if(bj!=0.) for(size_t i=1;i<=km;i++) b[j+i]-=col[i]*bj;
+    }
+    for(size_t j=n;j-->0;){
+        b[j]/=AB[j*ld+kv];
+        double bj=b[j]; size_t i0 = j>kv ? j-kv : 0;
+        if(bj!=0.) for(size_t i=i0;i<j;i++) b[i]-=AB[j*ld+kv+i-j]*bj;
+    }
+}
+/* d B(x)/dx */
+static inline double dB(double x){
+    if(fabs(x)<1e-4) return -0.5+x/6.;
+    if(x>700.) return 0.;
+    if(x<-700.) return -1.;
+    double b=B(x); return b*(1.-b-x)/x;
+}
+/* trapped charge rho (q/m^3) of node k and its derivatives by n and p */
+static inline void trap_rho_np(const Dev *d, size_t k, double n, double p, double *rho, double *drn, double *drp){
+    *rho=*drn=*drp=0.;
+    if(!d->tr_rp) return;
+    int q0=d->tr_rp[k], q1=d->tr_rp[k+1]; if(q0>=q1) return;
+    const Mat *m=&d->mats[d->mat_idx[k]]; double VT=m->VT, ni=nikf(d,k), ni2=ni*ni;
+    for(int q=q0;q<q1;q++){
+        const TrapSp *s=&d->tsp[d->tr_s[q]]; if(!s->type) continue;
+        double n1,p1;
+        if(s->ref==0){ n1=m->Nc*exp(-s->E/VT); p1=ni2/n1; }
+        else if(s->ref==1){ p1=m->Nv*exp(-s->E/VT); n1=ni2/p1; }
+        else { n1=ni*exp(s->E/VT); p1=ni*exp(-s->E/VT); }
+        double cn=d->tr_cn[q], cp=d->tr_cp[q], Nt=d->tr_N[q];
+        double den=cn*(n+n1)+cp*(p+p1)+1e-300, num=cn*n+cp*p1, f=num/den;
+        *rho += s->type<0 ? -Nt*f : Nt*(1.-f);
+        *drn -= Nt*cn*(den-num)/(den*den);
+        *drp += Nt*num*cp/(den*den);
+    }
+}
+/* node k belongs to a contact of the driven terminal (drv: contact bit mask) */
+static inline int nw_drv(const Dev *d, size_t k, unsigned drv){
+    int c=d->con_mask[k]; return c && ((drv>>(c-1))&1u);
+}
+#define JB(k,s,r,c) J[63*(k)+9*(s)+3*(r)+(c)]
+/* Residual F (3 per node: Poisson as -F of poisson_eval, electron and hole
+   continuity in particles/s) and Jacobian blocks at the present state
+   (d->phi, d->n, d->p; the lagged terms already evaluated).  With drv:
+   bv = dF/dV of the driven contacts' voltage, cv = dI/dx of their total
+   (conduction + displacement) current; *dIdV = dI/dV. */
+static void nw_assemble(Dev *d, const double *Va, unsigned drv, double *dIdV){
+    const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz; size_t N=NN(d);
+    double *J=g_nw.J, *F=g_nw.F, *bv=g_nw.bv, *cv=g_nw.cv;
+    const double a0=d->tr_a[0], a1=d->tr_a[1], a2=d->tr_a[2], idt=1./d->tr_dt;
+    const double *n0=d->tr_x[0][3], *p0=d->tr_x[0][4], *n1=d->tr_x[1][3], *p1=d->tr_x[1][4];
+    memset(J,0,63*N*sizeof(double)); memset(F,0,3*N*sizeof(double));
+    if(drv){ memset(bv,0,3*N*sizeof(double)); memset(cv,0,3*N*sizeof(double)); }
+    double gV=0.;
+    #pragma omp parallel for collapse(2) schedule(static) if(N>PAR_MIN)
+    for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+        size_t k=IDX(i,j,l,Nx,Ny); double *Fk=F+3*k;
+        int semi = d->kind[k]==K_SEMI, dirk=is_dir(d,k), fixc = !semi || car_fix(d,k);
+        double vol=volume(d,i,j,l);
+        /* ---- Poisson */
+        if(dirk) JB(k,0,0,0)=1.;
+        else {
+            double ek=d->eps[k], pk=d->phi[k], g=0., dg=0.;
+            for(int dir=0;dir<6;dir++){
+                size_t kb; double h,ar;
+                if(!nbr(d,i,j,l,dir,&kb,&h,&ar)) continue;
+                double eb=d->eps[kb], cf=(2.*ek*eb/(ek+eb))*ar/h;
+                g+=cf*(pk-d->phi[kb]); dg+=cf;
+                if(!is_dir(d,kb)) JB(k,1+dir,0,0)=-cf;
+                else if(drv && nw_drv(d,kb,drv)) bv[3*k]-=cf;
+            }
+            if(semi){
+                double n=d->n[k], p=d->p[k], Np=d->Nd[k], Nm=d->Na[k], dNpn=0., dNmp=0.;
+                if(ion_node(d,k)){
+                    double dNp,dNm; ion_eval(d,k,n,p,&Np,&dNp,&Nm,&dNm);
+                    double VT=MK(d,k)->VT;
+                    dNpn = n>0. ? dNp*VT/n : 0.; dNmp = p>0. ? -dNm*VT/p : 0.;
+                }
+                double rho,drn,drp; trap_rho_np(d,k,n,p,&rho,&drn,&drp);
+                g-=vol*Q*(p-n+Np-Nm+d->Nf[k]+rho);
+                JB(k,0,0,1)= vol*Q*(1.-dNpn-drn);
+                JB(k,0,0,2)=-vol*Q*(1.-dNmp+drp);
+            } else g-=vol*Q*d->Nf[k];
+            JB(k,0,0,0)=dg; Fk[0]=g;
+        }
+        /* ---- continuity */
+        if(fixc){ JB(k,0,1,1)=1.; JB(k,0,2,2)=1.; continue; }
+        double VT=MK(d,k)->VT, n=d->n[k], p=d->p[k], fn=0., fp=0.;
+        for(int dir=0;dir<6;dir++){
+            size_t kb; double h,ar;
+            if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
+            size_t kl= k<kb ? k : kb;
+            double dps=(d->phi[kb]-d->phi[k])/VT;
+            double Dn=dps+dlnc(d,k,kb), Dp=dps-dlnv(d,k,kb);
+            double gn=ar*(double)d->fmu[dir/2][kl]*VT/h, gp=ar*(double)d->fmu[3+dir/2][kl]*VT/h;
+            double Bmn=B(-Dn), Bpn=B(Dn), Bmp=B(-Dp), Bpp=B(Dp), nb_=d->n[kb], pb=d->p[kb];
+            fn+=gn*(Bmn*n-Bpn*nb_); fp+=gp*(Bpp*p-Bmp*pb);
+            double sn=gn*(-dB(-Dn)*n-dB(Dn)*nb_)/VT;       /* d(flux)/d psi_b; d/d psi_k = -that */
+            double sp=gp*( dB(Dp)*p+dB(-Dp)*pb)/VT;
+            JB(k,0,1,1)+=gn*Bmn; JB(k,0,2,2)+=gp*Bpp;
+            JB(k,0,1,0)-=sn;     JB(k,0,2,0)-=sp;
+            if(!is_dir(d,kb)){ JB(k,1+dir,1,0)=sn; JB(k,1+dir,2,0)=sp; }
+            else if(drv && nw_drv(d,kb,drv)){ bv[3*k+1]+=sn; bv[3*k+2]+=sp; }
+            if(!car_fix(d,kb)){ JB(k,1+dir,1,1)=-gn*Bpn; JB(k,1+dir,2,2)=-gp*Bmp; }
+        }
+        double R,dRn,dRp; recombK(d,k,&R,&dRn,&dRp);
+        fn+=vol*R-d->gii[k]+g_nw.tk[0][k]*n-g_nw.tg[0][k];
+        fp+=vol*R-d->gii[k]+g_nw.tk[1][k]*p-g_nw.tg[1][k];
+        JB(k,0,1,1)+=vol*dRn+g_nw.tk[0][k]; JB(k,0,1,2)+=vol*dRp;
+        JB(k,0,2,1)+=vol*dRn;                JB(k,0,2,2)+=vol*dRp+g_nw.tk[1][k];
+        if(!d->con_mask[k]){                                /* storage */
+            double cs=vol*idt;
+            fn+=cs*(a0*n+a1*n0[k]+(a2!=0.?a2*n1[k]:0.)); JB(k,0,1,1)+=cs*a0;
+            fp+=cs*(a0*p+a1*p0[k]+(a2!=0.?a2*p1[k]:0.)); JB(k,0,2,2)+=cs*a0;
+        }
+        Fk[1]=fn; Fk[2]=fp;
+    }
+    /* face gates (Robin): - A (C_ox (V_G' - psi) + q_ox) in the Poisson row */
+    for(int r=0;r<d->n_rob;r++){
+        size_t k=d->rob_k[r]; int c=d->rob_c[r]; const Con *cn=&d->cons[c];
+        double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9), A=d->rob_A[r];
+        double pm = cn->phi_m>0. ? cn->phi_m : d->Cref, VG=Va[c]+d->Cref-pm;
+        F[3*k]-=A*(Cox*(VG-d->phi[k])+cn->qox); JB(k,0,0,0)+=A*Cox;
+        if(drv && ((drv>>c)&1u)){
+            bv[3*k]-=A*Cox;                                  /* the gate's own voltage */
+            cv[3*k]-=A*Cox*a0*idt; gV+=A*Cox*a0*idt;         /* its charge -A C_ox (psi - V_G') */
+        }
+    }
+    if(!drv){ *dIdV=0.; return; }
+    /* the driven terminal's current: conduction out of its contact nodes,
+       metal-contact exchange, displacement a0/dt dQ */
+    for(size_t k=0;k<N;k++){
+        if(!nw_drv(d,k,drv)) continue;
+        int c=d->con_mask[k]; const Con *cn=&d->cons[c-1];
+        int i,j,l; unidx(d,k,&i,&j,&l);
+        double ek=d->eps[k];
+        for(int dir=0;dir<6;dir++){
+            size_t kb; double h,ar;
+            if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->con_mask[kb]==c) continue;
+            int bdrv=nw_drv(d,kb,drv), bfix=is_dir(d,kb);
+            double eb=d->eps[kb], cf=(2.*ek*eb/(ek+eb))*ar/h;   /* Q += cf (psi_k - psi_b) */
+            if(!bfix) cv[3*kb]-=cf*a0*idt;
+            if(!bdrv) gV+=cf*a0*idt;
+            if(d->kind[k]!=K_SEMI || d->kind[kb]!=K_SEMI || cn->te) continue;
+            const Mat *ma=MK(d,k); double VT=ma->VT;
+            size_t kl= k<kb ? k : kb;
+            double dps=(d->phi[kb]-d->phi[k])/VT, Dn=dps+dlnc(d,k,kb), Dp=dps-dlnv(d,k,kb);
+            double gn=Q*ar*(double)d->fmu[dir/2][kl]*VT/h, gp=Q*ar*(double)d->fmu[3+dir/2][kl]*VT/h;
+            double nk=d->n[k], pk=d->p[k], nb_=d->n[kb], pb=d->p[kb];
+            double sD=(gn*(nb_*dB(Dn)+nk*dB(-Dn))+gp*(pk*dB(Dp)+pb*dB(-Dp)))/VT;   /* dI/d psi_b */
+            if(!bfix) cv[3*kb]+=sD;
+            if(!bdrv) gV-=sD;
+            if(!car_fix(d,kb)){ cv[3*kb+1]+=gn*B(Dn); cv[3*kb+2]-=gp*B(-Dp); }
+        }
+    }
+    for(int t=0;t<d->n_te;t++){                             /* metal contacts: linear in n, p */
+        int c=d->te_c[t]; if(!((drv>>c)&1u)) continue;
+        size_t k=d->te_k[t];
+        cv[3*k+1]+=Q*d->te_K[2*t]; cv[3*k+2]-=Q*d->te_K[2*t+1];
+        for(int q=d->te_c0[t]+1;q<d->te_c0[t]+d->te_cn[t];q++){
+            size_t kq=d->tc_k[q]; cv[3*kq+1]+=Q*d->tc_K[2*q]; cv[3*kq+2]-=Q*d->tc_K[2*q+1];
+        }
+    }
+    *dIdV=gV;
+}
+/* quasi-Fermi potentials of the free semiconductor nodes from (psi, n, p) */
+static void nw_qf(Dev *d){
+    size_t N=NN(d);
+    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++){
+        if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+        double VT=MK(d,k)->VT;
+        d->phi_n[k]=d->phi[k]-VT*(log(fmax(d->n[k],1e-300))-lncK(d,k));
+        d->phi_p[k]=d->phi[k]+VT*(log(fmax(d->p[k],1e-300))-lnvK(d,k));
+    }
+}
+/* total current into the driven terminal (A): conduction + displacement */
+static double nw_current(Dev *d, unsigned drv){
+    double I[NC_MAX],S[NC_MAX],Qc[NC_MAX],Cab[NC_MAX],tot=0.;
+    int nc=d->n_cons;
+    terminal_currents(d,I,S); contact_charges(d,Qc,Cab);
+    for(int c=0;c<nc;c++){
+        if(!((drv>>c)&1u)) continue;
+        double dq=d->tr_a[0]*Qc[c]+d->tr_a[1]*d->tr_Q[0][c];
+        if(d->tr_a[2]!=0.) dq+=d->tr_a[2]*d->tr_Q[1][c];
+        tot+=I[c]+dq/d->tr_dt;
+    }
+    return tot;
+}
+/* The state at step length lam of the Newton update (g_nw.dx, dV) from the
+   base state g_nw.b0 (psi, n, p of every node; the driven voltage Vc0):
+   psi + lam dpsi, c + lam dc - but a density falls by at most a factor
+   1000 per iteration (stays positive; a front of falling densities drops by
+   decades in a few iteration).
+   Returns the largest density change relative to the local charge scale. */
+static double nw_apply(Dev *d, double lam, double dV, double Vc0, unsigned drv, int circ, double *Va, double *Vc){
+    size_t N=NN(d); int nc=d->n_cons; const double *dx=g_nw.dx, *cs=g_nw.cs, *b=g_nw.b0;
+    double ec=0.;
+    for(size_t k=0;k<N;k++){
+        if(!is_dir(d,k)) d->phi[k]=b[3*k]+lam*dx[3*k];
+        if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+        double n=b[3*k+1], p=b[3*k+2];
+        double yn=lam*dx[3*k+1]/cs[3*k+1], yp=lam*dx[3*k+2]/cs[3*k+2];
+        double nn=fmax(n*fmax(1.+yn,1e-3),1e-30), pn=fmax(p*fmax(1.+yp,1e-3),1e-30);
+        double sc=n+p+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
+        double a=fmax(fabs(nn-n),fabs(pn-p))/sc; if(a>ec) ec=a;
+        d->n[k]=nn; d->p[k]=pn;
+    }
+    if(circ){
+        double s=lam*dV; *Vc=Vc0+s;
+        for(int c=0;c<nc;c++) if((drv>>c)&1u){ Va[c]=*Vc; d->cons[c].V=*Vc; }
+        for(size_t k=0;k<N;k++){
+            if(!nw_drv(d,k,drv)) continue;
+            d->phi[k]=b[3*k]+s;
+            if(car_fix(d,k)){ d->phi_n[k]=*Vc; d->phi_p[k]=*Vc; }
+        }
+    }
+    return ec;
+}
+/* Newton solve of the present time level (storage coefficients set; the
+   state holds the starting guess, Va the voltages - those of the driven
+   contacts are the start of the circuit's unknown when Reff > 0).  Returns
+   1 when converged (state, Va and the contacts' V updated). */
+static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, double Sc, int maxit, double tol,
+                    int *iters, double *res){
+    size_t N=NN(d), nu=3*N; int nc=d->n_cons;
+    if(!nw_alloc(d)) return 0;
+    circ = circ && drv;
+    double Vc=0.; for(int c=0;c<nc;c++) if((drv>>c)&1u){ Vc=Va[c]; break; }
+    double *J=g_nw.J, *F=g_nw.F, *dx=g_nw.dx, *cs=g_nw.cs, *rs=g_nw.rs, *AB=g_nw.AB;
+    const int kl=g_nw.kl, ku=g_nw.ku, ld=g_nw.ld; const size_t kv=(size_t)(kl+ku);
+    double span=0.; for(int c=0;c<nc;c++) for(int e=0;e<nc;e++) span=fmax(span,fabs(Va[c]-Va[e]));
+    const double psimax=fmax(1.,0.25*span);
+    int conv=0, it, flat=0; double err=1e300, errp=1e300;
+    for(it=1;it<=maxit;it++){
+        if(g_stop) break;
+        nw_qf(d);
+        upd_mob(d); tun_update(d,Va); te_update(d,Va); ii_update(d);
+        for(int h=0;h<2;h++){
+            tun_scatter(d,h); te_scatter(d,h);
+            memcpy(g_nw.tk[h],d->tk,N*sizeof(double)); memcpy(g_nw.tg[h],d->tg,N*sizeof(double));
+        }
+        double dIdV=0.;
+        nw_assemble(d,Va,circ?drv:0u,&dIdV);
+        double fc=0., dcc=1.;
+        if(circ){ fc=Gc*Vc+nw_current(d,drv)-Sc; dcc=Gc+dIdV; }      /* G V + I = S */
+        /* scales */
+        for(size_t k=0;k<N;k++){
+            cs[3*k]=MK(d,k)->VT;
+            cs[3*k+1] = d->kind[k]==K_SEMI ? fmax(d->n[k],1e-20) : 1.;
+            cs[3*k+2] = d->kind[k]==K_SEMI ? fmax(d->p[k],1e-20) : 1.;
+        }
+        for(size_t k=0;k<N;k++){
+            int i,j,l; unidx(d,k,&i,&j,&l);
+            for(int r=0;r<3;r++){
+                double m=0.;
+                for(int s=0;s<7;s++){
+                    size_t kb=k; double h,ar;
+                    if(s && !nbr(d,i,j,l,s-1,&kb,&h,&ar)) continue;
+                    for(int c=0;c<3;c++){ double a=fabs(JB(k,s,r,c))*cs[3*kb+c]; if(a>m) m=a; }
+                }
+                rs[3*k+r] = m>0. ? m : 1.;
+            }
+        }
+        memset(AB,0,nu*(size_t)ld*sizeof(double));
+        for(size_t k=0;k<N;k++){
+            int i,j,l; unidx(d,k,&i,&j,&l);
+            size_t pk=3*g_nw.pos[k];
+            for(int s=0;s<7;s++){
+                size_t kb=k; double h,ar;
+                if(s && !nbr(d,i,j,l,s-1,&kb,&h,&ar)) continue;
+                size_t pb=3*g_nw.pos[kb];
+                for(int r=0;r<3;r++) for(int c=0;c<3;c++){
+                    double v=JB(k,s,r,c); if(v==0.) continue;
+                    size_t u=pk+r, w=pb+c;
+                    AB[w*ld+kv+u-w]=v*cs[3*kb+c]/rs[3*k+r];
+                }
+            }
+        }
+        if(!band_lu(AB,nu,kl,ku,ld,g_nw.piv)){ if(d->verbose) fprintf(stderr,"semisim: Newton: singular Jacobian\n"); break; }
+        /* dx = -J^-1 F (in band order, back to node order) */
+        double *y=g_nw.y2;
+        for(size_t k=0;k<N;k++) for(int r=0;r<3;r++) y[3*g_nw.pos[k]+r]=-F[3*k+r]/rs[3*k+r];
+        band_solve(AB,nu,kl,ku,ld,g_nw.piv,y);
+        for(size_t k=0;k<N;k++) for(int r=0;r<3;r++) dx[3*k+r]=y[3*g_nw.pos[k]+r]*cs[3*k+r];
+        double dV=0., c2den=1.;
+        if(circ){
+            for(size_t k=0;k<N;k++) for(int r=0;r<3;r++) y[3*g_nw.pos[k]+r]=g_nw.bv[3*k+r]/rs[3*k+r];
+            band_solve(AB,nu,kl,ku,ld,g_nw.piv,y);
+            double c1=0., c2=0.;
+            for(size_t k=0;k<N;k++) for(int r=0;r<3;r++){
+                double cvu=g_nw.cv[3*k+r]; if(cvu==0.) continue;
+                c1+=cvu*dx[3*k+r]; c2+=cvu*y[3*g_nw.pos[k]+r]*cs[3*k+r];
+            }
+            double den=dcc-c2; c2den=den;
+            dV = den!=0. ? (-fc-c1)/den : 0.;
+            for(size_t k=0;k<N;k++) for(int r=0;r<3;r++) dx[3*k+r]-=y[3*g_nw.pos[k]+r]*cs[3*k+r]*dV;
+        }
+        /* damping: psi moves by at most psimax per iteration; a large
+           correction (a diode turning from conduction to blocking bends I(V)
+           sharply) is then cut back until the next simplified correction
+           J^-1 F(x + lam dx), with the same factors, has shrunk - the natural
+           monotonicity test (Deuflhard), in the norm below: the largest of
+           |d psi|/VT, |d V|/VT and |d c| over the local charge scale
+           n + p + |N_D - N_A| (a trace carrier's relative change does not count) */
+        for(size_t k=0;k<N;k++){ g_nw.b0[3*k]=d->phi[k]; g_nw.b0[3*k+1]=d->n[k]; g_nw.b0[3*k+2]=d->p[k]; }
+        double mp=fabs(dV), mc=0.;
+        for(size_t k=0;k<N;k++){
+            if(!is_dir(d,k)) mp=fmax(mp,fabs(dx[3*k]));
+            if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+            double S=d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
+            mc=fmax(mc,fmax(fabs(dx[3*k+1]),fabs(dx[3*k+2]))/S);
+        }
+        if(!(mp==mp) || !(mc==mc)){ if(d->verbose) fprintf(stderr,"semisim: Newton: NaN update\n"); break; }
+        double w0=fmax(mp/0.02585,mc), lam = mp>psimax ? psimax/mp : 1.;
+        double Vc0=Vc, ec=0.;
+        for(int ls=0;ls<8;ls++){
+            ec=nw_apply(d,lam,dV,Vc0,drv,circ,Va,&Vc);
+            if(w0<=1. || ls==7) break;
+            /* simplified correction at the trial point */
+            double dIdVt;
+            nw_assemble(d,Va,0u,&dIdVt);
+            double fct = circ ? Gc*Vc+nw_current(d,drv)-Sc : 0.;
+            double *xb=g_nw.y2, *tb=g_nw.tb;
+            /* x-bar = -J^-1 F (band order -> node order), bordered as above */
+            for(size_t k=0;k<N;k++) for(int r=0;r<3;r++) tb[3*g_nw.pos[k]+r]=-F[3*k+r]/rs[3*k+r];
+            band_solve(AB,nu,kl,ku,ld,g_nw.piv,tb);
+            double dVb=0.;
+            if(circ){
+                double c1=0.;
+                for(size_t k=0;k<N;k++) for(int r=0;r<3;r++){
+                    double cvu=g_nw.cv[3*k+r]; if(cvu!=0.) c1+=cvu*tb[3*g_nw.pos[k]+r]*cs[3*k+r];
+                }
+                dVb = c2den!=0. ? (-fct-c1)/c2den : 0.;
+            }
+            double w=fabs(dVb)/0.02585;
+            for(size_t k=0;k<N;k++){
+                double xp=(tb[3*g_nw.pos[k]]-(circ?xb[3*g_nw.pos[k]]*dVb:0.))*cs[3*k];
+                if(!is_dir(d,k)) w=fmax(w,fabs(xp)/0.02585);
+                if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+                double S=d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
+                for(int r=1;r<3;r++){
+                    double xr=(tb[3*g_nw.pos[k]+r]-(circ?xb[3*g_nw.pos[k]+r]*dVb:0.))*cs[3*k+r];
+                    w=fmax(w,fabs(xr)/S);
+                }
+            }
+            if(w<=(1.-0.25*lam)*w0) break;
+            lam*=0.5;
+        }
+        double ep=lam*mp; errp=err; err=fmax(ep,ec*0.02585);
+        if(d->verbose>1) fprintf(stderr,"  newton %2d dpsi=%.3e dc=%.3e lam=%.3f Vc=%.6g\n",it,ep,ec,lam,Vc);
+        if(lam>=1. && err<tol){ conv=1; break; }
+        /* round-off floor: the update has stopped shrinking (the scaled system
+           resolves ~1e-9 V); accept within 100 tol once it stalls twice */
+        flat = (lam>=1. && err<fmax(100.*tol,1e-8) && err>0.25*errp) ? flat+1 : 0;
+        if(flat>=2){ conv=1; if(d->verbose) fprintf(stderr,"semisim: Newton accepted at the round-off floor (%.2e)\n",err); break; }
+    }
+    nw_qf(d);
+    *iters = it>maxit ? maxit : it; *res=err;
+    return conv;
+}
+#undef JB
+
+/* Debug: directional-derivative check of the Newton Jacobian at the present
+   state (after a transient step: coefficients set).  out[0..2]: largest
+   |F(x+v) - F(x) - J v| / (|J v| + tiny) over the Poisson, electron and hole
+   rows; out[3..5]: the node of each; out[6]: the same for the driven
+   current (drv) by x, out[7] by V. */
+int api3_tr_jcheck(int drv, double eps, double *out){
+    Dev *d=&gdev; size_t N=NN(d), nu=3*N; int nc=d->n_cons;
+    if(!d->tr_on || !nw_alloc(d)) return 0;
+    double Va[NC_MAX]; for(int c=0;c<nc;c++) Va[c]=d->cons[c].V;
+    nw_qf(d); upd_mob(d); tun_update(d,Va); te_update(d,Va); ii_update(d);
+    for(int h=0;h<2;h++){
+        tun_scatter(d,h); te_scatter(d,h);
+        memcpy(g_nw.tk[h],d->tk,N*sizeof(double)); memcpy(g_nw.tg[h],d->tg,N*sizeof(double));
+    }
+    double dIdV=0.; unsigned m=(unsigned)drv;
+    nw_assemble(d,Va,m,&dIdV);
+    double I0 = m ? nw_current(d,m) : 0.;
+    double *F0=(double*)malloc(nu*8), *Jv=(double*)calloc(nu,8), *v=(double*)calloc(nu,8), *x0=(double*)malloc(nu*8);
+    double *J=g_nw.J;
+    for(size_t k=0;k<N;k++){ x0[3*k]=d->phi[k]; x0[3*k+1]=d->n[k]; x0[3*k+2]=d->p[k]; }
+    memcpy(F0,g_nw.F,nu*8);
+    unsigned long s=12345;
+    for(size_t k=0;k<N;k++){
+        s=s*6364136223846793005UL+1442695040888963407UL; double r1=((s>>11)&0xffff)/65536.-0.5;
+        s=s*6364136223846793005UL+1442695040888963407UL; double r2=((s>>11)&0xffff)/65536.-0.5;
+        s=s*6364136223846793005UL+1442695040888963407UL; double r3=((s>>11)&0xffff)/65536.-0.5;
+        if(!is_dir(d,k)) v[3*k]=eps*0.02585*r1;
+        if(d->kind[k]==K_SEMI && !car_fix(d,k)){ v[3*k+1]=eps*d->n[k]*r2; v[3*k+2]=eps*d->p[k]*r3; }
+    }
+    double cvv=0.;
+    for(size_t k=0;k<N;k++){
+        int i,j,l; unidx(d,k,&i,&j,&l);
+        for(int sb=0;sb<7;sb++){
+            size_t kb=k; double h,ar;
+            if(sb && !nbr(d,i,j,l,sb-1,&kb,&h,&ar)) continue;
+            for(int r=0;r<3;r++) for(int c=0;c<3;c++) Jv[3*k+r]+=J[63*k+9*sb+3*r+c]*v[3*kb+c];
+        }
+        for(int c=0;c<3;c++) cvv+=g_nw.cv[3*k+c]*v[3*k+c];
+    }
+    for(size_t k=0;k<N;k++){ d->phi[k]+=v[3*k]; d->n[k]+=v[3*k+1]; d->p[k]+=v[3*k+2]; }
+    nw_assemble(d,Va,0u,&dIdV);
+    double I1 = m ? nw_current(d,m) : 0.;
+    for(int q=0;q<8;q++) out[q]=0.;
+    for(size_t k=0;k<N;k++) for(int r=0;r<3;r++){
+        double df=g_nw.F[3*k+r]-F0[3*k+r], e=fabs(df-Jv[3*k+r])/(fabs(Jv[3*k+r])+fabs(df)+1e-300);
+        if(fabs(Jv[3*k+r])+fabs(df)<1e-12*(fabs(F0[3*k+r])+1e-300)) continue;
+        if(e>out[r]){ out[r]=e; out[3+r]=(double)k; }
+    }
+    out[6]= m ? fabs((I1-I0)-cvv)/(fabs(cvv)+fabs(I1-I0)+1e-300) : 0.;
+    for(size_t k=0;k<N;k++){ d->phi[k]=x0[3*k]; d->n[k]=x0[3*k+1]; d->p[k]=x0[3*k+2]; }
+    if(m){
+        double dvv=eps*0.02585, dIdV0=dIdV;
+        nw_assemble(d,Va,m,&dIdV0);
+        for(size_t k=0;k<N;k++) if(nw_drv(d,k,m)){ d->phi[k]+=dvv; if(car_fix(d,k)){ d->phi_n[k]+=dvv; d->phi_p[k]+=dvv; } }
+        for(int c=0;c<nc;c++) if((m>>c)&1u){ Va[c]+=dvv; d->cons[c].V=Va[c]; }
+        double I2=nw_current(d,m);
+        out[7]=fabs((I2-I0)-dIdV0*dvv)/(fabs(dIdV0*dvv)+fabs(I2-I0)+1e-300);
+        for(size_t k=0;k<N;k++) if(nw_drv(d,k,m)){ d->phi[k]-=dvv; if(car_fix(d,k)){ d->phi_n[k]-=dvv; d->phi_p[k]-=dvv; } }
+        for(int c=0;c<nc;c++) if((m>>c)&1u){ Va[c]-=dvv; d->cons[c].V=Va[c]; }
+    }
+    free(F0); free(Jv); free(v); free(x0);
+    return 1;
+}
+
+/* Start a transient from the present (converged) state, at t = 0: it is the
+   first held level.  1 = ready. */
+int api3_tr_begin(void){
+    Dev *d=&gdev;
+    if(!d->allocated || !d->have_solution) return 0;
+    size_t N=NN(d);
+    for(int a=0;a<3;a++) for(int b=0;b<5;b++) if(!d->tr_x[a][b]){
+        d->tr_x[a][b]=(double*)calloc(N,sizeof(double));
+        if(!d->tr_x[a][b]){ tr_free(d); return 0; }
+    }
+    d->tr_on=0; d->tr_nh=0; d->e_n=0;
+    /* the solver's node mobilities: the display pass at the end of the DC
+       solve (mob_display) replaced them by the mean of the edge values - a
+       smoothing that would make the transient's steady state differ from
+       the DC one (by ~1 % on a coarse mesh across a junction) */
+    mob0_init(d); upd_mob(d);
+    double nm=0.;
+    for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI){ double D=fabs(d->Nd[k]-d->Na[k]); if(D>nm) nm=D; }
+    d->tr_Sfl=1e-6*nm+1e6;
+    for(int c=0;c<d->n_cons;c++) d->cons[c].V=d->cons[c].Vprev;   /* the voltages of the present state */
+    tr_push(d,0.);
+    return 1;
+}
+/* An input corner: the next steps start again from the newest level alone
+   (BDF1, no extrapolation across the corner). */
+void api3_tr_restart(void){ Dev *d=&gdev; if(d->tr_nh>1) d->tr_nh=1; }
+/* Solve the level t_0 + dt.  order: 2 = BDF2 when three levels are held,
+   else BDF1.  guess: 0 = start from the extrapolation of the held levels,
+   1 = from the present state (the previous solve of this level, at other
+   voltages).  vscale (V): the potential scale of the error norm.  drv: bit
+   mask of the contacts of a driven terminal (0: none) and mode (see
+   api3_tr_step2): held at a voltage, or in a circuit whose equation is
+   solved with the device (Newton path only); every other contact stays at
+   its present voltage (api3_set_contact_V).  out (8): [0] LTE of n and p (rms over the volume,
+   relative to the local charge scale n + p + |N_D - N_A|), [1] LTE of psi
+   (rms, relative to vscale), [2] the largest of the three at any node (-1:
+   no estimate - fewer levels held than the extrapolation needs), [3]
+   iterations, [4] the order used, [5] residual, [6] 1 = Newton, 0 = Gummel,
+   [7] the driven terminal's voltage.  Returns 1 when converged (the currents
+   - api3_get_contact_I - are then the total terminal currents), 0 when not,
+   -1 when a circuit is asked for on the Gummel path (solve it outside).  The
+   level is kept only by api3_tr_accept. */
+static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv, int mode,
+                    double p1, double p2, double p3, double *out){
+    Dev *d=&gdev;
+    if(out) for(int q=0;q<8;q++) out[q]=0.;
+    if(!d->allocated || d->tr_nh<1 || !d->tr_x[0][0] || !(dt>0.)) return 0;
+    size_t N=NN(d); int nc=d->n_cons, nh=d->tr_nh;
+    if(nc<32) drv&=(1u<<nc)-1u;
+    if(!drv) mode=0;
+    int ord = (order>=2 && nh>=3) ? 2 : 1;
+    double a0,a1,a2, t1=d->tr_t[0]+dt;
+    if(ord==1){ a0=1.; a1=-1.; a2=0.; }
+    else { double w=dt/d->tr_h[0]; a0=(1.+2.*w)/(1.+w); a1=-(1.+w); a2=w*w/(1.+w); }
+    /* the driven terminal: mode 1 held at Veff = p1; 2 series R = p1, L = p2
+       to a source p3 (G V + I = S, the inductor by the same BDF formula);
+       3 current source p1 (A into the device) */
+    double Veff=0., Gc=0., Sc=0.; int circ=0;
+    if(mode==2){
+        double R=fmax(p1,0.), Lh=fmax(p2,0.), Rt=R+Lh*a0/dt;
+        if(Rt>0.){
+            double Ih=0.;
+            for(int c=0;c<nc;c++) if((drv>>c)&1u) Ih+=a1*d->tr_I[0][c]+(a2!=0.?a2*d->tr_I[1][c]:0.);
+            Gc=1./Rt; Sc=Gc*(p3-Lh*Ih/dt); circ=1;
+        } else { mode=1; p1=p3; }
+    } else if(mode==3){ Gc=0.; Sc=p1; circ=1; }
+    if(mode==1) Veff=p1;
+    int newton=nw_layout(d,NULL);
+    if(circ && !newton) return -1;
+    d->tr_dt=dt; d->tr_a[0]=a0; d->tr_a[1]=a1; d->tr_a[2]=a2; d->tr_on=1; d->e_n=0;
+    tr_range(d, ord==2 ? 2 : 1);
+    double Va[NC_MAX],dV[NC_MAX]; int mv=0;
+    for(int c=0;c<nc;c++) Va[c]=d->cons[c].V;
+    if(guess==0){
+        int m = nh<3 ? nh : 3;
+        double w[3]={1.,0.,0.};
+        if(m>=2) tr_weights(d,m,t1,w); else m=1;
+        double *dst[3]={d->phi,d->phi_n,d->phi_p};
+        #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++)
+            for(int a=0;a<3;a++){ double s=0.; for(int j=0;j<m;j++) s+=w[j]*d->tr_x[j][a][k]; dst[a][k]=s; }
+        memcpy(d->n,d->tr_x[0][3],N*sizeof(double)); memcpy(d->p,d->tr_x[0][4],N*sizeof(double));
+        for(int c=0;c<nc;c++){
+            double s=0.; for(int j=0;j<m;j++) s+=w[j]*d->tr_V[j][c];
+            if((drv>>c)&1u) Va[c] = circ ? s : Veff;          /* the circuit's start: the extrapolated voltage */
+            dV[c]=Va[c]-s; if(fabs(dV[c])>1e-15) mv=1;
+        }
+    } else {
+        for(int c=0;c<nc;c++){
+            if(((drv>>c)&1u) && !circ) Va[c]=Veff;
+            dV[c]=Va[c]-d->cons[c].Vprev; if(fabs(dV[c])>1e-15) mv=1;
+        }
+    }
+    for(int c=0;c<nc;c++) d->cons[c].V=Va[c];
+    if(mv) region_shift(d,dV);                 /* the neutral regions follow their contacts */
+    set_vrange(d,Va); clamp_qf(d); apply_bc(d,Va); rebuild_np(d);
+    int maxg = d->max_gummel>0 ? d->max_gummel : 100, its=0, tot=0, ok=0; double gtol=gummel_tol(d), res=0.;
+    if(newton){
+        ok=nw_solve(d,Va,drv,circ,Gc,Sc,40,gtol,&its,&res); tot=its;
+    } else {
+        ok=gummel(d,Va,maxg,gtol,&its,&res); tot=its;
+        if(!ok && !g_stop){
+            /* fall back: continuation in the terminal voltages from the newest
+               held level (the storage terms stay: a homotopy of this step) */
+            for(int a=0;a<3;a++) memcpy(a==0?d->phi:(a==1?d->phi_n:d->phi_p),d->tr_x[0][a],N*sizeof(double));
+            for(int c=0;c<nc;c++){ d->cons[c].Vprev=d->tr_V[0][c]; d->cons[c].V=Va[c]; }
+            set_vrange(d,d->tr_V[0]); apply_bc(d,d->tr_V[0]); rebuild_np(d);
+            if(d->verbose) fprintf(stderr,"semisim: transient step dt=%.3e - continuation from the held level\n",dt);
+            ok=cont_path(d); tot+=d->conv_iter; d->e_n=0;
+            if(ok) res=d->conv_res;
+        }
+    }
+    if(ok) for(int c=0;c<nc;c++) d->cons[c].Vprev=Va[c];
+    report_currents(d,ok);
+    d->converged=ok; d->conv_iter=tot; d->conv_res=res;
+    if(out){
+        out[0]=out[1]=out[2]=-1.;
+        int mp = ord==1 ? 2 : 3;               /* levels of the extrapolation */
+        if(ok && nh>=mp){
+            double w[3]; tr_weights(d,mp,t1,w);
+            double h0=d->tr_t[0]-d->tr_t[1], K;
+            if(ord==1) K=dt/(2.*dt+h0);
+            else { double h1=d->tr_t[1]-d->tr_t[2];
+                   double Kc=dt*dt*(dt+h0)/(6.*a0), Kp=dt*(dt+h0)*(dt+h0+h1)/6.; K=Kc/(Kc+Kp); }
+            double vs = vscale>0. ? vscale : 1., sv=0., sc=0., sp=0., mx=0.;
+            for(size_t k=0;k<N;k++){                 /* serial: the same bits on every run */
+                if(d->kind[k]!=K_SEMI || d->con_mask[k]) continue;
+                double v=nvol(d,k), S=d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
+                double pn=0.,pp=0.,ps=0.;
+                for(int j=0;j<mp;j++){ pn+=w[j]*d->tr_x[j][3][k]; pp+=w[j]*d->tr_x[j][4][k]; ps+=w[j]*d->tr_x[j][0][k]; }
+                double en=K*(d->n[k]-pn)/S, ep=K*(d->p[k]-pp)/S, es=K*(d->phi[k]-ps)/vs;
+                sv+=v; sc+=v*0.5*(en*en+ep*ep); sp+=v*es*es;
+                mx=fmax(mx,fmax(fabs(es),fmax(fabs(en),fabs(ep))));
+            }
+            if(sv>0.){ out[0]=sqrt(sc/sv); out[1]=sqrt(sp/sv); out[2]=mx; }
+        }
+        out[3]=tot; out[4]=ord; out[5]=res; out[6]=newton;
+        for(int c=0;c<nc;c++) if((drv>>c)&1u){ out[7]=Va[c]; break; }
+    }
+    return ok;
+}
+int api3_tr_step(double dt, int order, int guess, double vscale, double *out){
+    return tr_solve(dt,order,guess,vscale,0u,0,0.,0.,0.,out);
+}
+/* the same with a driven terminal (drv: contact bit mask) - mode 1: held at
+   p1 (V); 2: series resistance p1 (ohm) and inductance p2 (H) to a source p3
+   (V), all per simulated cell; 3: current source p1 (A, into the device) */
+int api3_tr_step2(double dt, int order, int guess, double vscale, int drv, int mode,
+                  double p1, double p2, double p3, double *out){
+    return tr_solve(dt,order,guess,vscale,(unsigned)drv,mode,p1,p2,p3,out);
+}
+/* Keep the level just solved, at time t (= t_0 + dt).  Returns the number of
+   levels held. */
+int api3_tr_accept(double t){
+    Dev *d=&gdev; if(!d->allocated || d->tr_nh<1) return 0;
+    tr_push(d,t); return d->tr_nh;
+}
+/* Back to the newest held level (after a failed or rejected step). */
+int api3_tr_restore(void){
+    Dev *d=&gdev; if(!d->allocated || d->tr_nh<1) return 0;
+    size_t N=NN(d); int nc=d->n_cons;
+    for(int a=0;a<3;a++) memcpy(a==0?d->phi:(a==1?d->phi_n:d->phi_p),d->tr_x[0][a],N*sizeof(double));
+    for(int c=0;c<nc;c++) d->cons[c].V=d->cons[c].Vprev=d->tr_V[0][c];
+    set_vrange(d,d->tr_V[0]); apply_bc(d,d->tr_V[0]); rebuild_np(d); upd_mob(d);
+    return 1;
+}
+/* End of the transient: the storage terms off; the present state stays (the
+   start of any DC solve that follows). */
+void api3_tr_end(void){
+    Dev *d=&gdev;
+    int was=d->tr_on;
+    d->tr_on=0; d->tr_nh=0; d->e_n=0;
+    if(d->allocated && d->have_solution){
+        double Va[NC_MAX]; for(int c=0;c<d->n_cons;c++) Va[c]=d->cons[c].Vprev;
+        set_vrange(d,Va);
+        if(was){ upd_J(d); mob_display(d); }     /* the display fields of the last state, as after a solve */
+    }
+    tr_free(d);
+}
+/* Of the last step: electrode charge Q (C), conduction and displacement
+   current (A, into the device) of every contact; returns the levels held. */
+int api3_tr_get(double *Qe, double *Ic, double *Id){
+    Dev *d=&gdev; int nc=d->n_cons;
+    for(int c=0;c<nc;c++){ if(Qe) Qe[c]=d->tr_Qn[c]; if(Ic) Ic[c]=d->tr_Ic[c]; if(Id) Id[c]=d->tr_Id[c]; }
+    return d->tr_nh;
+}
+/* time of the newest held level and the quasi-Fermi range of the held
+   levels (the bracket of a circuit's node voltage) */
+double api3_tr_info(double *lo, double *hi){
+    Dev *d=&gdev;
+    if(d->tr_nh>=1 && d->tr_x[0][0]){ tr_range(d,d->tr_nh); if(lo) *lo=d->tr_lo; if(hi) *hi=d->tr_hi; }
+    return d->tr_nh>=1 ? d->tr_t[0] : 0.;
+}
+
 /* Current density (A/m^2) through the face from node k to its + neighbour
    along axis ax (0 x, 1 y, 2 z) - the finite-volume fluxes themselves,
    which balance exactly at every node (a stream function built from them

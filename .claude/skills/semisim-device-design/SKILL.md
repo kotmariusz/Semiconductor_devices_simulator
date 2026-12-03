@@ -1,6 +1,6 @@
 ---
 name: semisim-device-design
-description: Design, simulate, check and debug semiconductor devices with SemiSim 3D (the kotmariusz/Semiconductor_devices_simulator repo, semiagent.py). Use when asked to create a device or template (diode, MOSFET, BJT, power device, Schottky, MOS capacitor...), check a device's physics before a run, run devices without the GUI, judge results against theory and real devices, find out why a device does not converge, build comparison grids, or apply a time-varying (e.g. sinusoidal) voltage.
+description: Design, simulate, check and debug semiconductor devices with SemiSim 3D (the kotmariusz/Semiconductor_devices_simulator repo, semiagent.py). Use when asked to create a device or template (diode, MOSFET, BJT, power device, Schottky, MOS capacitor...), check a device's physics before a run, run devices without the GUI, judge results against theory and real devices, find out why a device does not converge, build comparison grids, or simulate in time (reverse recovery, switching, a rectifier against frequency, sinusoidal or pulsed voltages).
 ---
 
 # SemiSim 3D device engineering
@@ -8,7 +8,7 @@ description: Design, simulate, check and debug semiconductor devices with SemiSi
 SemiSim 3D is a 3-D drift-diffusion simulator (C core + Python/Tk GUI). `semiagent.py`
 in the repository root is your toolbox: it builds device files, checks their physics
 before anything is solved, runs them without a window, judges the results, diagnoses
-convergence problems, makes comparison grids and runs quasi-static waveforms. Use it
+convergence problems, makes comparison grids and runs devices in time (`transient`). Use it
 instead of writing device JSON or physics formulas by hand: it uses the solver's own
 material parameters, so its numbers and the simulation agree (tests/test_agent.py).
 
@@ -106,20 +106,31 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
 The program models: drift-diffusion, Boltzmann statistics, SRH/Auger/radiative, band-gap
 narrowing, Masetti/Caughey-Thomas mobility with velocity saturation, MLDA, Lombardi,
 gate and metal-contact tunnelling, impact ionisation (local), incomplete ionisation (SiC),
-traps/defects, doping profiles, GaN polarisation sheets. Not modelled: transients and AC,
-band-to-band tunnelling (no Zener/GIDL), optical generation (cells and photodiodes are dark),
+traps/defects, doping profiles, GaN polarisation sheets, transients (one driven terminal,
+source + series R, L). Not modelled: small-signal AC, band-to-band tunnelling (no Zener/GIDL), optical generation (cells and photodiodes are dark),
 self-heating, Fermi-Dirac statistics, ballistic transport, field plates.
 
-## Time-varying inputs (sinusoids, pulses)
+## Time domain (switching, reverse recovery, sinusoids, pulses)
 
-`python3 semiagent.py waveform dev.json --terminal Anode --shape sine --amplitude 0.7 --freq 50`
-(also `square`, `pulse`, `triangle`, `pwl "0:0,1e-3:1"`). EXPERIMENTAL and **quasi-static**:
-every time point is a steady-state solve and I(t) = I_DC(V(t)) + dQ/dt from the terminal
-charges. It reports the frequency up to which that is valid for *this* device and why
-(stored charge of a forward-biased junction: ~1/(2π·10·τ); a MOS capacitor's inversion layer
-forms by generation in ~2τN/nᵢ - seconds; majority-carrier devices: transit, GHz). Above it,
-call the result a sketch. It cannot show reverse recovery, transit-time delay or
-non-quasi-static effects; a real transient solver is planned (see docs/AGENT.md).
+`python3 semiagent.py transient "PiN reverse recovery" --assess` runs a device's Transient
+settings (the `Transient: …` templates have them), or a source you give:
+`transient dev.json --terminal Anode --shape sine --low -100 --high 100 --freq 1e5 --R 10
+--periods 3 [--tau 1e-6] [--area 10]` (also `square`, `pulse`, `step` with `--rise`,
+`triangle`, `dc`, `pwl "t,v; t,v"`; `--circuit I` for a current source in amperes). The
+core's transient solver (BDF2, error-controlled steps, displacement current; the circuit
+R, L in the same Newton system) gives I(t), V(t) and the stored charge; params.json has
+I_RM, t_rr (IEC 60747-2), Q_rr, softness, di/dt and, for a periodic source, η and the mean
+power. R, L and currents are die values when the device has `power.area`. Quasi-1-D
+devices (one cell across in two directions) take seconds; a 2-D/3-D mesh takes minutes -
+keep transient devices 1-D when the physics allows. `assess` checks Q_rr against the stored
+plasma, I_RM against di/dt·t_a, Kingston's storage time for an abrupt switch, and the half
+period against the lifetime. A frequency × lifetime grid: `grid dev.json --vary
+"transient.wave.f=1e3,1e5,1e6" --vary2 "solver.tau0=1e-7,1e-6,1e-5" --run`.
+
+`waveform` (`--terminal Anode --shape sine --amplitude 0.7 --freq 50`) is the older
+**quasi-static** sketch: a steady-state solve per time point, I(t) = I_DC(V(t)) + dQ/dt,
+with the frequency up to which that holds for this device. It has no reverse recovery or
+transit-time delay - use `transient` for those.
 
 ## Habits that prevent wrong answers
 

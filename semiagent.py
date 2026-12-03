@@ -13,6 +13,8 @@ design, check, run and judge devices without the window.
     python3 semiagent.py assess pn_run             # results against theory and typical values
     python3 semiagent.py diagnose device.json      # why a device does not converge, and a fix
     python3 semiagent.py grid pn.json --vary "regs[1].doping=1e15,1e16,1e17" -o cmp.json --run
+    python3 semiagent.py transient "PiN reverse recovery" --assess   # time domain: t_rr, Q_rr, I_RM
+    python3 semiagent.py transient "PiN rectifier" --freq 1e6 --tau 1e-7  # rectification vs frequency
     python3 semiagent.py waveform pn.json --terminal Anode --shape sine --amplitude 0.7 --freq 50
 
 Every command takes --json (machine-readable output for an agent).  Device
@@ -26,7 +28,9 @@ material parameters as the solver core (they mirror mat_init in
 semiconductor_3d.c; tests/test_agent.py checks that they agree).  They are
 estimates for a human or an agent to reason with - not a substitute for the
 simulation, and the simulation is not a substitute for measurements.
-The waveform command is experimental and quasi-static (see its help).
+`transient` runs the core's time-domain solver (charge storage, reverse
+recovery, displacement current); the older `waveform` command is a
+quasi-static sketch (see its help).
 """
 import os, sys, math, json, time, copy, argparse, re
 
@@ -2577,6 +2581,16 @@ def _load_run(spec):
         ex = res.get("extra") or {}
         if ex.get("tool") == "semiagent":
             P.update(ex.get("params") or {})
+        if ex.get("tool") == "transient":
+            s = M.tr_settings(ex.get("s")); tl = _drift_lifetime(d, t, models)
+            P.update(kind="transient", die_cells=ex.get("m", 1.),
+                     transient=dict(settings=s, text=M.tr_source_text(s), t_end=ex.get("t_end") or M.tr_end_time(s),
+                                    metrics=ex.get("metrics") or {}, stats=ex.get("stats") or {},
+                                    path="coupled Newton" if M.tr_newton_fits(t["Nx"], t["Ny"], t["Nz"], bool(t.get("prism")))
+                                    else "Gummel loop",
+                                    lifetime=None if tl is None else dict(tau_n=tl[0], tau_p=tl[1], region=tl[2],
+                                                                          material=tl[3], doping=tl[4])))
+            return P, d, None
         if res["sweeps"]:
             sw = res["sweeps"][0]; info = dict(sw["info"]); cons = t["cons"]
             info.setdefault("A", [0.] * len(cons))
@@ -2600,6 +2614,12 @@ def assess(spec):
     t, solver, models, T, graded = unpack(d)
     R = Report(f"Assessment: {P.get('device')}", "assess")
     R.facts.update(device=P.get("device"), temperature_K=T, models=models_text(models))
+    if P.get("transient"):
+        _assess_transient(R, P, d, t, models)
+        R.add("info", "next.reality", "These are simulations checked against textbook theory, not measurements: the "
+              "models' parameters are literature values (docs/SOURCES.md); the run is isothermal (no self-heating) "
+              "and the circuit is one source with a series R and L.")
+        return R
     VT = KQ * T
     chk = check_device(d)
     jfacts = chk.facts.get("junctions") or []; gfacts = chk.facts.get("gates") or []
@@ -2875,8 +2895,8 @@ def assess(spec):
 #  DERIVE: a device from a template or a file with a few edits
 # ══════════════════════════════════════════════════════════════════════
 _LISTS = ("regs", "cons", "sheets", "implants", "defects")
-_DICTS = ("sweep", "solver", "mesh", "power", "meta")
-_TOP = ("Lx", "Ly", "Lz", "Nx", "Ny", "Nz", "name", "desc", "graded", "dense_x", "dense_y", "dense_z")
+_DICTS = ("sweep", "solver", "mesh", "power", "meta", "transient")
+_TOP = ("Lx", "Ly", "Lz", "Nx", "Ny", "Nz", "name", "desc", "graded", "dense_x", "dense_y", "dense_z", "run")
 
 
 def _parse_value(txt):
@@ -2969,16 +2989,26 @@ def set_path(d, assignment):
 
 
 def _set_section(d, assignment):
+    """sec.field=value, also nested: transient.wave.f=1e6, transient.circ.R=5."""
     path, val = assignment.split("=", 1)
     sec, field = path.strip().split(".", 1)
     v = _parse_value(val)
+    if sec == "transient" and not d.get("transient"):
+        d["transient"] = M.tr_settings(None)
     s = d.setdefault(sec, {})
-    old = s.get(field)
+    keys = field.split(".")
+    for k in keys[:-1]:
+        if not isinstance(s.get(k), dict):
+            s[k] = {}
+        s = s[k]
+    old = s.get(keys[-1])
     if sec == "sweep" and field in ("Vs", "Ve", "bv"):
         v = float(v)
     if sec == "sweep" and field == "N":
         v = int(v)
-    s[field] = v
+    if sec == "transient" and keys[-1] == "pts" and isinstance(v, str):
+        v = _parse_pwl(v)
+    s[keys[-1]] = v
     return f"{sec}.{field}: {old!r} → {v!r}"
 
 
@@ -3146,12 +3176,20 @@ def run_grid(path, threads=None, force=False, log=None):
             log(f"cell ({cmp['rows'][r]}, {cmp['cols'][c]}) ...")
             res = M.cmp_run_cell(cell, folder=folder, nthreads=threads)
         mt = res["metrics"]
-        rows.append([cmp["rows"][r], cmp["cols"][c], mt.get("kind"), mt.get("BV"), mt.get("Vlast"), mt.get("Jlast"),
-                     mt.get("Ronsp"), mt.get("Vth"), mt.get("SS"), mt.get("Emax"), mt.get("dt"),
-                     f"{mt.get('conv')}/{mt.get('npts')}"])
-    return dict(title=cmp["title"], folder=folder,
-                header=["row", "column", "kind", "BV V", "V reached", "J A/cm²", "R_on,sp mΩcm²", "V_th V", "SS mV/dec",
-                        "E_max MV/cm", "time s", "converged"], rows=rows)
+        if mt.get("kind") == "transient":
+            rows.append([cmp["rows"][r], cmp["cols"][c], "transient", mt.get("eta"), mt.get("IRM"), mt.get("trr"),
+                         mt.get("Qrr"), mt.get("P"), mt.get("dt"), mt.get("npts")])
+        else:
+            rows.append([cmp["rows"][r], cmp["cols"][c], mt.get("kind"), mt.get("BV"), mt.get("Vlast"), mt.get("Jlast"),
+                         mt.get("Ronsp"), mt.get("Vth"), mt.get("SS"), mt.get("Emax"), mt.get("dt"),
+                         f"{mt.get('conv')}/{mt.get('npts')}"])
+    if rows and all(rw[2] == "transient" for rw in rows):
+        header = ["row", "column", "kind", "η", "I_RM A", "t_rr s", "Q_rr C", "P W", "time s", "steps"]
+    else:
+        header = ["row", "column", "kind", "BV V", "V reached", "J A/cm²", "R_on,sp mΩcm²", "V_th V", "SS mV/dec",
+                  "E_max MV/cm", "time s", "converged"]
+        rows = [rw if rw[2] != "transient" else rw[:3] + [None] * 7 + [rw[8], rw[9]] for rw in rows]
+    return dict(title=cmp["title"], folder=folder, header=header, rows=rows)
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -3392,8 +3430,8 @@ def waveform(spec, terminal, shape="sine", offset=0., amplitude=0.5, freq=1e3, c
     terminal current is I(t) = I_DC(V(t)) + dQ/dt.  Valid only when the
     signal is slow against the device's own times (dielectric relaxation,
     transit, minority-carrier lifetime - reported): it has no reverse
-    recovery, no non-quasi-static delay and no transit-time phase.  A true
-    transient solver is the next step (see the transient plan)."""
+    recovery, no non-quasi-static delay and no transit-time phase - for
+    those, `transient` (the core's time-domain solver)."""
     log = log or (lambda *a: None)
     d, src = load_device(spec)
     t, solver, models, T, graded = unpack(d)
@@ -3525,6 +3563,370 @@ def _plot_waveform(path, tt, V, I, Itot, groups, cons, terminal, title):
         axl.set_title("I-V loop", loc="left", fontsize=10); axl.legend(fontsize=7, frameon=False)
         fig.suptitle(f"{title} - quasi-static waveform (experimental)", x=0.01, ha="left", fontsize=11)
         fig.savefig(path, facecolor="white", bbox_inches="tight")
+
+
+# ══════════════════════════════════════════════════════════════════════
+#  TRANSIENT: the core's time-domain solver (Sweep page → Transient)
+# ══════════════════════════════════════════════════════════════════════
+_CIRCUITS = {"rl": "RL", "r": "RL", "series": "RL", "v": "V", "direct": "V", "voltage": "V", "i": "I", "current": "I"}
+
+
+def _parse_pwl(txt):
+    """'t,v; t,v; ...' (s, V or A) -> [[t, v], ...]."""
+    pts = []
+    for pair in str(txt).replace("\n", ";").split(";"):
+        if pair.strip():
+            try:
+                a, b = [float(x) for x in pair.split(",")]
+            except ValueError:
+                raise AgentError(f"--pwl: '{pair.strip()}' is not 't,value'")
+            pts.append([a, b])
+    return pts
+
+
+def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=None, duty=None, rise=None, fall=None,
+                       delay=None, width=None, pwl=None, circuit=None, R=None, L=None, periods=None, t_end=None,
+                       rtol=None):
+    """The device's transient block (Sweep page → Transient; main.tr_settings
+    fills what it lacks) with the given overrides: (settings, [changes])."""
+    s = M.tr_settings(d.get("transient")); ch = []
+
+    def put(sec, k, v, label):
+        if v is None:
+            return
+        tgt = s if sec is None else s.setdefault(sec, {})
+        old = tgt.get(k); tgt[k] = v
+        if old != v:
+            ch.append(f"{label}: {old!r} → {v!r}")
+    put(None, "tgt", terminal, "driven terminal")
+    if pwl is not None:
+        put("wave", "pts", _parse_pwl(pwl), "points"); shape = shape or "pwl"
+    put("wave", "kind", shape, "waveform")
+    put("wave", "v0", None if low is None else float(low), "low / before")
+    put("wave", "v1", None if high is None else float(high), "high / after")
+    put("wave", "f", None if freq is None else float(freq), "frequency (Hz)")
+    if duty is not None:
+        duty = float(duty); duty = duty / 100. if duty > 1. else duty
+    put("wave", "duty", duty, "duty")
+    put("wave", "tr", None if rise is None else float(rise), "rise (s)")
+    put("wave", "tf", None if fall is None else float(fall), "fall (s)")
+    put("wave", "td", None if delay is None else float(delay), "delay (s)")
+    put("wave", "tw", None if width is None else float(width), "width (s)")
+    if circuit is not None:
+        c = _CIRCUITS.get(str(circuit).strip().lower(), str(circuit).strip())
+        if c not in ("RL", "V", "I"):
+            raise AgentError(f"--circuit {circuit!r}: RL (source + series R, L), V (source, no R) or I (current source)")
+        put("circ", "kind", c, "circuit")
+    put("circ", "R", None if R is None else float(R), "R (Ω, die)")
+    put("circ", "L", None if L is None else float(L), "L (H, die)")
+    if R is not None or L is not None:
+        put("circ", "kind", "RL" if circuit is None else s["circ"]["kind"], "circuit")
+    if t_end is not None:
+        put(None, "t_end", float(t_end), "end time (s)")
+    if periods is not None:
+        put(None, "periods", float(periods), "periods")
+        if t_end is None:
+            put(None, "t_end", 0., "end time (s)")
+    put(None, "rtol", None if rtol is None else float(rtol), "accuracy (rtol)")
+    return s, ch
+
+
+def _drift_lifetime(d, t, models):
+    """(tau_n, tau_p, region label, material, doping) of the lightest-doped
+    semiconductor region - where a power diode stores its plasma."""
+    semis = [r for r in t["regs"] if is_semi(r.mat)]
+    if not semis:
+        return None
+    r = min(semis, key=lambda r: abs(float(r.doping)) if r.doping else 1e30)
+    v = str((d.get("solver") or {}).get("tau0", "") or "").strip().lower()
+    if v not in ("", "default", "material", "none", "off", "inf", "∞", "0"):
+        tn = tp = float(v)
+    else:
+        on = bool(models & M.M_TAU)
+        tn = lifetime(r.mat, "n", abs(float(r.doping)), on); tp = lifetime(r.mat, "p", abs(float(r.doping)), on)
+    return tn, tp, r.label, r.mat, float(r.doping)
+
+
+def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=None, **kw):
+    """A time-domain run of the core's transient solver: the device's
+    'transient' block (Sweep page → Transient) with the overrides of
+    transient_settings, the lifetime tau (solver.tau0, s) and the die area
+    (power.area, mm²).  One terminal follows the source through the series
+    R and L (or is driven by a current source); the other contacts stay at
+    their voltages.  Writes into `out`: results.npz (File → Open results:
+    the Transient tab and its time slider), transient.csv, transient.png,
+    device.json, params.json.  Returns the params dict: settings, metrics
+    (die values: I_RM, t_rr, Q_rr, softness, with a periodic source eta and
+    the mean power over the last period), the run's statistics."""
+    log = log or (lambda *a: None)
+    d, src = load_device(spec)
+    d = copy.deepcopy(d); changes = []
+    if tau is not None:
+        sol = d.setdefault("solver", {}); old = sol.get("tau0"); sol["tau0"] = f"{float(tau):g}"
+        changes.append(f"lifetime solver.tau0: {old!r} → {sol['tau0']!r}")
+    if area is not None:
+        pw = d.setdefault("power", {}); old = pw.get("area"); pw["area"] = float(area)
+        changes.append(f"die area power.area: {old!r} → {float(area):g} mm²")
+    s, ch = transient_settings(d, **kw); changes += ch
+    t, solver, models, T, graded = unpack(d)
+    cons = t["cons"]; groups = M.con_groups(cons)
+    if not s.get("tgt"):
+        raise AgentError("no driven terminal: give --terminal (" + ", ".join(k for k, _ in groups) + ")")
+    bad = M.tr_check(s, groups)
+    if bad:
+        raise AgentError("; ".join(bad))
+    d["transient"] = s; d["run"] = "transient"
+    if changes:
+        d.setdefault("agent", {})["edits"] = list((d.get("agent") or {}).get("edits") or []) + changes
+    out = out or (_safe(d.get("name")) + "_transient")
+    os.makedirs(out, exist_ok=True)
+    if threads:
+        M.api_threads(int(threads))
+    L = (t["Lx"], t["Ly"], t["Lz"]); te = M.tr_end_time(s)
+    fast = M.tr_newton_fits(t["Nx"], t["Ny"], t["Nz"], bool(t.get("prism")))
+    log(f"transient of {d.get('name')}: {M.tr_source_text(s)}, {M.fmt_time(te)}"
+        + ("" if fast else " - a 2-D/3-D mesh: the Gummel loop, expect minutes"))
+    tic = time.time(); last = [tic]
+
+    def on_step(k, rec):
+        if time.time() - last[0] > 5.:
+            last[0] = time.time(); log(f"  t = {M.fmt_time(rec['t'])} of {M.fmt_time(te)} ({k} steps)")
+    M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+    if not M.api_resolve():
+        raise AgentError("the start (DC) state does not converge - semiagent.py diagnose DEVICE")
+    R = M.run_transient_dev(cons, s, L, d.get("power"), on_step=on_step)
+    dt = time.time() - tic
+    m = float(R["m"]); tgt = list(R["tgt"]); met = dict(R["metrics"]); st = R.get("stats") or {}
+    tt = np.asarray(R["t"], float); I = np.asarray(R["I"], float)[:, tgt].sum(axis=1) * m
+    V = np.asarray(R["V"], float)[:, tgt[0]]; Vs = np.asarray(R["Vs"], float)
+    Qp = np.asarray(R["Qp"], float) * m; Qn = np.asarray(R["Qn"], float) * m
+    tau_d = _drift_lifetime(d, t, models)
+    res_path = os.path.join(out, "results.npz")
+    note = f"semiagent transient: {M.tr_source_text(s)}"
+    try:
+        M.tr_results(res_path, d, R, note=note)
+    except Exception as e:
+        res_path = None; log(f"results file not written: {e}")
+    with open(os.path.join(out, "transient.csv"), "w", encoding="utf-8") as f:
+        die = "die" if m != 1. else "cell"
+        cols = ["t (s)", "V_source", f"V {s['tgt']} (V)", f"I {s['tgt']} (A, {die})"] \
+            + [f"I {k} (A, {die})" for k, _ in groups] + [f"Q_electrons (C, {die})", f"Q_holes (C, {die})", "BDF order"]
+        f.write(",".join(f'"{c}"' for c in cols) + "\n")
+        Ia = np.asarray(R["I"], float) * m
+        for i in range(len(tt)):
+            row = [tt[i], Vs[i], V[i], I[i]] + [float(sum(Ia[i, c] for c in idx)) for _, idx in groups] \
+                + [Qn[i], Qp[i], int(R["order"][i])]
+            f.write(",".join(f"{float(v):.9g}" for v in row) + "\n")
+    P = dict(device=d.get("name"), source=src, out=os.path.abspath(out), kind="transient", temperature_K=T,
+             models=models_text(models), changes=changes, seconds=dt, die_cells=m,
+             transient=dict(settings=s, text=M.tr_source_text(s), t_end=te, metrics=met,
+                            stats={k: v for k, v in st.items() if isinstance(v, (int, float, bool, str))},
+                            path=("coupled Newton" if fast else "Gummel loop"),
+                            lifetime=None if tau_d is None else dict(tau_n=tau_d[0], tau_p=tau_d[1], region=tau_d[2],
+                                                                     material=tau_d[3], doping=tau_d[4])),
+             files=dict(results=res_path and os.path.abspath(res_path),
+                        csv=os.path.abspath(os.path.join(out, "transient.csv"))))
+    if plot:
+        try:
+            pp = os.path.join(out, "transient.png")
+            _plot_transient(pp, tt, Vs, V, I, Qn, Qp, met, s, d.get("name"), m)
+            P["files"]["plot"] = os.path.abspath(pp)
+        except Exception as e:
+            P["plot_error"] = str(e)
+    save_device(d, os.path.join(out, "device.json"))
+    with open(os.path.join(out, "params.json"), "w", encoding="utf-8") as f:
+        json.dump(M._jsonable(P), f, indent=1, ensure_ascii=False)
+    return P
+
+
+def transient_text(P):
+    tr = P["transient"]; m = tr["metrics"]; st = tr["stats"]
+    out = [f"{P['device']}: {tr['text']} for {M.fmt_time(tr['t_end'])}",
+           f"  {st.get('steps', '?')} steps ({st.get('rejected', 0)} rejected), {tr['path']}, {P['seconds']:.1f} s"
+           + ("" if m.get("done", True) else "  ⚠ stopped before the end"),
+           "  " + M.tr_summary(m)]
+    if m.get("IF") is not None:
+        out.append(f"  forward current before the turn-off {m['IF']:.4g} A" + (f", di/dt {m['didt'] / 1e6:.3g} A/µs"
+                                                                               if m.get("didt") else ""))
+    if m.get("no_recovery"):
+        out.append("  no reverse recovery to time: the reverse current stays below 0.5 % of the forward peak")
+    for c in P.get("changes") or []:
+        out.append(f"  set {c}")
+    out.append(f"  files in {P['out']}")
+    return "\n".join(out)
+
+
+def _plot_transient(path, tt, Vs, V, I, Qn, Qp, met, s, title, m):
+    import matplotlib
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    sc, unit = 1., "s"
+    for f_, u_ in ((1e3, "ms"), (1e6, "µs"), (1e9, "ns")):
+        if tt[-1] * f_ < 2000:
+            sc, unit = f_, u_
+            if tt[-1] * f_ >= 1:
+                break
+    with matplotlib.style.context("default"):
+        fig = Figure(figsize=(10, 7.2), dpi=110); FigureCanvasAgg(fig)
+        axv, axi, axq = fig.subplots(3, 1, sharex=True)
+        for ax in (axv, axi, axq):
+            for sp in ("top", "right"):
+                ax.spines[sp].set_visible(False)
+            ax.grid(True, color=GRID, lw=0.6); ax.tick_params(labelsize=8, colors=INK2)
+        die = "die" if m != 1. else "cell"
+        lab = "source current (A)" if s["circ"]["kind"] == "I" else "source (V)"
+        if s["circ"]["kind"] == "I":
+            axv.plot(tt * sc, V, color=PLOT_COLORS[0], lw=1.8, label=f"V({s['tgt']})")
+        else:
+            axv.plot(tt * sc, Vs, color=PLOT_COLORS[2], lw=1.2, ls="--", label=lab)
+            axv.plot(tt * sc, V, color=PLOT_COLORS[0], lw=1.8, label=f"V({s['tgt']})")
+        axv.set_ylabel("V (V)", fontsize=9); axv.legend(fontsize=7, frameon=False)
+        axv.set_title("voltages", loc="left", fontsize=10)
+        axi.plot(tt * sc, I, color=PLOT_COLORS[1], lw=1.8)
+        axi.axhline(0, color=INK2, lw=0.6)
+        if met.get("IRM") is not None and met.get("t0") is not None:
+            t0, ta = met["t0"], met.get("ta", 0.)
+            axi.plot([(t0 + ta) * sc], [met["IRM"]], "o", color=PLOT_COLORS[3], ms=5)
+            txt = M.tr_summary({k: met[k] for k in ("IRM", "trr", "Qrr", "S") if k in met})
+            axi.annotate(txt, ((t0 + ta) * sc, met["IRM"]), xytext=(8, -4), textcoords="offset points", fontsize=8)
+            if met.get("trr"):
+                axi.axvspan(t0 * sc, (t0 + met["trr"]) * sc, color=PLOT_COLORS[3], alpha=0.08, lw=0)
+        axi.set_ylabel(f"I({s['tgt']}) (A, {die})", fontsize=9)
+        axi.set_title("current into the driven terminal" + (f" - η = {met['eta']:.3f} over the last period"
+                                                             if "eta" in met else ""), loc="left", fontsize=10)
+        axq.plot(tt * sc, (Qp - Qp.min()) * 1e6, color=PLOT_COLORS[4 % len(PLOT_COLORS)], lw=1.6, label="holes")
+        axq.plot(tt * sc, (Qn - Qn.min()) * 1e6, color=PLOT_COLORS[5 % len(PLOT_COLORS)], lw=1.2, ls="--", label="electrons")
+        axq.set_ylabel(f"stored charge (µC, {die})", fontsize=9); axq.set_xlabel(f"t ({unit})", fontsize=9)
+        axq.legend(fontsize=7, frameon=False)
+        axq.set_title("charge stored in the device (above its lowest value in the run)", loc="left", fontsize=10)
+        fig.suptitle(f"{title} - {M.tr_source_text(s)}", x=0.01, ha="left", fontsize=11)
+        fig.savefig(path, facecolor="white", bbox_inches="tight")
+
+
+def _erfinv(y):
+    """Inverse error function (Newton on math.erf), |y| < 1."""
+    y = min(max(float(y), -1 + 1e-15), 1 - 1e-15)
+    x = 0.
+    a = 0.147; ln = math.log(1 - y * y); tt = 2 / (math.pi * a) + ln / 2
+    x = math.copysign(math.sqrt(math.sqrt(tt * tt - ln / a) - tt), y)
+    for _ in range(4):
+        x -= (math.erf(x) - y) / (2 / math.sqrt(math.pi) * math.exp(-x * x))
+    return x
+
+
+def kingston_ts(IF, IR, tau):
+    """Storage time of a diode switched abruptly from I_F to a reverse
+    current I_R (Kingston 1954): erf(sqrt(t_s/tau)) = I_F/(I_F + I_R)."""
+    if not (IF > 0 and IR > 0 and tau > 0):
+        return None
+    return tau * _erfinv(IF / (IF + IR)) ** 2
+
+
+def _assess_transient(R, P, d, t, models):
+    """assess() for a transient run (semiagent.py transient)."""
+    tr = P["transient"]; m = tr.get("metrics") or {}; st = tr.get("stats") or {}; s = tr.get("settings") or {}
+    w = s.get("wave") or {}; c = s.get("circ") or {}
+    R.facts.update(source=tr.get("text"), end_time=M.fmt_time(tr.get("t_end", 0.)), die_cells=P.get("die_cells"))
+    if m.get("done", True):
+        R.add("ok", "run.transient", f"Ran to {M.fmt_time(tr.get('t_end', 0.))} in {st.get('steps', '?')} steps "
+              f"({st.get('rejected', 0)} rejected; {tr.get('path')}), {P.get('seconds', 0):.1f} s; every step within "
+              f"the local error {s.get('rtol', 1e-3):g}.")
+    else:
+        R.add("error", "run.transient", "The run stopped before its end time (step failures or the step limit): the "
+              "numbers below cover only the part computed.", "A looser accuracy (--rtol 1e-2) or a finer mesh; "
+              "semiagent.py diagnose for the DC start.")
+    lt = tr.get("lifetime")
+    if not lt:
+        return
+    tauHL = lt["tau_n"] + lt["tau_p"]                   # high-injection (ambipolar) SRH lifetime
+    R.facts.update(lifetime=f"τn {M.fmt_time(lt['tau_n'])}, τp {M.fmt_time(lt['tau_p'])} in {lt['region']} "
+                   f"({lt['material']}, {lt['doping']:.3g} cm⁻³); high injection τ_HL = τn + τp = {M.fmt_time(tauHL)}")
+    IF = m.get("IF") or m.get("Imax")
+    if m.get("IRM") is not None and IF and IF > 0:
+        IRM, Qrr = abs(m["IRM"]), m.get("Qrr")
+        a = abs(m.get("didt") or 0.)
+        QsF, Qs0 = m.get("QsF"), m.get("Qs0")
+        ton = m.get("ton")
+        if QsF and ton is not None and ton < 3 * tauHL:
+            R.add("info", "physics.storage", f"Stored plasma before the turn-off {QsF * 1e6:.3g} µC at I_F = {IF:.3g} A, "
+                  f"after {M.fmt_time(ton)} of forward conduction - shorter than τ_HL = {M.fmt_time(tauHL)}: the plasma "
+                  "has no time to reach its steady state (τ_HL·I_F); it is built from the charge that flowed in since the "
+                  "switch-on.")
+        elif QsF:                                        # the plasma the run itself stored, steady state
+            te = QsF / IF
+            if te < 0.7 * tauHL:
+                R.add("info", "physics.storage", f"Stored plasma before the turn-off {QsF * 1e6:.3g} µC at I_F = {IF:.3g} A: "
+                      f"an effective lifetime Q_F/I_F = {M.fmt_time(te)} against τ_HL = {M.fmt_time(tauHL)} in the drift "
+                      "region - part of the forward current recombines in the heavily doped end regions (emitter "
+                      "recombination; band-gap narrowing and the short lifetime there), which caps the plasma at high "
+                      "current density.")
+            else:
+                R.add("ok", "physics.storage", f"Stored plasma before the turn-off {QsF * 1e6:.3g} µC = I_F·τ_eff with "
+                      f"τ_eff = {M.fmt_time(te)} (charge control: τ_HL = {M.fmt_time(tauHL)} in the drift region).")
+        if Qrr is not None and Qs0:
+            r = Qrr / Qs0
+            if r <= 1.05:
+                R.add("ok", "physics.qrr_charge", f"Q_rr = {Qrr * 1e6:.3g} µC is {r * 100:.0f} % of the plasma still "
+                      f"stored at the zero crossing ({Qs0 * 1e6:.3g} µC): the rest recombines (τ_HL) or is swept out by "
+                      "the growing depletion region after the timing window - the slower the reverse voltage builds up, "
+                      "the more recombines.")
+            else:
+                R.add("warn", "physics.qrr_charge", f"Q_rr = {Qrr * 1e6:.3g} µC exceeds the plasma stored at the zero "
+                      f"crossing ({Qs0 * 1e6:.3g} µC) by {(r - 1) * 100:.0f} %: more charge comes back than was stored - "
+                      "capacitive (displacement) current inside the window (a fast dV/dt across the junction "
+                      "capacitance) is counted in Q_rr.")
+        if a > 0 and m.get("ta"):
+            r = IRM / (a * m["ta"])
+            R.add("ok" if 0.7 <= r <= 1.3 else "info", "physics.ta", f"t_a = {M.fmt_time(m['ta'])}: the current keeps "
+                  f"falling at the circuit's di/dt until the junction recovers, so I_RM ≈ di/dt · t_a = "
+                  f"{a * m['ta']:.3g} A (simulated {IRM:.3g} A, ratio {r:.2f})." + ("" if 0.7 <= r <= 1.3 else
+                  "  The circuit (R, L) slows the current before the peak - the recovery is not di/dt-controlled."))
+        if Qrr is not None and m.get("trr"):
+            tri = 0.5 * IRM * m["trr"]
+            R.add("info", "physics.triangle", f"Triangle estimate ½·I_RM·t_rr = {tri * 1e6:.3g} µC against Q_rr = "
+                  f"{Qrr * 1e6:.3g} µC (ratio {Qrr / tri:.2f}; a long soft tail gives > 1).")
+        rise = float(w.get("tr", 0.) or 0.)
+        if w.get("kind") in ("step", "square", "pulse") and c.get("kind") in ("RL", "V") and rise < 0.05 * tauHL \
+                and float(c.get("L", 0.) or 0.) == 0. and m.get("ta"):
+            ts = kingston_ts(IF, IRM, tauHL)
+            r = m["ta"] / ts if ts else float("nan")
+            R.add("ok" if 0.5 <= r <= 2. else "info", "physics.kingston", f"Kingston (abrupt switch-off, "
+                  f"erf√(t_s/τ) = I_F/(I_F+I_R)): t_s = {M.fmt_time(ts)} with τ = τ_HL, I_F = {IF:.3g} A, I_R = "
+                  f"{IRM:.3g} A; simulated storage phase t_a = {M.fmt_time(m['ta'])} (ratio {r:.2f}).  The model "
+                  "ignores the junction capacitance, the plasma's shape and Auger recombination - agreement within "
+                  "a factor of two is what to expect.")
+        sv = m.get("S")
+        if sv is not None and sv == sv:
+            kind = "snappy (abrupt current stop: voltage overshoot and ringing with stray inductance)" if sv < 0.5 else \
+                ("moderate" if sv < 1. else "soft")
+            R.add("info", "physics.softness", f"Softness S = t_b/t_a = {sv:.2f}: {kind}.")
+        if m.get("trr"):
+            R.add("info", "typical.trr", f"t_rr = {M.fmt_time(m['trr'])} (at {IF:.3g} A"
+                  + (f", {a / 1e6:.3g} A/µs" if a else "") + ").  Datasheet classes of silicon power diodes: standard "
+                  "rectifiers microseconds, fast recovery ~100-500 ns, ultrafast ~25-100 ns (lifetime killed by Pt or Au "
+                  "or irradiation); Schottky and SiC Schottky diodes have no stored minority charge.  t_rr depends on the "
+                  "test (I_F, di/dt, V_R, temperature): compare like with like.")
+    elif m.get("no_recovery"):
+        R.add("ok", "physics.recovery", "No reverse recovery worth timing: the reverse current stays below 0.5 % of the "
+              "forward peak - the stored charge is gone (recombined) before the reverse voltage comes.")
+    T = M.wave_period(w)
+    if T and "eta" in m:
+        half = T / 2; r = half / tauHL; eta = m["eta"]
+        if eta >= 0.98:
+            R.add("ok", "physics.rectifier", f"η = {eta:.3f}: rectifies.  Half period {M.fmt_time(half)} = {r:.3g} τ_HL: "
+                  "the stored plasma is a small part of each half-wave's charge.")
+        else:
+            R.add("warn" if eta < 0.9 else "info", "physics.rectifier", f"η = {eta:.3f}: the reverse half-wave carries "
+                  f"{(1 - eta) / (1 + eta) * 100:.0f} % of the forward charge back.  Half period {M.fmt_time(half)} = "
+                  f"{r:.3g} τ_HL ({M.fmt_time(tauHL)}): the plasma stored in each forward half-wave has no time to "
+                  "recombine, so it flows back - the diode conducts backwards for much of the reverse half-wave until "
+                  "the plasma is swept out: the frequency is too high for this lifetime.",
+                  "A fast-recovery diode: shorter lifetime (--tau / solver.tau0, e.g. 1e-7: platinum, gold or "
+                  "electron irradiation - at the cost of a higher forward voltage), or a Schottky / SiC Schottky diode "
+                  "(no stored minority charge).")
+        if m.get("P") is not None:
+            R.add("info", "physics.power", f"Mean power dissipated in the device over the last period: {m['P']:.4g} W "
+                  f"({m.get('E', 0) * 1e6:.3g} µJ per period); recovery losses grow with the frequency.")
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -3705,6 +4107,25 @@ def main(argv=None):
     s = sub.add_parser("grid-run", help="solve the missing cells of a comparison grid")
     s.add_argument("file"); s.add_argument("--force", action="store_true"); s.add_argument("--threads", type=int)
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("transient", help="time-domain run (the core's transient solver): reverse recovery, "
+                                         "switching, rectification vs frequency")
+    s.add_argument("device")
+    s.add_argument("--terminal", help="the driven terminal or net (default: the device's transient block)")
+    s.add_argument("--shape", choices=[k for k, _ in M.TR_WAVES])
+    s.add_argument("--low", type=float, help="low level / value before a step (V; A for a current source)")
+    s.add_argument("--high", type=float, help="high level / value after a step")
+    s.add_argument("--freq", type=float); s.add_argument("--duty", type=float, help="fraction or %%")
+    s.add_argument("--rise", type=float); s.add_argument("--fall", type=float)
+    s.add_argument("--delay", type=float); s.add_argument("--width", type=float)
+    s.add_argument("--pwl", help="'t,v; t,v; ...' (s, V)")
+    s.add_argument("--circuit", help="RL (source + series R, L; default), V (no R), I (current source)")
+    s.add_argument("--R", type=float, help="series resistance (Ω, die)"); s.add_argument("--L", type=float, help="series inductance (H, die)")
+    s.add_argument("--periods", type=float); s.add_argument("--t-end", type=float, dest="t_end")
+    s.add_argument("--rtol", type=float, help="local error per step (default 1e-3)")
+    s.add_argument("--tau", type=float, help="SRH lifetime of every semiconductor (s; solver.tau0)")
+    s.add_argument("--area", type=float, help="die area (mm²): currents, R and L are die values")
+    s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
+    s.add_argument("--json", action="store_true"); s.add_argument("--assess", action="store_true")
     s = sub.add_parser("waveform", help="EXPERIMENTAL quasi-static response to V(t) on one terminal")
     s.add_argument("device"); s.add_argument("--terminal", required=True)
     s.add_argument("--shape", default="sine", choices=["sine", "square", "pulse", "triangle", "pwl"])
@@ -3796,6 +4217,15 @@ def main(argv=None):
             tab = run_grid(args.file, args.threads, args.force, log=say)
             rr = Report(tab["title"], "grid"); rr.table("cells", tab["header"], tab["rows"])
             _emit(tab, args.json, rr.text() + f"\nresults in {tab['folder']}")
+        elif args.cmd == "transient":
+            P = transient(args.device, args.out, args.threads, plot=not args.no_plot, log=say, tau=args.tau, area=args.area,
+                          terminal=args.terminal, shape=args.shape, low=args.low, high=args.high, freq=args.freq,
+                          duty=args.duty, rise=args.rise, fall=args.fall, delay=args.delay, width=args.width, pwl=args.pwl,
+                          circuit=args.circuit, R=args.R, L=args.L, periods=args.periods, t_end=args.t_end, rtol=args.rtol)
+            txt = transient_text(P)
+            if args.assess:
+                Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n\n" + Ra.text(show_ok=True)
+            _emit(P, args.json, txt)
         elif args.cmd == "waveform":
             r = waveform(args.device, args.terminal, args.shape, args.offset, args.amplitude, args.freq, args.cycles,
                          args.points, args.phase, args.duty, args.rise, args.pwl, args.tend, args.out, args.threads, log=say)

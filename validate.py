@@ -6,7 +6,7 @@ Every section builds a device directly on the C core, solves it and compares
 the result with closed-form semiconductor theory.  Each check prints PASS or
 FAIL with the tolerance used; the script exits non-zero if anything fails.
 
-    python3 validate.py                 # sections 1-8, 10-25 (about 14 minutes on 2 cores)
+    python3 validate.py                 # sections 1-8, 10-26 (about 15 minutes on 2 cores)
     python3 validate.py --only 3,10     # selected sections
     python3 validate.py --templates     # + section 9: every GUI template solves
 
@@ -1868,20 +1868,131 @@ def s25_comparison_grid():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def s26_transient():
+    print("26. Transient (time domain): steady state, Kirchhoff, charge, BDF order, Kingston storage time, rectifier")
+    from math import erf
+
+    def erfinv(y):
+        a = 0.147; ln = math.log(1 - y * y); tt = 2 / (math.pi * a) + ln / 2
+        x = math.copysign(math.sqrt(math.sqrt(tt * tt - ln / a) - tt), y)
+        for _ in range(5):
+            x -= (erf(x) - y) / (2 / math.sqrt(math.pi) * math.exp(-x * x))
+        return x
+
+    def pn_long(Wn, tau, Ny, Nd=1e16):
+        """1-D Si p+ (2 um, 1e19) n (Wn nm) diode, 1 mm^2 die."""
+        Lx = Lz = 1000.; Ly = 2000. + Wn
+        regs = [M.Reg("Si", 0, 0, 0, Lx, Ly, Lz, "n", Nd, "n base"), M.Reg("Si", 0, 0, 0, Lx, 2000., Lz, "p", 1e19, "p+")]
+        cons = [M.con_full(2, 0, 0., "Anode"), M.con_full(3, 0, 0., "Cathode")]
+        return dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=2, Ny=Ny, Nz=2, regs=regs, cons=cons, cut="Y", dense_x=[], dense_y=[2000.],
+                    dense_z=[], tau0=tau, power=dict(area=1.))
+    plain = M.M_DEFAULT & ~(M.M_BGN | M.M_TAU)          # textbook diode: no band-gap narrowing, one lifetime
+    # 1. a constant source: the time terms vanish, the DC state stays
+    t = pn_long(600000., 1e-5, 200); M.setup_device(t, models=plain)
+    M.api_setV(0, 0.6); M.api_resolve(); Idc = M.api_conI(0)
+    R = M.run_transient(t["cons"], [0], dict(kind="dc", v1=0.6), dict(kind="V"), 1e-5, rtol=1e-3, nsnap=0)
+    dev = float(np.max(np.abs(np.asarray(R["I"])[:, 0] / Idc - 1.)))
+    check(26, "a constant source keeps the DC current (the storage terms vanish in steady state)", dev, 0., 1e-6, "abs",
+          f"({R['stats']['steps']} steps)")
+    # 2. the reverse-recovery template: Kirchhoff on each contact's own flux (+ displacement current), its numbers
+    nm = "Transient: Si PiN reverse recovery (t_rr)"
+    dv = M.template_device_json(nm, M.TEMPLATES[nm]())
+    tt_, solver, mdl, T, graded = M.device_from_json(dv); s = M.tr_settings(dv["transient"])
+    M.setup_device(tt_, solver=solver, models=mdl, T=T, graded=graded); M.api_resolve()
+    ks = []
+
+    def on_step(k, r):
+        ks.append((abs(M.api_conIraw(0) + M.api_conIraw(1)), max(abs(M.api_conIraw(0)), abs(M.api_conIraw(1)))))
+    R = M.run_transient_dev(tt_["cons"], s, (tt_["Lx"], tt_["Ly"], tt_["Lz"]), dv.get("power"), on_step=on_step)
+    ks = np.asarray(ks); kr = ks[:, 0] / ks[:, 1].max()
+    check(26, "Kirchhoff: anode + cathode, each its own flux with dQ/dt (no substitution), worst step", float(kr.max()),
+          0., 1e-5, "abs", f"(median {np.median(kr):.1e} of the peak current; the worst is the Newton tolerance)")
+    mt = R["metrics"]
+    check(26, "reverse-recovery template: I_RM (A, die)", mt.get("IRM", 0.), -13., -8.5, "range")
+    check(26, "reverse-recovery template: t_rr (ns)", mt.get("trr", 0.) * 1e9, 450., 800., "range")
+    check(26, "reverse-recovery template: Q_rr within the plasma stored at the zero crossing",
+          mt.get("Qrr", 1.) / mt.get("Qs0", 1e-30), 0.2, 1.0, "range")
+    # 3. a reverse ramp charges the junction capacitance: the charge through the anode (integrated as the
+    #    steps are: BDF1 / variable-step BDF2) is the hole charge the depletion edge gives up
+    t = M._tr_pin(1e-6); M.setup_device(t); M.api_resolve()
+    R = M.run_transient_dev(t["cons"], M.tr_settings(dict(tgt="Anode", wave=dict(kind="step", v0=0., v1=-50., td=1e-8, tr=2e-7),
+                                                         circ=dict(kind="RL", R=100., L=0.), t_end=2e-6, rtol=1e-4)),
+                            (t["Lx"], t["Ly"], t["Lz"]), t.get("power"), nsnap=0)
+    tt = np.asarray(R["t"]); I = np.asarray(R["I"])[:, 0]; Qp = np.asarray(R["Qp"]); od = np.asarray(R["order"]).astype(int)
+    Qi = [0.]
+    for k in range(1, len(tt)):
+        h = tt[k] - tt[k - 1]
+        if od[k] >= 2 and k >= 2:
+            w = h / (tt[k - 1] - tt[k - 2]); a0, a1, a2 = (1 + 2 * w) / (1 + w), -(1 + w), w * w / (1 + w)
+            Qi.append((h * I[k] - a1 * Qi[k - 1] - a2 * Qi[k - 2]) / a0)
+        else:
+            Qi.append(Qi[k - 1] + h * I[k])
+    dQ = Qp[-1] - Qp[0]
+    check(26, "reverse ramp: the charge through the anode is the hole charge the junction gives up (per cell)", Qi[-1], dQ,
+          1e-3, "rel")
+    m = float(R["m"])
+    check(26, "reverse ramp: the RC transient ends at the source voltage", float(R["V"][-1][0]), -50., 1e-3, "abs",
+          f"(C_j charge {abs(dQ) * m * 1e9:.3g} nC on the die)")
+    # 4. order of accuracy: fixed steps on a sine (current away from the backward-Euler start)
+    t = pn_long(600000., 1e-5, 200); Tp = 1e-5; w = dict(kind="sine", v0=0.45, v1=0.6, f=1. / Tp, td=0.)
+
+    def run(n, order):
+        M.setup_device(t, models=plain); M.api_resolve()
+        R = M.run_transient(t["cons"], [0], w, dict(kind="V"), Tp, rtol=1e6, dt_max=Tp / n, dt_first=Tp / n, nsnap=0,
+                            order=order)
+        return np.asarray(R["t"]), np.asarray(R["I"])[:, 0]
+    tr, Ir = run(1600, 2)
+    for order in (1, 2):
+        e = []
+        for n in (50, 100, 200):
+            tt, I = run(n, order); mk = tt > 0.1 * Tp
+            e.append(float(np.max(np.abs(I - np.interp(tt, tr, Ir))[mk]) / np.max(np.abs(Ir))))
+        p = math.log2(e[1] / e[2])
+        check(26, f"{'BDF2' if order == 2 else 'backward Euler'}: observed order of accuracy", p, float(order), 0.25, "abs",
+              f"(errors {e[0]:.2e}, {e[1]:.2e}, {e[2]:.2e} at 50, 100, 200 steps a period)")
+    # 5. Kingston's storage time: a long-base p+n diode (tau 100 us, base 2 mm ~ 6 L_p), low injection, abrupt switch
+    t = pn_long(2000000., 1e-4, 400)
+    for ratio in (0.3, 1., 3.):
+        M.setup_device(t, models=plain); M.api_resolve()
+        IF = 3e-4; IR = ratio * IF; VF = 0.55; VR = 20.; Rs = (VR + VF) / IR; td = 2e-6
+        s = M.tr_settings(dict(tgt="Anode", wave=dict(kind="step", v0=VF + IF * Rs, v1=-VR, td=td, tr=1e-10),
+                               circ=dict(kind="RL", R=Rs, L=0.), t_end=td + 1.2e-4, rtol=1e-4))
+        R = M.run_transient_dev(t["cons"], s, (t["Lx"], t["Ly"], t["Lz"]), t.get("power"), nsnap=0)
+        tt = np.asarray(R["t"]); I = np.asarray(R["I"])[:, 0] * R["m"]; V = np.asarray(R["V"])[:, 0]
+        tc = M.tr_cross(tt, V, 0., after=td); k0 = int(np.searchsorted(tt, td))
+        IF_ = I[k0 - 1]; IR_ = -float(np.mean(I[(tt > 1.01 * td) & (tt < tc)]))
+        tk = 1e-4 * erfinv(IF_ / (IF_ + IR_)) ** 2
+        check(26, f"Kingston storage time, I_R/I_F = {IR_ / IF_:.2f} (erf√(t_s/τ) = I_F/(I_F+I_R))", tc - td, tk, 0.05,
+              "rel", f"(t_s {(tc - td) * 1e6:.2f} µs)")
+    # 6. the PiN rectifier (tau 1 us): rectifies at 1 kHz, loses it as the half period nears the lifetime
+    nm = "Transient: Si PiN rectifier vs frequency"
+    dv = M.template_device_json(nm, M.TEMPLATES[nm]())
+    tt_, solver, mdl, T, graded = M.device_from_json(dv); eta = []
+    for f in (1e3, 1e5, 1e6):
+        s = M.tr_settings(dv["transient"]); s["wave"]["f"] = f; s["periods"] = 2.
+        M.setup_device(tt_, solver=solver, models=mdl, T=T, graded=graded); M.api_resolve()
+        R = M.run_transient_dev(tt_["cons"], s, (tt_["Lx"], tt_["Ly"], tt_["Lz"]), dv.get("power"), nsnap=0)
+        eta.append(R["metrics"].get("eta", float("nan")))
+    check(26, "PiN rectifier at 1 kHz: η", eta[0], 0.995, 1.0, "range")
+    check(26, "η falls with frequency: 1 kHz > 100 kHz > 1 MHz", float(eta[0] > eta[1] > eta[2]), 1., 0., "abs",
+          f"(η = {eta[0]:.3f}, {eta[1]:.3f}, {eta[2]:.3f})")
+    check(26, "at 1 MHz (half period 0.25 τ_HL: the plasma cannot recombine) η", eta[2], 0., 0.5, "range")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
             15: s15_defects, 16: s16_amr_predictor, 17: s17_avalanche_bjt,
             18: s18_parameters_analysis, 19: s19_mosfet_analysis, 20: s20_sic_anisotropy,
             21: s21_sic_channel, 22: s22_incomplete_ionisation, 23: s23_doping_profiles,
-            24: s24_results_short_channel, 25: s25_comparison_grid}
+            24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", default="", help="comma-separated section numbers")
     ap.add_argument("--templates", action="store_true", help="also run section 9 (all GUI templates)")
     a = ap.parse_args()
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26] + ([9] if a.templates else [])
     T0 = time.time()
     for s in sel:
         t = time.time(); SECTIONS[s](); print(f"   ({time.time()-t:.1f} s)\n")

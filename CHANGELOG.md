@@ -1,7 +1,64 @@
 # Changelog
 
-## Unreleased - agent toolkit, physics check before a run, experimental time-varying input
+## 0.2.7 (2026-12-01) - transient (time-domain) simulation; agent toolkit; physics check before a run
 
+- Transient simulation: Sweep page → `Transient` solves a device in time.
+  One terminal (a contact or a net) follows a source - sine, square wave,
+  pulse, step, triangle, constant or piecewise linear - through a series R
+  and L, directly, or as a current source; the other contacts keep their
+  voltages. The core integrates both continuity equations with their time
+  derivatives and the displacement current at the contacts: backward Euler
+  after every corner of the source, then variable-step BDF2, the step set by
+  the local truncation error (Milne's estimate, `Accuracy`), steps landing
+  on the source's corners; the run starts from the DC point (with R or L,
+  the circuit's own). A device one cell across in two directions is solved
+  by a coupled Newton method on potential and both densities with the
+  circuit equation bordered into the same banded system (seconds); 2-D and
+  3-D meshes by the Gummel loop (minutes). With Power device → Active area
+  the cell is scaled to the die (currents, R and L are die values).
+- Transient tab: source and terminal voltages, the current into the driven
+  terminal, the charge stored in the device and the carriers along it; a
+  time slider puts any of 60 stored moments into every other tab (`Show in
+  all tabs`), GIF… animates the run, File → Save results keeps it. The
+  numbers: reverse recovery of the last turn-off (I_RM, t_rr by IEC
+  60747-2 - the line through 90 % and 25 % of I_RM - Q_rr, softness
+  t_b/t_a) and, for a periodic source over the last period, the
+  rectification η = (Q_f − Q_r)/(Q_f + Q_r) and the mean power. Device
+  files carry the transient settings (`run`, `transient`).
+- Templates `Transient: Si PiN rectifier vs frequency` (600 V, 10 mm²,
+  τ = 1 µs, ±100 V sine through 10 Ω: at 100 kHz η = 0.895, I_RM −3.2 A)
+  and `Transient: Si PiN reverse recovery (t_rr)` (10 A, then −52 A/µs to
+  −300 V: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC, softness 1.8).
+- Compare devices runs cells in Transient mode (maps at moments of the last
+  period, I(t) over it, columns η, I_RM, t_rr, Q_rr), `Fill a row / column`
+  varies the source frequency and the lifetime τ0, and a new example comes
+  computed: `PiN rectifier: frequency × lifetime` - at 1 kHz all rectify, at
+  1 MHz η falls to 0.78 / 0.27 / 0.10 for τ = 100 ns / 1 µs / 10 µs: the
+  diode cannot block while the plasma stored in the forward half-wave is
+  swept out. Help topic `Transient`.
+- The short-channel grid is one of the Compare devices examples (Analysis →
+  Short-channel effects opens it there): the comparison views - maps of any
+  quantity on one colour scale, the transfer curves, all nine in one plot -
+  next to its own three (depletion & potential, barrier along the channel,
+  transfer curves with the verdicts); the separate window is gone. The
+  comparison table shows only the columns some cell fills; the status line
+  wraps.
+- The `PN Diode` template starts at 0.6 V forward (current flows when it
+  opens).
+- validate.py section 26 (15 checks, 20 s): a constant source keeps the DC
+  state (to 2e-8), Kirchhoff on each contact's own flux with the
+  displacement current, the charge through the anode during a reverse ramp
+  equals the hole charge the junction gives up (1e-4), observed order of
+  accuracy 1.0 (backward Euler) and 2.0 (BDF2), Kingston's storage time of
+  a long-base diode for I_R/I_F = 0.3, 1, 3 (within 3 %), the rectifier's η
+  against frequency, the reverse-recovery template.
+- `semiagent.py transient` runs a device's transient (or one given on the
+  command line: `--shape sine --freq 1e6 --R 10 --tau 1e-7`) into a results
+  file, CSV, plot and its numbers; `assess` judges it (Q_rr against the
+  plasma stored at the zero crossing, I_RM against di/dt·t_a, Kingston's
+  storage time for an abrupt switch, the half period against the lifetime,
+  typical t_rr of diode classes); `derive` edits the transient settings
+  (`transient.wave.f=1e6`), `grid` runs time-domain cells.
 - `semiagent.py`: the program without its window, for an AI assistant or a
   terminal (every command has `--json`; reference in docs/AGENT.md).
   `templates`, `show`, `families` and `new` (complete devices from a few
@@ -12,7 +69,7 @@
   (bias point and sweep → results file, CSV, plot, extracted numbers),
   `assess`, `diagnose`, `grid` / `grid-run` (comparison grids for Analysis →
   Compare devices, `--auto-bv` sweeps each cell past its breakdown voltage)
-  and `waveform`.
+  and `waveform` (quasi-static).
 - Analysis → Check the device's physics…: before a run, from the device
   alone - doping islands and what touches them, the depletion of every
   junction at the voltages the bias point and the sweep apply, punch-through,
@@ -20,7 +77,7 @@
   integral with the core's coefficients) against those voltages and the
   impact-ionisation switch, MOS V_FB, V_th, oxide field and natural length,
   metal contacts that would rectify, floating regions, mesh lines across each
-  depletion layer, the sweep's range and steps. On the 65 templates it finds
+  depletion layer, the sweep's range and steps. On the 67 templates it finds
   no errors.
 - `assess` compares a run with theory for that device: diode ideality and J₀
   (Shockley, short/long diode with the core's lifetimes and band-gap
@@ -29,21 +86,24 @@
   subthreshold swing, V_th and field-effect mobility of a MOSFET (NMOS: SS
   81 vs 80.5 mV/dec, V_th 0.457 vs 0.450 V), β, f_T and the Kirk current of a
   BJT, C_max against C_ox.
-- `waveform` (experimental): a sine, square, pulse, triangle or
-  piecewise-linear voltage on one terminal, solved as a sequence of steady
-  states with I(t) = I_DC(V(t)) + dQ/dt from the terminal charges; harmonics,
-  phase, energy per cycle and the frequency up to which this quasi-static
-  picture holds for the device. Not a transient simulation (no reverse
-  recovery, no transit-time delay) - a step towards one.
+- `waveform`: a sine, square, pulse, triangle or piecewise-linear voltage on
+  one terminal, solved as a sequence of steady states with
+  I(t) = I_DC(V(t)) + dQ/dt from the terminal charges; harmonics, phase,
+  energy per cycle and the frequency up to which this quasi-static picture
+  holds for the device (`transient` is the full time-domain solution).
 - Device files can carry a description (`desc`), shown on the Device page
   and kept when saved.
 - For Claude: an agent (`.claude/agents/semisim-device-engineer.md`) and a
   skill (`.claude/skills/semisim-device-design`) with the workflow, the file
   format, physics rules and debugging advice. Help topic `Agent toolkit`.
-- `tests/test_agent.py` (about a minute; also in CI): the toolkit's material
-  table against the core, the breakdown calculator against the bundled
-  comparison results, the check on every template, every family (check, run,
-  assess), derive, results files, grids, the waveform and the command line.
+- `tests/test_agent.py` (about a minute and a half; also in CI): the
+  toolkit's material table against the core, the breakdown calculator
+  against the bundled comparison results, the check on every template, every
+  family (check, run, assess), derive, results files, grids, the waveform,
+  the transient (reverse recovery, the circuit equation, rectification
+  against frequency) and the command line. The GUI smoke test runs the
+  short-channel grid in Compare devices, a transient (slider, every tab,
+  GIF, results file) and the rectifier example.
 
 ## 0.2.6 (2026-11-29) - short-channel effects grid; comparison grids of your own; results files; themes and plot colours
 

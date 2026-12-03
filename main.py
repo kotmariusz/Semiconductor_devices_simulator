@@ -725,6 +725,26 @@ def check_device_json(d):
         for k,what,hi in (("area","active area (mm²)",1e5),("rsp","series resistance outside (mΩ·cm²)",1e6),
                           ("rpkg","package resistance (mΩ)",1e6)):
             if k in pw: num(pw[k],what,0.,hi)
+    tr=d.get("transient")
+    if tr is not None:                       # time-domain settings (v0.2.7)
+        if not isinstance(tr,dict): raise ValueError("'transient' must be an object")
+        w=tr.get("wave") or {}; c=tr.get("circ") or {}
+        if not isinstance(w,dict) or not isinstance(c,dict): raise ValueError("transient: 'wave' and 'circ' must be objects")
+        if w.get("kind","sine") not in [a for a,_ in TR_WAVES]: raise ValueError(f"transient: unknown waveform {w.get('kind')!r}")
+        if c.get("kind","RL") not in [a for a,_ in TR_CIRCUITS]: raise ValueError(f"transient: unknown circuit {c.get('kind')!r}")
+        for k in ("v0","v1"):
+            if k in w: num(w[k],f"transient {k}",-1e6,1e6)
+        for k in ("f","duty","tr","tf","td","tw"):
+            if k in w: num(w[k],f"transient {k}",0.,1e12)
+        for k in ("R","L"):
+            if k in c: num(c[k],f"transient {k}",0.,1e12)
+        for k in ("periods","t_end","dtmax"):
+            if k in tr: num(tr[k],f"transient {k}",0.,1e6)
+        if "rtol" in tr: num(tr["rtol"],"transient rtol",1e-7,0.5)
+        for pt in (w.get("pts") or []):
+            if not (isinstance(pt,(list,tuple)) and len(pt)==2): raise ValueError("transient pts: [t, value] pairs")
+            num(pt[0],"transient pts t",0.,1e6); num(pt[1],"transient pts value",-1e6,1e6)
+    if d.get("run","sweep") not in ("sweep","transient"): raise ValueError(f"run = {d.get('run')!r}: sweep or transient")
     ms=(d.get("mesh") or {}).get("type","rect")
     if ms not in ("rect","tri"): raise ValueError(f"unknown mesh type {ms!r} (rect or tri)")
     return warn
@@ -989,11 +1009,11 @@ def T_pn():
     # junction at x=200nm, contacts at x=0 and x=400
     regs=[Reg("Si",0,0,0,200,200,200,"p",1e17,"p-Si anode"),
           Reg("Si",200,0,0,400,200,200,"n",1e17,"n-Si cathode")]
-    cons=[con_full(0,0,0.,"Anode"),con_full(1,0,0.,"Cathode")]
+    cons=[con_full(0,0,0.6,"Anode"),con_full(1,0,0.,"Cathode")]       # forward biased: current flows
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
                 ivc=0,ivS=-0.8,ivE=0.8,ivN=33,
                 dense_x=[200.],dense_y=[],dense_z=[],
-                desc="Si p-n diode — junction dense at x=200nm")
+                desc="Si p-n diode at 0.6 V forward — junction dense at x=200nm")
 
 def T_pin():
     Lx,Ly,Lz=600.,200.,200.; Nx,Ny,Nz=42,20,6
@@ -2230,6 +2250,67 @@ def T_fx_avalanche_diode():
     behind these numbers."""
     return _aval_diode(True)
 
+def _tr_pin(tau=1e-6):
+    """Si PiN power rectifier, ~600 V class, quasi-1-D (vertical along y): p+
+    anode 5 um (1e19), n- drift 60 um (1e14), n+ cathode 5 um (1e19); the cell
+    is 1 um x 1 um, the die 10 mm^2 (Sweep page: Power device), SRH lifetime
+    tau (Solver page: background tau0)."""
+    Lx,Lz=1000.,1000.; Ly=70000.
+    regs=[Reg("Si",0,0,0,Lx,Ly,Lz,"n",1e14,"n- drift"),
+          Reg("Si",0,0,0,Lx,5000.,Lz,"p",1e19,"p+ anode"),
+          Reg("Si",0,65000.,0,Lx,Ly,Lz,"n",1e19,"n+ cathode")]
+    cons=[con_full(2,0,0.,"Anode"),con_full(3,0,0.,"Cathode")]
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=2,Ny=120,Nz=2,regs=regs,cons=cons,
+                ivc=0,ivS=-100.,ivE=1.2,ivN=41,bv_thr=0.,cut="Y",
+                dense_x=[],dense_y=[5000.,65000.],dense_z=[],tau0=tau,power=dict(area=10.))
+def T_tr_pin_rectifier():
+    """Time domain: a Si PiN rectifier on a sine source - reverse recovery
+    against frequency.
+
+    A 600 V PiN diode (10 mm^2, lifetime 1 us) in series with 10 ohm across
+    a +-100 V sine (Sweep page: Transient).  While it conducts (~10 A) the
+    n- drift region fills with an electron-hole plasma - about tau x I_F of
+    stored charge.  When the source reverses, that charge must be swept out
+    (and recombine) before the junction can block: the current runs negative
+    - the reverse-recovery spike.  At 1 kHz it is invisible (a clean
+    half-wave), at 100 kHz a spike of a few amperes at every turn-off, at
+    1 MHz the half period (0.5 us) is shorter than the lifetime and the diode
+    conducts through most of the negative half-wave: it no longer rectifies
+    (eta, the Transient tab's rectification ratio, drops from 1 to ~0.3).
+    Try the frequency on the Sweep page, or the lifetime (Solver page,
+    background tau0: 1e-7 = a fast-recovery diode).  The time slider puts any
+    moment of the run into the other tabs: watch the plasma in Bands / 3D
+    Slicer (log n, log p) being extracted.  Compare devices → Examples ▾ →
+    'PiN rectifier: frequency × lifetime' has the 3 x 3 grid."""
+    t=_tr_pin(1e-6)
+    t.update(run="transient",tran=dict(tgt="Anode",wave=dict(kind="sine",v0=-100.,v1=100.,f=1e5,td=0.),
+                                       circ=dict(kind="RL",R=10.,L=0.),periods=3.,rtol=1e-3),
+             desc="Time domain: Si PiN rectifier (600 V, 10 mm², τ = 1 µs) on a ±100 V sine through 10 Ω - "
+                  "reverse recovery against frequency")
+    return t
+def T_tr_pin_switching():
+    """Time domain: reverse recovery of a Si PiN diode - t_rr, Q_rr, I_RM.
+
+    The same 600 V PiN diode (10 mm^2, lifetime 1 us) carries ~10 A forward
+    (20 V through 1.9 ohm), then the source ramps to -300 V in 3.2 us: the
+    current falls at di/dt ~ -50 A/us (dV/dt over R).  It falls linearly
+    through zero, the stored plasma keeps the diode conducting backwards
+    (t_a, to the peak reverse current I_RM), then the junction recovers and
+    the current decays (t_b) while the voltage swings to the supply.  The
+    Transient tab reports t_rr (IEC 60747-2: through 90 % and 25 % of I_RM),
+    Q_rr, I_RM and the softness t_b/t_a.  Shorter lifetime (Solver page,
+    tau0 1e-7): a faster and smaller recovery but a higher forward voltage -
+    the trade-off of every fast-recovery diode.  A series inductance (L on
+    the Sweep page) gives the inductive turn-off of a double-pulse test: a
+    snappy recovery then kicks the voltage far beyond the supply (L di/dt;
+    with impact ionisation off nothing clamps it)."""
+    t=_tr_pin(1e-6)
+    t.update(run="transient",tran=dict(tgt="Anode",wave=dict(kind="step",v0=20.,v1=-300.,td=2e-7,tr=3.2e-6),
+                                       circ=dict(kind="RL",R=1.9,L=0.),t_end=6e-6,rtol=1e-3),
+             desc="Time domain: reverse recovery of a Si PiN diode (600 V, 10 mm², τ = 1 µs): 10 A, then the "
+                  "source ramps to −300 V (−50 A/µs) - t_rr, Q_rr, I_RM")
+    return t
+
 def _bv_bjt(mode):
     t=_fx_bjt(NC=1e16,NB=1e17,tC=3000.,Vbe=0.,Vce=0.,ii=True,emitter=(mode!="cbo"))
     t.update(Nx=40,Nz=3,ivS=0.,ivE=60.,ivN=31,ivnet="Collector",ivout="Collector",bv_thr=0.,
@@ -3165,6 +3246,9 @@ TEMPLATES = {
     "BJT effects: Early effect (output curve)":    T_fx_early,
     "Avalanche: Si p+n diode breakdown":           T_fx_avalanche_diode,
     "Avalanche: NPN BV_CBO, BV_CES, BV_CEO":       T_fx_bv_bjt,
+    # ── time domain (Sweep page: Transient) ──────────────────────
+    "Transient: Si PiN rectifier vs frequency":    T_tr_pin_rectifier,
+    "Transient: Si PiN reverse recovery (t_rr)":   T_tr_pin_switching,
     # ── short-channel effects grid (planar / FinFET / GAA x 3 gate lengths) ──
     **SCE_TEMPLATES,
 }
@@ -3222,6 +3306,8 @@ TEMPLATE_GROUPS = [
     ("BJT effects & breakdown (A/B variants)", ["BJT effects: Kirk effect (f_T vs I_C)",
         "BJT effects: emitter current crowding","BJT effects: Early effect (output curve)",
         "Avalanche: Si p+n diode breakdown","Avalanche: NPN BV_CBO, BV_CES, BV_CEO"]),
+    ("Time domain (transient)", ["Transient: Si PiN rectifier vs frequency",
+        "Transient: Si PiN reverse recovery (t_rr)"]),
 ]
 def template_groups():
     """[(category, [names])] covering every template exactly once."""
@@ -3784,6 +3870,18 @@ api_trapadd = _opt("api3_trap_add",I,I,I,IP,DP,default=0)                  # sid
 api_qadd    = _opt("api3_charge_add",I,I,IP,DP,default=0)                  # n,nodes,rho(q/m^3)
 api_settau  = _opt("api3_set_mat_tau",I,I,D,D,default=0)                    # mat idx, tau_n0, tau_p0 (s)
 api_csums   = _opt("api3_carrier_sums",V,DP)                                # out[2]: sum n dV, sum p dV
+# transient (time domain, see run_transient): BDF1/BDF2 storage terms in the core
+api_trbegin = _opt("api3_tr_begin",I,default=0)                             # present state = level at t = 0
+api_trrest  = _opt("api3_tr_restart",V)                                     # input corner: BDF1 from the newest level
+api_trstep  = _opt("api3_tr_step",I,D,I,I,D,DP,default=0)                   # dt, order, guess, vscale, out[8]
+api_trstep2 = _opt("api3_tr_step2",I,D,I,I,D,I,I,D,D,D,DP,default=0)       # ... + driven mask, mode, p1, p2, p3 (see core)
+api_trnewton= _opt("api3_tr_newton_ok",I,default=0)                         # 1: coupled Newton fits this mesh
+api_trmethod= _opt("api3_tr_method",V,I,D)                                  # 0 Newton where it fits, 1 Gummel; max flops
+api_tracc   = _opt("api3_tr_accept",I,D,default=0)                          # keep the level just solved (t)
+api_trback  = _opt("api3_tr_restore",I,default=0)                           # back to the newest held level
+api_trend   = _opt("api3_tr_end",V)
+api_trget   = _opt("api3_tr_get",I,DP,DP,DP,default=0)                      # Q, I_cond, I_disp per contact
+api_trinfo  = _opt("api3_tr_info",D,DP,DP,default=0.)                       # t of the newest level; QF range
 QE=1.602176634e-19                                                          # elementary charge (C)
 
 def carrier_charge():
@@ -4004,6 +4102,547 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     out["conv"]=out["conv"].astype(bool) if len(out["conv"]) else np.zeros(0,bool)
     out["stop_fail"]=stop_fail
     return out
+
+# ── transient (time domain; GUI-independent: the Sweep page, the comparison grid, semiagent and validate.py use these) ──
+# The core integrates the carrier continuity equations in time (BDF1/BDF2 storage
+# terms, the displacement current from the electrode charges) and, on a tensor
+# mesh whose band fits, solves every time level by Newton's method on the
+# coupled (psi, n, p) - with the driven terminal's circuit as one more unknown.
+# Here: the source waveforms, the step-size control (local truncation error,
+# corners of the input), the start (the DC operating point with the circuit)
+# and the numbers of the waveforms (reverse recovery, storage time,
+# rectification).
+TR_WAVES=[("sine","sine"),("square","square wave"),("pulse","pulse"),("step","step"),("triangle","triangle"),
+          ("dc","constant"),("pwl","piecewise linear")]
+TR_CIRCUITS=[("RL","voltage source + series R, L"),("V","voltage source (no series R)"),("I","current source")]
+TR_MAX_SNAPS=60            # states kept for the time slider / GIF
+_TR_DEBUG=bool(os.environ.get("SEMISIM_TRDEBUG"))
+
+def wave_period(w):
+    """Period (s) of a periodic waveform, None otherwise."""
+    k=w.get("kind","sine"); f=float(w.get("f",0.) or 0.)
+    if k in ("sine","square","triangle") and f>0: return 1./f
+    if k=="pulse" and f>0: return 1./f
+    return None
+
+def _wave_edges(w):
+    """Square / pulse shape inside one period: (rise, high, fall) durations."""
+    T=wave_period(w); tr=max(float(w.get("tr",0.) or 0.),0.); tf=max(float(w.get("tf",tr) or 0.),0.)
+    if w.get("kind")=="square":
+        if T:
+            if tr<=0: tr=0.01*T
+            if tf<=0: tf=tr
+            hi=max(float(w.get("duty",0.5))*T-tr,0.)
+        else: hi=0.
+    else:
+        hi=max(float(w.get("tw",0.) or 0.),0.)
+    return tr,hi,tf
+
+def wave_value(w,t):
+    """The source waveform w (dict) at time t (s)."""
+    k=w.get("kind","sine"); v0=float(w.get("v0",0.)); v1=float(w.get("v1",1.)); td=float(w.get("td",0.) or 0.)
+    if k=="dc": return v1
+    if k=="pwl":
+        P=sorted((float(a),float(b)) for a,b in (w.get("pts") or [[0.,v1]]))
+        ts=[p[0] for p in P]; vs=[p[1] for p in P]
+        return float(np.interp(t,ts,vs))
+    if t<td: return (0.5*(v0+v1)) if k=="sine" else v0
+    s=t-td
+    if k=="sine":
+        f=float(w.get("f",1e3)); return 0.5*(v0+v1)+0.5*(v1-v0)*math.sin(2*math.pi*f*s)
+    if k=="step":
+        tr=max(float(w.get("tr",0.) or 0.),0.)
+        return v1 if s>=tr else v0+(v1-v0)*s/tr
+    if k=="triangle":
+        T=wave_period(w) or 1.; x=(s/T)%1.
+        return v0+(v1-v0)*(2*x if x<0.5 else 2-2*x)
+    T=wave_period(w); tr,hi,tf=_wave_edges(w)
+    if T: s=s%T
+    if s<tr: return v0+(v1-v0)*s/tr
+    if s<tr+hi: return v1
+    if s<tr+hi+tf: return v1+(v0-v1)*(s-tr-hi)/tf
+    return v0
+
+def wave_breaks(w,t_end):
+    """The corners of the waveform in (0, t_end] (sorted): its value or slope
+    jumps there, so the integration restarts (BDF1, a short step)."""
+    k=w.get("kind","sine"); td=float(w.get("td",0.) or 0.); out=[]
+    if k=="dc": return []
+    if k=="pwl": return sorted(float(a) for a,_ in (w.get("pts") or []) if 0.<float(a)<=t_end)
+    if k=="sine": return [td] if 0.<td<=t_end else []
+    if k=="step":
+        tr=max(float(w.get("tr",0.) or 0.),0.)
+        out=[td,td+tr] if tr>0 else [td]
+    else:
+        T=wave_period(w)
+        if k=="triangle":
+            shape=[0.,0.5*T]
+        else:
+            tr,hi,tf=_wave_edges(w); shape=[0.,tr,tr+hi,tr+hi+tf]
+        if T:
+            n=int(math.ceil(max(t_end-td,0.)/T))+1
+            out=[td+i*T+x for i in range(n) for x in shape]
+        else: out=[td+x for x in shape]
+    out=sorted(set(round(x,18) for x in out if 0.<x<=t_end))
+    return [float(x) for x in out]
+
+def _tr_mask(drv):
+    m=0
+    for c in drv: m|=1<<int(c)
+    return m
+
+def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_max=None,dt_first=None,
+                  nsnap=TR_MAX_SNAPS,vapp=None,settle=True,max_steps=100000,snap_span=None,order=2):
+    """Time-domain run: the terminal `drv` (contact indices, driven together)
+    follows the source waveform `wave` (wave_value) through the circuit `circ`
+    - dict(kind='RL', R=ohm, L=H): a voltage source with a series resistance
+    and inductance; 'V': the source directly on the terminal; 'I': a current
+    source (wave in A, into the device) - every value PER SIMULATED CELL.
+    The other contacts stay at vapp (default: their Con.V).  Starts from the
+    present C state (setup_device and a DC solve first): the DC operating
+    point at the source's value at t = 0 is found first (settle; with a
+    circuit by a pseudo-transient - the circuit's start must be its steady
+    state).  Steps: local truncation error below rtol (BDF2, BDF1 for the two
+    steps after every corner of the input), at most dt_max (default: a 40th
+    of the period, a 200th of t_end).
+    on_step(k, rec) after every accepted step.  Returns a dict of arrays:
+    t, Vs (source), V (contact voltages), I (total contact currents, A per
+    cell), Ic (conduction part), Q (electrode charges, C), Qn, Qp (stored
+    electron / hole charge, C), its, err, order - and snaps: up to nsnap
+    states [(t, state)] at evenly spaced times (over snap_span = (t0, t1),
+    default the whole run); plus stats."""
+    nc=len(cons); drv=[int(c) for c in drv]; mask=_tr_mask(drv)
+    vapp=list(vapp) if vapp is not None else [c.V for c in cons]
+    kind=(circ or {}).get("kind","V"); R=float((circ or {}).get("R",0.) or 0.); Lh=float((circ or {}).get("L",0.) or 0.)
+    if kind=="RL" and R<=0 and Lh<=0: kind="V"
+    newton=bool(api_trnewton())
+    for c in range(nc):
+        if c not in drv: api_setV(c,vapp[c])
+    T=wave_period(wave); t_end=float(t_end)
+    if not t_end>0: raise ValueError("the end time must be > 0")
+    if dt_max is None: dt_max=min(T/40. if T else t_end/200.,t_end/200.)
+    fixed=[vapp[c] for c in range(nc) if c not in drv]
+    def vscale():
+        vs=[abs(wave_value(wave,0.))]+[abs(v) for v in fixed]
+        if kind!="I":
+            for x in (float(wave.get("v0",0.)),float(wave.get("v1",1.))): vs.append(abs(x))
+        return max(max(vs),1.)
+    VSc=[vscale()]                                   # potential scale of the error norm (grows with the voltages seen)
+    out=(D*8)()
+    stats=dict(steps=0,rejected=0,failed=0,its=0,newton=newton,settle_steps=0,t0=time.time())
+    gstate={"I_prev":None}
+    def step(h,src,guess):
+        """One time level at source value src: (ok, out). Newton: the circuit
+        inside the core; Gummel: direct drive, or a secant on the terminal
+        voltage for a circuit."""
+        VS=VSc[0]
+        if kind=="V": return api_trstep2(h,order,guess,VS,mask,1,src,0.,0.,out),list(out)
+        if kind=="RL" and newton: return api_trstep2(h,order,guess,VS,mask,2,R,Lh,src,out),list(out)
+        if kind=="I" and newton: return api_trstep2(h,order,guess,VS,mask,3,src,0.,0.,out),list(out)
+        return _tr_secant(h,src,guess)
+    def _tr_secant(h,src,guess):
+        # Gummel path with a circuit: G V + I = S solved by a secant on V (each
+        # evaluation a full time-level solve at that voltage)
+        nh=stats.get("nh",1); hp=stats.get("hp",h)
+        if nh>=3 and order>=2: w=h/hp; a0,a1,a2=(1+2*w)/(1+w),-(1+w),w*w/(1+w)
+        else: a0,a1,a2=1.,-1.,0.
+        Ih=gstate.get("Ih",[0.,0.])
+        if kind=="I": G,S=0.,src
+        else:
+            Rt=R+Lh*a0/h; G=1./Rt; S=G*(src-Lh*(a1*Ih[0]+a2*Ih[1])/h)
+        V=gstate.get("Vd",src if kind!="I" else 0.)
+        hist=[]; ok=False; o=None
+        for ev in range(30):
+            ok=api_trstep2(h,2,0 if ev==0 else 1,VSc[0],mask,1,V,0.,0.,out); o=list(out)
+            if not ok: return False,o
+            I=sum(api_conI(c) for c in drv); F=G*V+I-S
+            hist.append((V,F))
+            if abs(F)<=1e-6*max(abs(I),abs(S),1e-30)+1e-15*abs(G*V): return True,o
+            if len(hist)>=2 and hist[-1][0]!=hist[-2][0]:
+                (x1,f1),(x2,f2)=hist[-2],hist[-1]; sl=(f2-f1)/(x2-x1)
+            else:
+                sl=G+gstate.get("dIdV",1e-12)
+            if not sl>0: sl=G+abs(gstate.get("dIdV",1e-12))+1e-30
+            V=V-F/sl
+        return False,o
+    # ---- start: the DC operating point at the source's value at t = 0
+    api_trend()
+    s0=wave_value(wave,0.)
+    if kind=="V":
+        for c in drv: api_setV(c,s0)
+        api_resolve()
+    if not api_trbegin():                  # nothing solved yet: the DC point at the contacts' voltages first
+        api_resolve()
+        if not api_trbegin(): raise RuntimeError("the transient cannot start: the DC solution at t = 0 did not converge")
+    if kind!="V" and newton:
+        if settle:
+            # pseudo-transient: the source held at its t = 0 value, steps doubling
+            # until the state no longer moves (the circuit's DC point)
+            h=1e-12; t=0.; old=None; ok_settle=False; calm=0
+            for k in range(300):
+                if job is not None and job.stop: break
+                ok,o=step(h,s0,0)
+                if _TR_DEBUG: print(f"  settle t={t:.3e} h={h:.3e} ok={ok} its={o[3]:.0f} V={o[7]:.6g}",file=sys.stderr)
+                if not ok:
+                    api_trback(); h*=0.25
+                    if h<1e-18: break
+                    continue
+                t+=h; api_tracc(t); stats["settle_steps"]+=1
+                I=sum(api_conI(c) for c in drv); Vd=o[7]
+                if old is not None and abs(I-old[0])<=1e-7*max(abs(I),abs(old[0]),1e-30) and abs(Vd-old[1])<=1e-7*max(abs(Vd),1.):
+                    calm+=1
+                    if calm>=3 and h>=1e-4: ok_settle=True; break
+                else: calm=0
+                old=(I,Vd); h*=2. if k>3 else 1.5
+            stats["settled"]=ok_settle
+            api_trbegin()                              # the settled state is t = 0
+    # ---- the run
+    bps=wave_breaks(wave,t_end)+[t_end]
+    s0_,s1_=(0.,t_end) if not snap_span else (max(0.,float(snap_span[0])),min(t_end,float(snap_span[1])))
+    snap_t=list(np.linspace(s0_,s1_,max(2,int(nsnap)))) if nsnap else []
+    rec=dict(t=[],Vs=[],V=[],I=[],Ic=[],Q=[],Qn=[],Qp=[],its=[],err=[],order=[])
+    snaps=[]
+    def record(t,src,o):
+        Qb=(D*nc)(); Icb=(D*nc)(); Idb=(D*nc)(); api_trget(Qb,Icb,Idb)
+        Qn,Qp=carrier_charge()
+        V=[api_Vsol(c) if c not in drv else (o[7] if (o and o[7]) else api_Vsol(c)) for c in range(nc)]
+        V=[float(v) if v==v else float(vapp[c]) for c,v in enumerate(V)]
+        r=dict(t=t,Vs=src,V=V,I=[api_conI(c) for c in range(nc)],Ic=list(Icb),Q=list(Qb),Qn=Qn,Qp=Qp,
+               its=int(o[3]) if o else 0,err=float(o[0]) if o else -1.,order=int(o[4]) if o else 0)
+        for kk in rec: rec[kk].append(r[kk])
+        while snap_t and t>=snap_t[0]-1e-15*max(t_end,1e-30):
+            st=get_state()
+            if st is not None: snaps.append((float(t),[np.asarray(a,np.float64) for a in st]))
+            snap_t.pop(0)
+        if on_step: on_step(len(rec["t"])-1,r)
+    # t = 0 record (the start state; its currents are DC ones)
+    o0=[0.]*8; o0[7]=api_Vsol(drv[0]) if drv else 0.
+    Q0=(D*nc)(); api_trget(Q0,None,None)
+    Qn,Qp=carrier_charge()
+    r0=dict(t=0.,Vs=s0,V=[float(api_Vsol(c)) if api_Vsol(c)==api_Vsol(c) else float(vapp[c]) for c in range(nc)],
+            I=[api_conI(c) for c in range(nc)],Ic=[api_conI(c) for c in range(nc)],Q=list(Q0),Qn=Qn,Qp=Qp,its=0,err=0.,order=0)
+    for kk in rec: rec[kk].append(r0[kk])
+    if snap_t and snap_t[0]<=0.:
+        st=get_state()
+        if st is not None: snaps.append((0.,[np.asarray(a,np.float64) for a in st]))
+        snap_t.pop(0)
+    if on_step: on_step(0,r0)
+    gstate["Ih"]=[sum(r0["I"][c] for c in drv),0.]; gstate["Vd"]=r0["V"][drv[0]] if drv else 0.
+    t=0.; nh=1; bi=0; restart=True; h=None; hp=None
+    dtmin=1e-9*t_end
+    while t<t_end*(1-1e-12) and stats["steps"]<max_steps:
+        if job is not None and job.stop: break
+        while bi<len(bps) and bps[bi]<=t*(1+1e-12)+1e-300: bi+=1
+        tb=bps[bi] if bi<len(bps) else t_end
+        if restart:
+            api_trrest(); nh=1
+            hr=(tb-t)/50.
+            if dt_first: hr=min(hr,float(dt_first))
+            h=hr if h is None else min(h,hr)
+        h=min(h,dt_max,tb-t)
+        if tb-t-h<0.2*h: h=tb-t                       # land on the corner, no sliver
+        stats["nh"]=nh; stats["hp"]=hp if hp else h
+        # a step that ends on a corner sees the source's value just before it
+        # (a jump belongs to the next step, which restarts the integration)
+        src=wave_value(wave,t+h-1e-9*h if abs(t+h-tb)<=1e-12*max(t_end,1e-30) else t+h)
+        ok,o=step(h,src,0)
+        if _TR_DEBUG: print(f"  tr t={t:.4e} h={h:.3e} ok={ok} its={o[3]:.0f} ord={o[4]:.0f} lte={o[0]:.2e},{o[1]:.2e},{o[2]:.2e} V={o[7]:.5g} nh={nh}",file=sys.stderr)
+        if not ok:
+            api_trback(); stats["failed"]+=1; h*=0.25
+            if h<dtmin: break
+            continue
+        p=int(o[4]) if o[4] else 1
+        e=None
+        if o[0]>=0: e=max(o[0],o[1],0.1*o[2])/rtol
+        if e is not None and e>1.:
+            api_trback(); stats["rejected"]+=1
+            h*=max(0.2,0.9*e**(-1./(p+1)))
+            if h<dtmin: break
+            continue
+        t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); hp=h
+        Inow=sum(api_conI(c) for c in drv)
+        gstate["Ih"]=[Inow,gstate["Ih"][0]]; gstate["Vd"]=o[7] if o[7] else gstate.get("Vd",0.)
+        record(t,src,o)
+        VSc[0]=max(VSc[0],max(abs(v) for v in rec["V"][-1]))
+        if job is not None: job.k=stats["steps"]; job.ev=int(o[3]); job.frac=t/t_end
+        at_corner=bi<len(bps) and abs(t-bps[bi])<=1e-12*max(t_end,1e-30)
+        restart=at_corner
+        if e is None: h*=1.5
+        else: h*=min(2.,max(0.5,0.9*e**(-1./(p+1))))
+    api_trend()
+    R={k:np.array(v,dtype=float) for k,v in rec.items()}
+    R["snaps"]=snaps
+    stats["dt"]=time.time()-stats["t0"]; stats["t_end"]=t; stats["done"]=bool(t>=t_end*(1-1e-9))
+    R["stats"]=stats
+    return R
+
+# ── numbers of a transient (GUI-independent) ──
+def tr_recovery(t,I,t_sw=None,frac=0.1):
+    """Reverse recovery of a diode current I(t) (A, positive = forward) after
+    it is switched off at t_sw (default: the first time it turns negative):
+    t0 the zero crossing, I_RM the peak reverse current (a negative number),
+    t_a = t(I_RM) - t0, t_rr (IEC 60747-2: from t0 to where the straight line
+    through 0.9 I_RM and 0.25 I_RM on the recovering slope reaches zero),
+    t_b = t_rr - t_a, softness S = t_b/t_a, Q_rr = the reverse charge
+    (integral of -I from t0 until the current is back within frac of I_RM).
+    None when the current never reverses."""
+    t=np.asarray(t,float); I=np.asarray(I,float)
+    if len(t)<4: return None
+    k0=0
+    if t_sw is not None:
+        k0=int(np.searchsorted(t,t_sw))
+    neg=np.where((I[k0:]<0)&(np.arange(len(I)-k0)>0))[0]
+    if not len(neg): return None
+    j=k0+int(neg[0])
+    if j==0: return None
+    t0=t[j-1]+(t[j]-t[j-1])*I[j-1]/(I[j-1]-I[j]) if I[j-1]>0 else t[j]
+    # the reverse pulse: from j while I < 0 (until the current turns positive again)
+    e=j
+    while e<len(I) and I[e]<0: e+=1
+    seg=slice(j,e); ts=t[seg]; Is=I[seg]
+    m=int(np.argmin(Is)); IRM=float(Is[m]); tRM=float(ts[m])
+    out=dict(t0=float(t0),IRM=IRM,tRM=tRM,ta=tRM-float(t0))
+    # recovery: after the peak, |I| falls through 0.9 and 0.25 I_RM
+    tail_t=ts[m:]; tail_I=Is[m:]
+    def cross(level):
+        for q in range(1,len(tail_I)):
+            if tail_I[q-1]<=level<tail_I[q] or (tail_I[q]>=level and tail_I[q-1]<level):
+                a,b=tail_I[q-1],tail_I[q]
+                return float(tail_t[q-1]+(tail_t[q]-tail_t[q-1])*(level-a)/(b-a)) if b!=a else float(tail_t[q])
+        return None
+    t90,t25=cross(0.9*IRM),cross(0.25*IRM)
+    if t90 is not None and t25 is not None and t25>t90:
+        tend=t90+(t25-t90)*0.9/(0.9-0.25)              # the line reaches I = 0
+        out.update(trr=tend-float(t0),tb=tend-tRM)
+        out["S"]=out["tb"]/out["ta"] if out["ta"]>0 else float("nan")
+    tq=cross(frac*IRM); tq=tq if tq is not None else float(ts[-1])
+    mq=(t>=t0)&(t<=tq)
+    tt=np.concatenate([[t0],t[mq],[tq]]); ii=np.concatenate([[0.],np.minimum(I[mq],0.),[np.interp(tq,t,np.minimum(I,0.))]])
+    out["Qrr"]=float(-np.trapezoid(ii,tt)) if hasattr(np,"trapezoid") else float(-np.trapz(ii,tt))
+    out["recovered"]=t25 is not None
+    return out
+
+def tr_cross(t,y,level=0.,after=None,falling=True):
+    """First time after `after` where y crosses `level` (falling or rising), interpolated; None if never."""
+    t=np.asarray(t,float); y=np.asarray(y,float)
+    k0=int(np.searchsorted(t,after)) if after is not None else 0
+    for q in range(max(k0,1),len(t)):
+        a,b=y[q-1]-level,y[q]-level
+        if (falling and a>0>=b) or (not falling and a<0<=b):
+            return float(t[q-1]+(t[q]-t[q-1])*a/(a-b)) if a!=b else float(t[q])
+    return None
+
+def tr_rectifier(t,I,T,periods=1):
+    """Rectification over the last `periods` full periods T of a current I(t)
+    (positive = forward): the forward and reverse charges Q_f, Q_r (C) and
+    eta = (Q_f - Q_r)/(Q_f + Q_r): 1 a perfect rectifier, 0 none (the
+    reverse half-wave conducts as much as the forward one)."""
+    t=np.asarray(t,float); I=np.asarray(I,float)
+    if not T or t[-1]<T*periods: return None
+    t1=t[-1]; t0=t1-T*periods
+    tt=np.concatenate([[t0],t[t>t0]]); ii=np.interp(tt,t,I)
+    trap=getattr(np,"trapezoid",None) or np.trapz
+    Qf=float(trap(np.maximum(ii,0.),tt)); Qr=float(-trap(np.minimum(ii,0.),tt))
+    return dict(Qf=Qf,Qr=Qr,eta=(Qf-Qr)/(Qf+Qr) if Qf+Qr>0 else float("nan"),t0=float(t0),t1=float(t1))
+
+TR_DEFAULT=dict(tgt=None,wave=dict(kind="sine",v0=-10.,v1=10.,f=1e5,duty=0.5,tr=0.,tf=0.,td=0.,tw=0.,pts=[]),
+                circ=dict(kind="RL",R=1.,L=0.),periods=3.,t_end=0.,rtol=1e-3,dtmax=0.)
+
+def tr_settings(d=None):
+    """A complete transient settings dict (device file 'transient' block):
+    missing keys from TR_DEFAULT."""
+    s=copy.deepcopy(TR_DEFAULT)
+    if d:
+        for k,v in d.items():
+            if k in ("wave","circ") and isinstance(v,dict): s[k].update(copy.deepcopy(v))
+            else: s[k]=copy.deepcopy(v)
+    return s
+
+TR_NEWTON_FLOPS=4e8        # the core's default (api3_tr_method): banded LU flops per factorisation
+def tr_newton_fits(Nx,Ny,Nz,prism=False):
+    """True when the core will solve this mesh's time levels by the coupled
+    Newton method (the band of the shortest two axes is small: a quasi-1-D
+    device), False when it uses the Gummel loop (slower, ~10x)."""
+    if prism: return False
+    n=sorted([int(Nx),int(Ny),int(Nz)]); kl=3*n[0]*n[1]+2; nu=3.*n[0]*n[1]*n[2]
+    return 4.*nu*kl*kl<=TR_NEWTON_FLOPS and nu*(3.*kl+1.)<=6e7
+
+def tr_cells(L,power=None):
+    """How many simulated cells make the die: the active area (power['area'],
+    mm^2) over the cell footprint (its x-z face, L = (Lx, Ly, Lz) in nm); 1
+    when no area is set - the circuit's values are then per cell."""
+    try: Afp=float(L[0])*float(L[2])*1e-18
+    except Exception: return 1.
+    ar=float((power or {}).get("area",0.) or 0.)*1e-6
+    return ar/Afp if (ar>0 and Afp>0) else 1.
+
+def tr_end_time(s):
+    """The run's end time (s): t_end, else `periods` periods of the source, else 3 x the delay + rise + width."""
+    te=float(s.get("t_end",0.) or 0.)
+    if te>0: return te
+    T=wave_period(s["wave"])
+    if T: return max(float(s.get("periods",3.) or 3.),0.05)*T
+    w=s["wave"]; base=float(w.get("td",0.) or 0.)+float(w.get("tr",0.) or 0.)+float(w.get("tw",0.) or 0.)+float(w.get("tf",0.) or 0.)
+    if w.get("kind")=="pwl" and w.get("pts"): base=max(float(a) for a,_ in w["pts"])
+    return 3.*base if base>0 else 1e-6
+
+def tr_check(s,groups):
+    """Problems of a transient settings dict (a list of text; empty = runnable)."""
+    out=[]; w=s.get("wave") or {}; k=w.get("kind")
+    if s.get("tgt") not in [g for g,_ in groups]: out.append("choose the driven terminal")
+    if k not in [a for a,_ in TR_WAVES]: out.append(f"unknown waveform {k!r}")
+    if k in ("sine","square","triangle") and not float(w.get("f",0.) or 0.)>0: out.append("the frequency must be > 0")
+    if k=="pwl" and len(w.get("pts") or [])<2: out.append("a piecewise-linear source needs two points or more")
+    if (s.get("circ") or {}).get("kind") not in [a for a,_ in TR_CIRCUITS]: out.append("unknown circuit")
+    if float((s.get("circ") or {}).get("R",0.) or 0.)<0 or float((s.get("circ") or {}).get("L",0.) or 0.)<0:
+        out.append("R and L must be >= 0")
+    if not tr_end_time(s)>0: out.append("the end time must be > 0")
+    if not 1e-6<=float(s.get("rtol",1e-3))<=0.1: out.append("accuracy (rtol) 1e-6 ... 0.1")
+    return out
+
+def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=TR_MAX_SNAPS,last_period=False):
+    """A transient as the Sweep page, the comparison grid and semiagent run it:
+    settings s (tr_settings), the driven net s['tgt'], die values scaled to
+    the simulated cell (tr_cells).  Returns the run_transient dict plus m
+    (cells per die), tgt (contact indices), s, and its metrics (tr_metrics)."""
+    s=tr_settings(s); groups=con_groups(cons)
+    bad=tr_check(s,groups)
+    if bad: raise ValueError("; ".join(bad))
+    tgt=group_of(cons,s["tgt"]); m=tr_cells(L,power)
+    c=dict(s["circ"]); w=dict(s["wave"])
+    if c["kind"]=="RL": c["R"]=float(c.get("R",0.) or 0.)*m; c["L"]=float(c.get("L",0.) or 0.)*m
+    if c["kind"]=="I":                                   # die current -> per cell
+        for k in ("v0","v1"): w[k]=float(w.get(k,0.))/m
+        if w.get("pts"): w["pts"]=[[float(a),float(b)/m] for a,b in w["pts"]]
+    t_end=tr_end_time(s); dtm=float(s.get("dtmax",0.) or 0.) or None
+    T=wave_period(w); span=(t_end-T,t_end) if (last_period and T and t_end>T) else None
+    R=run_transient(cons,tgt,w,c,t_end,job=job,on_step=on_step,rtol=float(s.get("rtol",1e-3)),dt_max=dtm,
+                    nsnap=nsnap,vapp=vapp,snap_span=span)
+    R.update(m=m,tgt=tgt,s=s,t_end=t_end)
+    R["metrics"]=tr_metrics(R)
+    return R
+
+def tr_metrics(R):
+    """The numbers of a transient (die values: currents x m): peaks, the
+    reverse recovery of the last turn-off (t_rr, Q_rr, I_RM, t_a, t_b,
+    softness), with a periodic source the rectification eta and the energy
+    and mean power dissipated in the device over the last period."""
+    t=np.asarray(R["t"],float); m=float(R.get("m",1.)); tgt=list(R.get("tgt") or [0]); s=R.get("s") or {}
+    if len(t)<2: return dict(npts=int(len(t)))
+    I=np.asarray(R["I"],float)[:,tgt].sum(axis=1)*m
+    V=np.asarray(R["V"],float)[:,tgt[0]]
+    out=dict(npts=int(len(t)),t_end=float(t[-1]),Imax=float(I.max()),Imin=float(I.min()),Vmax=float(V.max()),Vmin=float(V.min()),
+             done=bool((R.get("stats") or {}).get("done",True)))
+    w=s.get("wave") or {}; T=wave_period(w) if w else None
+    trap=getattr(np,"trapezoid",None) or np.trapz
+    t0=t[0]
+    if T and t[-1]>=T*(1-1e-9):
+        t0=t[-1]-T
+        rr=tr_rectifier(t,I,T)
+        if rr: out.update(eta=rr["eta"],Qf=rr["Qf"],Qr=rr["Qr"])
+        mk=t>=t0-1e-15
+        tt=np.concatenate([[t0],t[mk]]); P=np.interp(tt,t,V*I)
+        E=float(trap(P,tt)); out.update(E=E,P=E/T)
+    # the last turn-off inside the window: the current goes from > 2 % of its peak to negative
+    seg=t>=t0-1e-15
+    ts,Is=t[seg],I[seg]
+    if len(ts)>3 and Is.max()>0:
+        thr=0.02*max(Is.max(),1e-30)
+        pos=np.where(Is>thr)[0]
+        if len(pos):
+            k0=pos[0]
+            rec=tr_recovery(ts[k0:],Is[k0:])
+            if rec and abs(rec["IRM"])<0.005*max(Is.max(),1e-30):
+                rec=None; out["no_recovery"]=True          # the reverse current is a trace: nothing to time
+            if rec:
+                for k in ("t0","IRM","ta","tb","trr","S","Qrr"):
+                    if k in rec and rec[k]==rec[k]: out[k]=float(rec[k])
+                out["recovered"]=bool(rec.get("recovered"))
+                # the turn-off: forward current before it, di/dt through zero, the stored (hole) charge then
+                t0_=out["t0"]; kz=int(np.searchsorted(t,t0_)); a,b=max(kz-3,0),min(kz+2,len(t)-1)
+                if t[b]>t[a]: out["didt"]=float((I[b]-I[a])/(t[b]-t[a]))
+                pre=np.where(t<t0_)[0]
+                up=[q for q in pre[1:] if I[q-1]<=0.<I[q]]          # the last switch-on before it
+                if up: out["ton"]=float(t0_-t[up[-1]])               # (none: forward since the DC start)
+                if len(pre):
+                    kF=int(pre[np.argmax(I[pre])]); out["IF"]=float(I[kF])
+                    if R.get("Qp") is not None and len(R["Qp"])==len(t):
+                        Qs=(np.asarray(R["Qp"],float)-float(np.min(R["Qp"])))*m
+                        out["QsF"]=float(Qs[kF]); out["Qs0"]=float(np.interp(t0_,t,Qs))
+    return out
+
+def tr_results(path,device,R,note=""):
+    """Save a transient as a results file: the snapshots as states (t of each
+    in its label), the waveforms and the settings as tool data."""
+    nc=np.asarray(R["V"]).shape[1] if np.asarray(R["V"]).ndim==2 else 0
+    states=[]
+    for i,(ts,st) in enumerate(R.get("snaps") or []):
+        k=int(np.argmin(np.abs(np.asarray(R["t"])-ts)))
+        states.append(dict(name=f"snap{i}",label=f"t = {fmt_time(ts)}",t=float(ts),
+                           Vs=[float(v) for v in np.asarray(R["V"])[k]],state=st))
+    xa={f"tr_{k}":np.asarray(R[k]) for k in ("t","Vs","V","I","Ic","Q","Qn","Qp","its","err","order") if k in R}
+    meta=dict(tool="transient",s=R.get("s"),m=float(R.get("m",1.)),tgt=list(R.get("tgt") or []),metrics=R.get("metrics") or {},
+              stats={k:v for k,v in (R.get("stats") or {}).items() if isinstance(v,(int,float,bool,str))},t_end=R.get("t_end"))
+    return save_results(path,device,states,[],extra=meta,extra_arrays=xa,note=note)
+
+def tr_from_results(res):
+    """The transient dict (as run_transient_dev returns it) of a read results
+    file, None if the file holds no transient."""
+    ex=res.get("extra") or {}
+    if ex.get("tool")!="transient": return None
+    xa=res.get("extra_arrays") or {}
+    R={k[3:]:np.asarray(v) for k,v in xa.items() if k.startswith("tr_")}
+    R["snaps"]=[(float(st.get("t",0.)),st.get("state")) for st in res.get("states") or [] if st.get("state") is not None]
+    R.update(m=float(ex.get("m",1.)),tgt=list(ex.get("tgt") or []),s=ex.get("s"),metrics=ex.get("metrics") or {},
+             stats=ex.get("stats") or {},t_end=ex.get("t_end"))
+    return R
+
+def tr_source_text(s):
+    """A short description of a transient settings dict's source and circuit."""
+    s=tr_settings(s); w=s["wave"]; c=s["circ"]; k=w.get("kind"); u="A" if c.get("kind")=="I" else "V"
+    v0,v1=float(w.get("v0",0.)),float(w.get("v1",0.))
+    if k=="sine": src=f"sine {v0:g}…{v1:g} {u}, {fmt_freq(w.get('f',0.))}"
+    elif k in ("square","triangle"): src=f"{k} {v0:g}/{v1:g} {u}, {fmt_freq(w.get('f',0.))}"
+    elif k=="pulse": src=f"pulse {v0:g}→{v1:g} {u}"+(f", {fmt_freq(w['f'])}" if float(w.get("f",0.) or 0.)>0 else "")
+    elif k=="step": src=f"step {v0:g}→{v1:g} {u}"
+    elif k=="dc": src=f"{v1:g} {u}"
+    else: src="piecewise linear"
+    if c.get("kind")=="RL":
+        rl=[f"{float(c.get('R',0.)):g} Ω"]+([f"{float(c['L']):g} H"] if float(c.get("L",0.) or 0.)>0 else [])
+        src+=", "+" + ".join(rl)
+    return f"{s.get('tgt')}: {src}"
+
+def tr_summary(mt,short=False,tiny=False):
+    """One line of a transient's numbers (tr_metrics); tiny: η, I_RM, t_rr
+    only (a panel's title)."""
+    p=[]
+    if tiny:
+        if "eta" in mt: p.append(f"η {mt['eta']:.3f}")
+        if "IRM" in mt and mt.get("IRM",0)<0: p.append(f"I_RM {mt['IRM']:.3g} A")
+        if "trr" in mt: p.append(f"t_rr {fmt_time(mt['trr'])}")
+        return " · ".join(p) or f"I {mt.get('Imin',0):.3g} … {mt.get('Imax',0):.3g} A"
+    if "eta" in mt: p.append(f"η = {mt['eta']:.3f}")
+    if "IRM" in mt and mt.get("IRM",0)<0: p.append(f"I_RM = {mt['IRM']:.3g} A")
+    if "trr" in mt: p.append(f"t_rr = {fmt_time(mt['trr'])}")
+    if "Qrr" in mt and mt["Qrr"]>0: p.append(f"Q_rr = {mt['Qrr']*1e6:.3g} µC" if mt["Qrr"]>=1e-7 else f"Q_rr = {mt['Qrr']*1e9:.3g} nC")
+    if "S" in mt and not short: p.append(f"softness {mt['S']:.2f}")
+    if "P" in mt: p.append(f"P = {mt['P']:.3g} W")
+    if not p: p.append(f"I {mt.get('Imin',0):.3g} … {mt.get('Imax',0):.3g} A")
+    return " · ".join(p)
+
+def fmt_freq(f):
+    """A frequency in the unit that suits it (Hz, kHz, MHz, GHz)."""
+    a=abs(float(f))
+    for u,s in (("GHz",1e9),("MHz",1e6),("kHz",1e3)):
+        if a>=s: return f"{f/s:.4g} {u}"
+    return f"{f:.4g} Hz"
+
+def fmt_time(t):
+    """A time in the unit that suits it (ns, µs, ms, s)."""
+    a=abs(float(t))
+    for u,f in (("s",1.),("ms",1e-3),("µs",1e-6),("ns",1e-9),("ps",1e-12)):
+        if a>=f or u=="ps": return f"{t/f:.4g} {u}"
+    return f"{t:g} s"
 
 # ── sweep analysis (GUI-independent; the I-V tab and validate.py use these) ──
 def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None):
@@ -4441,6 +5080,7 @@ def template_device_json(name,t):
            mesh=dict(type=t.get("mesh","rect"),prism_axis="auto",amr={}),
            sweep=dict(tgt=tgt,flt=t.get("ivfloat"),out=t.get("ivout"),Vs=t["ivS"],Ve=t["ivE"],N=t["ivN"],
                       bv=t.get("bv_thr",0.),cap=False),
+           run=t.get("run","sweep"),transient=tr_settings(dict(t.get("tran") or {},tgt=(t.get("tran") or {}).get("tgt") or tgt)),
            power=dict(area=float(pw.get("area",0.) or 0.),rsp=float(pw.get("rsp",0.) or 0.),
                       rpkg=float(pw.get("rpkg",0.) or 0.)),
            solver=dict(T=300.,max_p=2000,max_c=1000,max_g=500,tol_p=1e-8,tol_c=1e-6,bgn=bool(mdl&M_BGN),
@@ -4574,6 +5214,60 @@ def sce_run_cell(arch,L,folder=None,fine=False,job=None,nthreads=None):
         out["path"]=path
     return out
 
+SCE_CMP_TITLE="Short-channel effects: planar, FinFET and gate-all-around"
+def sce_comparison():
+    """The short-channel grid as a comparison (kind 'sce'): rows the gate
+    lengths, columns the three architectures, every cell its SCE template.
+    Its cells are computed by sce_run_cell (two transfer sweeps and the
+    gate-off states at low and high V_D) - Compare devices shows its own
+    views for it (depletion & potential, barrier along the channel, transfer
+    curves)."""
+    cmp=cmp_new(rows=len(SCE_L),cols=len(SCE_ARCH),title=SCE_CMP_TITLE)
+    cmp.update(kind="sce",rows=[f"L = {L:g} nm" for L in SCE_L],
+               cols=[dict(planar="Planar (bulk)",finfet="FinFET (tri-gate)",gaa="Gate all around (nanowire)")[a] for a in SCE_ARCH],
+               note=("Nine n-FETs: three gate lengths (rows) and three ways to wrap the gate around the silicon "
+                     "(columns). Each is solved gate-off at low and high V_D and swept along its transfer curve at "
+                     "both: the depletion regions, the source barrier along the channel (DIBL) and I_D(V_G) (SS, "
+                     "V_th, I_off) - the more gate around the silicon, the shorter the channel can be."))
+    for r,L in enumerate(SCE_L):
+        for c,a in enumerate(SCE_ARCH):
+            nm=SCE_NAMES[(a,L)]
+            cell=cmp_put(cmp,r,c,template_device_json(nm,SCE_TEMPLATES[nm]()),nm); cell["sce"]=[a,L]
+    return cmp
+def sce_cmp_panel(c):
+    """A short-channel cell (sce_load_cell) as a comparison panel: its two
+    gate-off sections (V_D low, high) as the maps (field from the potential),
+    the numbers for the table, the cell itself for the transfer curves."""
+    lo=c["cuts"].get("lo") or {}; hi=c["cuts"].get("hi") or {}
+    x=np.asarray(lo.get("x",[]),float); y=np.asarray(lo.get("y",[]),float)
+    kind=np.asarray(lo.get("kind",np.zeros((len(y),len(x)))),np.int8); Nn=np.asarray(lo.get("Nnet",np.zeros(kind.shape)),float)
+    f16=lambda a: np.asarray(np.clip(a,-6e4,6e4),np.float16)
+    cuts=[]
+    for k in (lo,hi):
+        if not k: continue
+        phi=np.asarray(k["phi"],float)
+        with np.errstate(all="ignore"):
+            gy=np.gradient(phi,y*1e-7,axis=0) if len(y)>1 else np.zeros_like(phi)
+            gx=np.gradient(phi,x*1e-7,axis=1) if len(x)>1 else np.zeros_like(phi)
+            E=np.where(kind<=1,np.sqrt(gx*gx+gy*gy)*1e-6,np.nan)
+        cuts.append(dict(E=f16(E),phi=f16(phi),lgn=f16(k["lgn"]),lgp=f16(k["lgp"]),gen=f16(np.full(phi.shape,np.nan))))
+    with np.errstate(all="ignore"):
+        dop=np.where(kind==0,np.sign(Nn)*np.log10(1.+np.abs(Nn)),np.nan)
+    m=c["metrics"]
+    return dict(metrics=dict(kind="sce",SS=m.get("SS"),Vth=m.get("Vth_lo"),DIBL=m.get("DIBL"),verdict=m.get("verdict"),
+                             Ioff=m.get("Ioff"),dt=c.get("dt")),
+                static=dict(h=x-float(c["sce"].get("g0",0.)),v=y,kind=kind,Nnet=Nn,dop=dop),cuts=cuts,
+                points=[SCE_VDL,SCE_VDD][:len(cuts)],plane="xy",stale=False,bundled=c.get("bundled",False),
+                path=c.get("path"),light=c.get("light"),created=c.get("created"),program=c.get("program","?"),
+                name=c["name"],sce_c=c,tr=None)
+
+def sce_cmp_key(cmp,a,L):
+    """The cell key of (arch, L) in an 'sce' comparison."""
+    for k,cell in cmp["cells"].items():
+        s=cell.get("sce")
+        if s and s[0]==a and float(s[1])==float(L): return k
+    return None
+
 def sce_load_cell(path):
     """The panel dict of a saved grid cell (results file), or None."""
     res=read_results(path); ex=res["extra"]
@@ -4611,7 +5305,8 @@ CMP_QTY=[("E","electric field |E|","MV/cm"),("phi","potential φ","V"),("lgn","e
          ("gen","avalanche generation log₁₀ G","cm⁻³s⁻¹")]
 CMP_VARY=[("doping","doping of a region (cm⁻³)"),("material","material of a region"),
           ("allmat","material of every region of one material"),("T","temperature (K)"),
-          ("Ve","sweep end voltage (V)")]
+          ("Ve","sweep end voltage (V)"),("f","transient: source frequency (Hz)"),
+          ("tau","carrier lifetime τ0 (s)")]
 CMP_EXAMPLES=os.path.join(DATA_DIR,"comparisons")
 
 def cmp_new(rows=2,cols=2,title="New comparison"):
@@ -4716,6 +5411,12 @@ def cmp_vary(device,kind,target,value):
         d.setdefault("solver",{})["T"]=float(value)
     elif kind=="Ve":
         d.setdefault("sweep",{})["Ve"]=float(value)
+    elif kind=="f":
+        if not float(value)>0: raise ValueError("a frequency must be > 0")
+        tr=tr_settings(d.get("transient")); tr["wave"]["f"]=float(value); d["transient"]=tr
+    elif kind=="tau":
+        if not float(value)>0: raise ValueError("a lifetime must be > 0 s")
+        d.setdefault("solver",{})["tau0"]=f"{float(value):g}"
     else: raise ValueError(f"unknown change {kind!r}")
     return d
 def cmp_parse_values(kind,text):
@@ -4737,6 +5438,8 @@ def cmp_parse_values(kind,text):
     except ValueError: raise ValueError("the values must be numbers (e.g. 1e15, 3e15, 1e16)")
     if kind=="doping": return vals,[f"N = {v:.1e} cm⁻³".replace("e+","e") for v in vals]
     if kind=="T": return vals,[f"T = {v:g} K" for v in vals]
+    if kind=="f": return vals,[f"f = {fmt_freq(v)}" for v in vals]
+    if kind=="tau": return vals,[f"τ = {fmt_time(v)}" for v in vals]
     return vals,[f"V_end = {v:g} V" for v in vals]
 def cmp_fill(cmp,r,c,direction,kind,target,values,labels=None,name_headers=True):
     """Fill cells from cell (r, c): value k goes to the cell k steps to the
@@ -4895,11 +5598,70 @@ def cmp_metrics(R,info):
     if m["kind"]=="sweep" and tkey==okey: m["kind"]="output" if "Ron" in m else "sweep"
     return m
 
+def cmp_run_cell_tr(cell,folder=None,plane="auto",pos=0.5,job=None,nthreads=None):
+    """cmp_run_cell for a device whose Sweep page is in Transient mode: its
+    time-domain run (the device's 'transient' block), the maps at CMP_STORE
+    moments evenly spread over the run (a periodic source: over its last
+    period), the numbers of tr_metrics."""
+    dev=cell["device"]; t,solver,models,T,graded=device_from_json(dev)
+    s=tr_settings(dev.get("transient")); tic=time.time()
+    if nthreads: api_threads(int(nthreads))
+    setup_device(t,solver=solver,models=models,T=T,graded=graded)
+    cons=t["cons"]; nc=len(cons); groups=con_groups(cons); L=(t["Lx"],t["Ly"],t["Lz"])
+    if s.get("tgt") not in [k for k,_ in groups]: raise ValueError(f"'{cell['name']}': its transient has no driven terminal (Sweep page)")
+    api_resolve()
+    R=run_transient_dev(cons,s,L,dev.get("power"),job=job,nsnap=CMP_STORE,last_period=True)
+    if job is not None and job.stop: return None
+    plane=cmp_plane(t,plane); static=None; cuts=[]; tpts=[]; first=last=None; lastpk=None
+    for ts,st in R["snaps"]:
+        k=int(np.argmin(np.abs(np.asarray(R["t"])-ts))); va=[float(v) for v in np.asarray(R["V"])[k]]
+        for c,V in enumerate(va): api_setV(c,V)
+        if not set_state(st): continue
+        sp=pull()
+        if sp is None: continue
+        c=cmp_cut(sp,plane,pos,static=static is None)
+        if static is None: static={q:c.pop(q) for q in ("h","v","kind","Nnet","dop")}
+        cuts.append(c); tpts.append(float(ts)); lastpk=cmp_peaks(sp)
+        snap=dict(Vs=list(sp["Vs"]),conv=True,vapp=va,flt=[],Vx=None,state=st,t=float(ts))
+        if first is None: first=snap
+        last=snap
+    if last is None: raise ValueError(f"'{cell['name']}': the transient kept no state")
+    m=dict(R["metrics"]); m.update(kind="transient",npts=int(R["stats"]["steps"]),conv=int(R["stats"]["steps"]),okey=s["tgt"])
+    if lastpk is not None:
+        Em,Ep,gm=lastpk; m.update(Emax=Em,Epos=Ep)
+        if gm is not None: m["Gmax"]=gm
+    dt=time.time()-tic; m["dt"]=dt
+    A=[api_conA(c) for c in range(nc)]
+    info=dict(tkey=s["tgt"],okey=s["tgt"],models=models,tname=cell["name"],labels=[c.label for c in cons],
+              bcs=[c.bc for c in cons],vapp=[c.V for c in cons],T=T,L=list(L),power=dev.get("power") or {},A=A,transient=s)
+    meta=dict(tool="comparison",current=1,cell=cell["id"],name=cell["name"],dhash=cmp_device_hash(dev),plane=plane,
+              pos=float(pos),points=tpts,metrics=m,dt=dt,tkey=s["tgt"],okey=s["tgt"],T=T,models=models,transient=s,
+              m=float(R["m"]),tgt=list(R["tgt"]))
+    xa={f"s_{k}":v for k,v in static.items()}
+    for i,c in enumerate(cuts):
+        for q,v in c.items(): xa[f"p{i}_{q}"]=v
+    for k in ("t","Vs","V","I"): xa[f"tr_{k}"]=np.asarray(R[k],np.float64)
+    states=[dict(name="first",label=f"t = {fmt_time(first['t'])}",**{k:v for k,v in first.items()}),
+            dict(name="last",label=f"t = {fmt_time(last['t'])}",**{k:v for k,v in last.items()})]
+    tr=dict(t=np.asarray(R["t"]),Vs=np.asarray(R["Vs"]),V=np.asarray(R["V"]),I=np.asarray(R["I"]),m=float(R["m"]),tgt=list(R["tgt"]),s=s)
+    empty=dict(V=np.zeros(0),I=np.zeros((0,nc)),F=np.zeros((0,nc)),conv=np.zeros(0,bool))
+    out=dict(id=cell["id"],name=cell["name"],dhash=meta["dhash"],metrics=m,plane=plane,points=tpts,static=static,cuts=cuts,
+             R=empty,info=info,groups=groups,dt=dt,path=None,created=time.strftime("%Y-%m-%d %H:%M:%S"),program=VERSION,
+             light=False,meta=meta,tr=tr)
+    if folder:
+        os.makedirs(folder,exist_ok=True)
+        path=cmp_cell_path(folder,cell)
+        save_results(path,dev,states,[],extra=meta,extra_arrays=xa,note=cell["name"])
+        out["path"]=path
+    return out
 def cmp_run_cell(cell,folder=None,plane="auto",pos=0.5,job=None,nthreads=None):
     """Solve one cell: set its device up, run its sweep (the Sweep page's
     rules: max_fail 2 with impact ionisation), keep the maps at up to
     CMP_STORE points and both end states, save the results file (folder
-    given).  Returns the panel dict (cmp_load_cell) or None when stopped."""
+    given).  Returns the panel dict (cmp_load_cell) or None when stopped.
+    A device in Transient mode (run = 'transient') runs its time-domain
+    run instead (cmp_run_cell_tr)."""
+    if cell["device"].get("run")=="transient": return cmp_run_cell_tr(cell,folder,plane,pos,job,nthreads)
     dev=cell["device"]; t,solver,models,T,graded=device_from_json(dev)
     sw=dev.get("sweep") or {}
     tic=time.time()
@@ -4977,11 +5739,15 @@ def cmp_load_cell(path):
     sw=res["sweeps"][0] if res["sweeps"] else dict(R=dict(V=np.zeros(0),I=np.zeros((0,0)),F=np.zeros((0,0)),
                                                          conv=np.zeros(0,bool)),info={})
     cons=[Con(**c) for c in res["device"].get("cons") or []]
+    tr=None
+    if ex.get("transient") is not None and "tr_t" in xa:
+        tr=dict(t=np.asarray(xa["tr_t"]),Vs=np.asarray(xa.get("tr_Vs",[])),V=np.asarray(xa.get("tr_V",[])),
+                I=np.asarray(xa.get("tr_I",[])),m=float(ex.get("m",1.)),tgt=list(ex.get("tgt") or [0]),s=ex.get("transient"))
     return dict(id=ex.get("cell"),name=ex.get("name",""),dhash=ex.get("dhash"),metrics=ex.get("metrics") or {},
                 plane=ex.get("plane","xy"),points=list(ex.get("points") or []),static=static,cuts=cuts,
                 R=sw["R"],info=sw["info"],groups=con_groups(cons),dt=ex.get("dt"),path=path,
                 created=res.get("created",""),program=res.get("program","?"),
-                light=bool(res.get("light")) or any(st.get("state") is None for st in res["states"]),meta=ex)
+                light=bool(res.get("light")) or any(st.get("state") is None for st in res["states"]),meta=ex,tr=tr)
 
 # ── quasi-static capacitance (GUI-independent; the I-V tab and validate.py use these) ──
 def cap_terminals(cons,groups):
@@ -5555,7 +6321,7 @@ import queue, json, copy, textwrap
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
-VERSION="0.2.6"
+VERSION="0.2.7"
 # the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
 SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
@@ -5754,7 +6520,7 @@ Typical workflow for a new design: load the closest template, change regions and
 ("Status and terms", f"""
 # Status and terms
 SemiSim 3D {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
-- The physics is checked against textbook theory (`validate.py`, 315 checks), not yet against measurements of real devices.
+- The physics is checked against textbook theory (`validate.py`, 332 checks), not yet against measurements of real devices.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
 - macOS support, native Windows support (new in 0.2.5), the WSL2 full-screen workaround and the light theme (new in 0.2.6) are new and have been tried on few computers so far.
@@ -6047,7 +6813,8 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - thermionic emission at heterointerfaces;
 - ballistic transport, strain and remote-phonon scattering in high-k stacks: nanoscale on-currents are drift-diffusion estimates;
 - self-heating;
-- transients and AC: f_T is the quasi-static charge-control estimate, and the capacitances are quasi-static (low-frequency) values - no high-frequency MOS C-V with frozen inversion charge, no switching transient for the gate charge; with a channel on, the split of its charge between source and drain is approximate;
+- small-signal AC: f_T is the quasi-static charge-control estimate, and the capacitances are quasi-static (low-frequency) values - no high-frequency MOS C-V with frozen inversion charge, no gate-charge curve; with a channel on, the split of its charge between source and drain is approximate;
+- transients: one driven terminal (a source with a series R and L, or a current source), isothermal (no self-heating); a 2-D or 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D device takes seconds;
 - SiC MOSFET channels: the surface model (Lombardi switch) is checked against measured field-effect mobilities of NO-annealed Si-face devices, not fitted to a process - roughness and the Coulomb parameters vary from oxide to oxide (the thesis's 25.5 nm set gives 3x the mobility); the Coulomb term needs the interface charge to be in the device (band-tail traps, oxide charge) and sees it at the nearest interface only; hole channels and other faces ((11-20) trench sidewalls conduct ~2x better) have no own parameters;
 - anisotropic mobility: only the low-field mobility of 4H-SiC (velocity saturation and impact ionisation stay isotropic, GaN is isotropic), with the c-axis along x, y or z (no 4° off-cut);
 - doping profiles are analytic (Gaussian or erfc through a rectangular mask window on a domain face, added to the regions): no process simulation - no segregation at oxides, no oxidation-enhanced or concentration-dependent diffusion, no channelling tails - and one face per profile;
@@ -6082,10 +6849,11 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 """),
 ("Short-channel effects", f"""
 # Short-channel effects: planar, FinFET and gate-all-around
-Analysis → Short-channel effects opens a 3×3 grid: rows are gate lengths ({", ".join(f"{L:g}" for L in SCE_L)} nm), columns the three ways to put a gate on silicon - a bulk planar FET (one gate on top), a tri-gate FinFET (an 8 nm fin, gate on three sides) and a gate-all-around nanowire (an 8 nm wire, gate on every side). The nine devices are the `SCE …` templates; they share the gate stack (0.5 nm SiO2 + 2.5 nm HfO2, EOT 0.94 nm), the abrupt n+ source/drain and V_DD = {SCE_VDD:g} V. ▶ Run missing solves each one gate-off at low and high V_D and sweeps its transfer curve at both (all nine take some minutes on two cores); every cell is saved as a results file in the grid's folder as soon as it is done, so the grid opens instantly next time. With `Fine mesh` the nine are solved on 2.5-3× the nodes into their own files (about four times as long).
-The grid computed for this release, on both meshes, comes with the program: with `Results that come with the program` on, it shows at once, and your own results take the place of any cell you compute. Click a panel to open that device in the main window (the files that come with the program are light copies: the cell's fields are solved first, seconds to minutes) or to compute it on this computer. On the fine mesh the verdicts are the same and SS changes by less than 0.5 %, DIBL by up to 6 % (planar 30 nm: 296 → 313 mV/V) - the grid is converged in its mesh.
+Analysis → Short-channel effects (or Compare devices → Examples ▾) opens a 3×3 grid in the Compare devices window: rows are gate lengths ({", ".join(f"{L:g}" for L in SCE_L)} nm), columns the three ways to put a gate on silicon - a bulk planar FET (one gate on top), a tri-gate FinFET (an 8 nm fin, gate on three sides) and a gate-all-around nanowire (an 8 nm wire, gate on every side). The nine devices are the `SCE …` templates; they share the gate stack (0.5 nm SiO2 + 2.5 nm HfO2, EOT 0.94 nm), the abrupt n+ source/drain and V_DD = {SCE_VDD:g} V. ▶ Run missing solves each one gate-off at low and high V_D and sweeps its transfer curve at both (all nine take some minutes on two cores); every cell is saved as a results file in the grid's folder as soon as it is done, so the grid opens instantly next time. With `Fine mesh` the nine are solved on 2.5-3× the nodes into their own files (about four times as long).
+The grid computed for this release, on both meshes, comes with the program and shows at once; your own results take the place of any cell you compute. `Open this cell in the main window` opens a device there (the files that come with the program are light copies: the cell's fields are solved first, seconds to minutes). On the fine mesh the verdicts are the same and SS changes by less than 0.5 %, DIBL by up to 6 % (planar 30 nm: 296 → 313 mV/V) - the grid is converged in its mesh.
 
 ## What the grid shows
+Besides the views of every comparison - Maps (any quantity of the cut, at the V_D chosen on the grid's bar, one colour scale for all nine) and Curves (the transfer curves; `curves in one plot` puts the nine 0.7 V curves together, colour by architecture, line by length) - the grid has three views of its own:
 - Depletion & potential: a vertical cut along the channel through its middle, gate off. Colour is the electron density, the white line the edge of the depletion regions, the thin lines equipotentials. Switch V_D between {SCE_VDL:g} and {SCE_VDD:g} V (or export the GIF): in a short planar device the drain's depletion region spreads under the gate and meets the source's below the surface, where the gate has least control - electrons leak there (punch-through).
 - Barrier along the channel: the lowest conduction-band edge of every cross-section, i.e. the barrier along the leakiest path. A high V_D lowers it - drain-induced barrier lowering (DIBL); each panel prints by how much.
 - Transfer curves: I_D(V_G) at both drain voltages with V_th (constant current 100 nA × W/L). The panel titles give the subthreshold swing SS and DIBL = (V_th,low − V_th,high)/ΔV_D; works = SS ≤ {SCE_SS_OK:g} mV/dec and DIBL ≤ {SCE_DIBL_OK:g} mV/V.
@@ -6105,7 +6873,7 @@ Not modelled here: ballistic transport and source/drain tunnelling (important be
 Analysis → Compare devices opens a table of up to {CMP_MAX} × {CMP_MAX} devices that you fill yourself - the same kind of grid as the short-channel one, for any devices: doping variants of a power MOSFET, an IGBT next to VDMOS transistors, one structure in Si, 4H-SiC and GaN, the same device at several temperatures.
 ## Filling the table
 - Every cell is a whole device: structure, mesh, physics models, temperature and its own sweep (the Sweep page). Set a device up in the main window (a template, your edits) together with its sweep, click a cell and press `Put the editor's device here`. For a blocking voltage: sweep the drain (collector, cathode) from 0 V to beyond the expected breakdown with the gate at 0 V, with impact ionisation on (Solver page).
-- `Fill a row / column…` makes variants of the selected cell: the doping of a region (e.g. 1e15, 3e15, 1e16 for a drift region), the material of a region, of every region of one material (Si, 4H-SiC, GaN), the temperature or the sweep's end voltage (a wide-gap device needs a longer sweep). The first value replaces the selected cell, the next ones go to its right (or below it), and the column (row) headers take the values.
+- `Fill a row / column…` makes variants of the selected cell: the doping of a region (e.g. 1e15, 3e15, 1e16 for a drift region), the material of a region, of every region of one material (Si, 4H-SiC, GaN), the temperature, the sweep's end voltage (a wide-gap device needs a longer sweep), the carrier lifetime τ0 or - for a device whose Sweep page is in Transient mode - the source frequency. The first value replaces the selected cell, the next ones go to its right (or below it), and the column (row) headers take the values.
 - `Same sweep for all` gives every cell the selected cell's sweep (cells without a terminal of that name keep their own).
 - `Load into the editor` puts a cell's device back into the main window to change it; store it back with `Put the editor's device here`. Click a header to rename it; right-click (or double-click) a cell for its menu. `+` / `−` add or remove rows and columns. `Save` writes the comparison (title, headers, every cell's device) as a .json file.
 ## Running
@@ -6113,11 +6881,32 @@ Analysis → Compare devices opens a table of up to {CMP_MAX} × {CMP_MAX} devic
 ## What it shows
 - Maps: a cut through each device - across its thinnest direction, i.e. the cross-section of a quasi-2-D device - at one point of its sweep: the slider goes from the first to the last converged point, GIF… animates it. The electric field |E| (MV/cm), the potential, the electron and hole densities, the net doping or the avalanche generation; white lines are the depletion edges (carriers below half the doping), dashed lines the junctions, thin lines equipotentials. With `same colour scale` every cell is drawn on one scale - the fair comparison (4H-SiC and GaN hold about ten times the field of silicon).
 - I-V curves: each cell's observed current (density over its contact) along its sweep, with BV and V_th; `curves in one plot` overlays them.
-- The table: BV (avalanche breakdown, by the I-V tab's rules; "≈ … stall": the solver could not pass this voltage while the current was still below its resolution - in a wide-gap material at room temperature there are almost no carriers to multiply, so the avalanche shows only as this stall; refine the sweep there to confirm), the voltage reached and the current density there, R_on,sp of an output curve, V_th and SS of a transfer curve, the peak field in the semiconductor at the last converged point and the run time. CSV… saves it.
+- A cell in Transient mode (Sweep page) is run in the time domain: its maps are moments of the last period of the source (the slider), Curves shows I(t) over that period (t/T, so different frequencies line up), and the table has η (rectification), I_RM, t_rr and Q_rr (reverse recovery) - see Help → Transient.
+- The table shows only the columns some cell fills: BV (avalanche breakdown, by the I-V tab's rules; "≈ … stall": the solver could not pass this voltage while the current was still below its resolution - in a wide-gap material at room temperature there are almost no carriers to multiply, so the avalanche shows only as this stall; refine the sweep there to confirm), the voltage reached and the current density there, R_on,sp of an output curve, V_th and SS of a transfer curve, the peak field in the semiconductor at the last converged point and the run time. CSV… saves it.
 - `Open this cell in the main window` opens its results file (the last converged point): every tab of the main window shows that device.
 ## Examples
-Examples ▾ holds two ready-made comparisons, computed for this release (their results come with the program): the same p+n diode in Si, 4H-SiC and GaN at two drift dopings (BV 53 / 931 / 1022 V at 1e16 cm⁻³), and Si VDMOS cells with three drift dopings next to a superjunction MOSFET, blocking and conducting (BV 156 / 86 / 44 / 762 V, R_on,sp 70 / 2.9 / 0.76 / 17 mΩ·cm² - the trade-off of a plain drift region, broken by the superjunction). An example opens unsaved; Run asks where to save it first.
+Examples ▾ holds four ready-made comparisons, computed for this release (their results come with the program): the same p+n diode in Si, 4H-SiC and GaN at two drift dopings (BV 53 / 931 / 1022 V at 1e16 cm⁻³); Si VDMOS cells with three drift dopings next to a superjunction MOSFET, blocking and conducting (BV 156 / 86 / 44 / 762 V, R_on,sp 70 / 2.9 / 0.76 / 17 mΩ·cm² - the trade-off of a plain drift region, broken by the superjunction); a Si PiN rectifier at 1 kHz, 100 kHz and 1 MHz with lifetimes of 100 ns, 1 µs and 10 µs (the frequency at which it stops rectifying - Help → Transient); and the short-channel grid (planar, FinFET, gate-all-around - Help → Short-channel effects). An example opens unsaved; Run asks where to save it first.
 IGBT forward blocking does not converge yet (see Limitations), and the `RW: SiC MOSFET 900V` template, built for the on-state, punches through its thin p-body at about 75 V in blocking.
+"""),
+("Transient", """
+# Transient: switching and frequency response in time
+Sweep page → `Transient` (in place of `I-V sweep`) solves the device in time: one terminal (a contact or a net) follows a source, every other contact stays at its Contacts-page voltage. ⏱ Run transient (F6) puts the results in the Transient tab.
+## The source and the circuit
+- Waveforms: sine, square wave (duty, edge time), pulse (width, rise, fall; with frequency 0 a single pulse), step (a ramp over the rise time; 0 = a jump), triangle, constant, piecewise linear (t,V pairs).
+- Circuit: a voltage source with a series R and L (R limits the forward current and sets di/dt at turn-off, L gives the inductive turn-off of a double-pulse test), a voltage source directly on the terminal, or a current source (the waveform in amperes).
+- With Power device → Active area set, the simulated cell is scaled to the die: currents, R and L are die values.
+- Run length: periods of a periodic source, or an end time. Accuracy: the local error allowed per step (1e-3; 1e-4 for precise waveforms).
+## How it is solved
+The drift-diffusion equations with the time derivatives of both carrier densities and the displacement current at the contacts, implicit in time: backward Euler for the first steps and after every corner of the source, then second-order BDF with variable steps. The local truncation error of each step (Milne's estimate from the predictor) sets the next one; steps land on the corners of the source. The run starts from the DC state at the source's value at t = 0 (with a series R or L, the circuit's own DC point). A device one cell across in two directions (the PiN templates, any 1-D stack) is solved by a coupled Newton method on the potential and both densities with the circuit in the same system - seconds; a 2-D or 3-D mesh by the Gummel loop - minutes.
+## What it shows
+- The Transient tab: the source and terminal voltages, the current into the driven terminal, the charge stored in the device and the carriers along it at the slider's moment. The time slider puts any stored moment into every other tab (Show in all tabs): watch the plasma being extracted in Bands or the 3D Slicer. GIF… animates the run; File → Save results keeps it.
+- The numbers: for a current that reverses, the reverse recovery - I_RM (the peak reverse current), t_rr (IEC 60747-2: from the zero crossing to where the line through 90 % and 25 % of I_RM meets zero), Q_rr (the reverse charge until the current is back within 10 % of I_RM) and the softness t_b/t_a; for a periodic source, over the last period, the rectification η = (Q_forward − Q_reverse)/(Q_forward + Q_reverse) and the mean power dissipated.
+## Why a rectifier stops rectifying at high frequency
+While a PiN diode conducts, its lightly doped middle fills with electrons and holes - a plasma of about lifetime × current. When the voltage reverses, the junction cannot block until that charge is gone: it flows back as reverse current (and recombines). With a half period long against the lifetime this is a short spike at each turn-off; once the half period comes near the lifetime, the diode conducts backwards for much of every reverse half-wave and η falls towards 0. Compare devices → Examples ▾ → `PiN rectifier: frequency × lifetime` shows it: at 1 kHz all three lifetimes rectify, at 1 MHz η drops to about 0.8 (τ = 100 ns), 0.3 (1 µs) and 0.1 (10 µs). Fast-recovery diodes shorten the lifetime (platinum, gold, electron irradiation) at the cost of a higher forward voltage; Schottky diodes store no minority charge.
+For an abrupt switch-off from I_F to a reverse current I_R, Kingston (1954) gives the storage time from erf √(t_s/τ) = I_F/(I_F + I_R); the solver reproduces it within a few per cent for a long-base diode (validate.py, section 26).
+## Templates
+`Transient: Si PiN rectifier vs frequency` (a 600 V, 10 mm² PiN diode on a ±100 V sine through 10 Ω) and `Transient: Si PiN reverse recovery (t_rr)` (10 A forward, then the source ramps to −300 V: about −50 A/µs). `semiagent.py transient` runs the same from the command line.
+Not modelled: self-heating (the run is isothermal), a circuit beyond one source with a series R and L, more than one driven terminal.
 """),
 ("Agent toolkit", """
 # Agent toolkit: design, check, run and judge devices from the command line
@@ -6129,7 +6918,8 @@ IGBT forward blocking does not converge yet (see Limitations), and the `RW: SiC 
 - `run DEVICE` - the bias point and the sweep, saved as a results file (File → Open results), a CSV, a plot and the extracted numbers; `assess RUN_FOLDER` - those numbers against theory for that very device (Shockley J₀, ideality, BV, subthreshold swing, V_th, mobility, C_ox, the unipolar R_on-BV limit) and typical values of real devices.
 - `diagnose DEVICE` - why it does not converge: one remedy at a time (smaller steps, gates first, one model off, a finer mesh, a shorter lifetime) until one works.
 - `grid DEVICE --vary "regs[1].doping=1e15,1e16,1e17" --run` - a comparison grid for Analysis → Compare devices, solved in the background (overnight).
-- `waveform DEVICE --terminal Anode --shape sine --amplitude 0.7 --freq 50` - experimental: the quasi-static response to a time-varying voltage, I(t) = I_DC(V(t)) + dQ/dt, with the frequency up to which that picture holds for this device (stored charge, inversion-layer generation, transit). Not a transient simulation: no reverse recovery, no transit-time delay.
+- `transient DEVICE` - the time-domain run of the device's Transient settings (Sweep page), or of a source given on the command line (`--shape sine --freq 1e6 --R 10`, `--tau 1e-7` for the lifetime): the results file with the time slider, the waveforms as CSV, a plot and the numbers (I_RM, t_rr, Q_rr, softness; η and the power of a periodic source). `assess` judges them: Q_rr against the plasma stored at the zero crossing, I_RM against di/dt·t_a, Kingston's storage time for an abrupt switch, the half period against the lifetime, typical t_rr of diode classes.
+- `waveform DEVICE --terminal Anode --shape sine --amplitude 0.7 --freq 50` - the quasi-static response, I(t) = I_DC(V(t)) + dQ/dt, with the frequency up to which that picture holds (a quick sketch; `transient` is the real thing).
 The checks are estimates from closed-form theory (the depletion approximation, the 1-D ionisation integral, long-channel MOS formulas) computed with the same material parameters as the core - a guide for setting up a run and reading its results, not a replacement for either. `tests/test_agent.py` checks the toolkit against the core. For Claude, the repository has an agent (`.claude/agents/semisim-device-engineer.md`) and a skill (`.claude/skills/semisim-device-design`); see docs/AGENT.md.
 """),
 ("Themes and plot colours", """
@@ -6318,7 +7108,7 @@ def _depth_axis(ax3):
 class App(tk.Tk):
     TEXT_SCALES=[0.8,0.9,1.0,1.15,1.3,1.5,1.75]
     _TABS=[("Structure","td"),("3D Slicer","ts"),("Bands","tb"),("Current","tc"),
-           ("I-V","ti"),("Field & Mobility","tf"),("Results","tr")]
+           ("I-V","ti"),("Transient","tt"),("Field & Mobility","tf"),("Results","tr")]
 
     def __init__(self):
         super().__init__()
@@ -6389,6 +7179,15 @@ class App(tk.Tk):
         # power device: active area (mm2, 0 = none) and the series resistances
         # outside the simulated cell (mOhm cm2: substrate, contacts; mOhm: package)
         self.pw_area=tk.DoubleVar(value=0.); self.pw_rsp=tk.DoubleVar(value=0.); self.pw_rpkg=tk.DoubleVar(value=0.)
+        # time domain (Sweep page, Transient): source, circuit, duration, accuracy
+        self.run_mode=tk.StringVar(value="sweep")     # sweep | transient (what F6 runs)
+        self.tr_tgt=tk.StringVar(); self.tr_kind=tk.StringVar(value=dict(TR_WAVES)["sine"])
+        self.tr_v0=tk.DoubleVar(value=-10.); self.tr_v1=tk.DoubleVar(value=10.); self.tr_f=tk.DoubleVar(value=1e5)
+        self.tr_duty=tk.DoubleVar(value=50.); self.tr_rise=tk.DoubleVar(value=0.); self.tr_fall=tk.DoubleVar(value=0.)
+        self.tr_delay=tk.DoubleVar(value=0.); self.tr_width=tk.DoubleVar(value=0.); self.tr_pts=tk.StringVar(value="")
+        self.tr_circ=tk.StringVar(value=dict(TR_CIRCUITS)["RL"]); self.tr_R=tk.DoubleVar(value=1.); self.tr_L=tk.DoubleVar(value=0.)
+        self.tr_periods=tk.DoubleVar(value=3.); self.tr_tend=tk.DoubleVar(value=0.); self.tr_rtol=tk.DoubleVar(value=1e-3)
+        self.trd=None                                  # the last transient (run_transient_dev dict + display state)
         # structure view
         self.sec_plane=tk.StringVar(value="XY"); self.sec_pos=tk.DoubleVar(value=0.)
         self.sec_mesh=tk.BooleanVar(value=True); self.sec_3d=tk.BooleanVar(value=True)
@@ -7173,7 +7972,7 @@ class App(tk.Tk):
         an.add_command(label="Capacitances at this bias…",command=self._cap_here)
         an.add_command(label="On-resistance by region…",command=self._ron_here)
         an.add_separator()
-        an.add_command(label="Short-channel effects: planar, FinFET, GAA…",command=self._sce_win)
+        an.add_command(label="Short-channel effects: planar, FinFET, GAA…",command=self._cmp_sce_open)
         an.add_command(label="Compare devices (your own grid)…",command=self._cmp_win)
         mb.add_cascade(label="Analysis",menu=an)
         vm=tk.Menu(mb,**mkw)
@@ -7985,7 +8784,14 @@ class App(tk.Tk):
 
     def _page_sweep(self,p):
         fr=self._sec(p,"Sweep")
-        fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
+        mf=tk.Frame(fr,bg=C["panel"]); mf.pack(fill=tk.X,padx=4,pady=(4,0))
+        for val,txt in (("sweep","I-V sweep (DC)"),("transient","Transient (time domain)")):
+            ttk.Radiobutton(mf,text=txt,variable=self.run_mode,value=val,command=self._run_mode_changed).pack(side=tk.LEFT,padx=4)
+        Tip(mf,"What ↔ (F6) runs: a DC sweep of one terminal's voltage, or a time-domain run -\n"
+               "one terminal driven by a source waveform (sine, square, pulse, step …) through\n"
+               "a series R and L, the charge stored in the device followed in time.",self.F["small"])
+        self.sw_box=tk.Frame(fr,bg=C["panel"]); self.sw_box.pack(fill=tk.X)
+        fm=tk.Frame(self.sw_box,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
         self._L(fm,"Swept terminal",0,0)
         self.cb_tgt=self._CB(fm,self.iv_tgt,[],0,1,w=26,columnspan=3)
         self._L(fm,"V start",1,0); self._E(fm,self.ivS,1,1,9)
@@ -8010,12 +8816,14 @@ class App(tk.Tk):
                "a diode or a MOS capacitor gives C(V).  Exact in the off state (no DC current\n"
                "between the terminals); with a channel on the split of the channel charge\n"
                "between source and drain is an approximation (the I-V tab says so).",self.F["small"])
-        bf=tk.Frame(fr,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
-        self._btn(bf,"↔ Run sweep (F6)",self._sweep,bg="#7a3fc4",font=self.F["uib"]).pack(side=tk.LEFT,padx=2)
-        self._hint(fr,"The swept terminal may be a whole net (all members move together). A floating "
+        self._hint(self.sw_box,"The swept terminal may be a whole net (all members move together). A floating "
                       "terminal is solved for zero current at every point - e.g. an inverter output - which "
                       "turns the sweep into a transfer curve. All other contacts stay at the voltages in the "
                       "Contacts page.")
+        self.tr_box=tk.Frame(fr,bg=C["panel"]); self._tr_fields(self.tr_box)
+        self.sw_bf=bf=tk.Frame(fr,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
+        self.b_swp2=self._btn(bf,"↔ Run sweep (F6)",self._sweep,bg="#7a3fc4",font=self.F["uib"])
+        self.b_swp2.pack(side=tk.LEFT,padx=2)
         fr=self._sec(p,"Power device (die values)")
         fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
         self._L(fm,"Active area (mm²)",0,0); self._E(fm,self.pw_area,0,1,9); self._L(fm,"0 = per cell only",0,2)
@@ -8035,7 +8843,7 @@ class App(tk.Tk):
         for name,attr in self._TABS:
             f=tk.Frame(nb,bg=C["bg"]); nb.add(f,text=f" {name} "); setattr(self,attr,f)
         self._init_device_tab(); self._init_slicer_tab(); self._init_band_tab()
-        self._init_curr_tab(); self._init_fi_tab(); self._init_iv_tab(); self._init_results_tab()
+        self._init_curr_tab(); self._init_fi_tab(); self._init_iv_tab(); self._init_tr_tab(); self._init_results_tab()
 
     def _strip(self,parent):
         f=tk.Frame(parent,bg=C["panel"]); f.pack(fill=tk.X,padx=4,pady=(3,1)); return f
@@ -8069,7 +8877,8 @@ class App(tk.Tk):
                    ("prof","Current under a contact"),("rec","Line cut: recombination"),("3d","3-D current field")],
              "tf":[("E","Electric field"),("mu","Mobility")],
              "ti":[("lin","Linear I-V"),("log","Semi-log I-V (all terminals)"),("bjt","BJT: gain and f_T vs I_C"),
-                   ("cv","C-V: capacitances")]}
+                   ("cv","C-V: capacitances")],
+             "tt":[("wave","Voltages"),("cur","Current"),("prof","Carriers along the device"),("charge","Stored charge")]}
     def _panels_menu(self,parent,tab,cmd,side=tk.RIGHT):
         """A 'Panels ▾' menu button: show / hide each panel of a plot tab
         (the panels left take the room of the hidden ones)."""
@@ -8377,6 +9186,387 @@ class App(tk.Tk):
         self._panels_menu(cf,"ti",self._replot_iv)
         self.fiv,self.cviv=self._mfig(self.ti)
 
+    # ─── TRANSIENT (Sweep page, Transient mode; Transient tab) ─────────
+    _TR_ROWS={"sine":("v0","v1","f","td"),"square":("v0","v1","f","duty","tr","td"),
+              "pulse":("v0","v1","f","tw","tr","tf","td"),"step":("v0","v1","tr","td"),
+              "triangle":("v0","v1","f","td"),"dc":("v1",),"pwl":("pts",)}
+    def _tr_fields(self,box):
+        """The Transient form of the Sweep page (built once, rows shown per waveform)."""
+        fm=tk.Frame(box,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
+        self._L(fm,"Driven terminal",0,0)
+        self.cb_trt=self._CB(fm,self.tr_tgt,[],0,1,w=26,columnspan=3)
+        self._L(fm,"Circuit",1,0)
+        cb=self._CB(fm,self.tr_circ,[t for _,t in TR_CIRCUITS],1,1,w=26,columnspan=3)
+        cb.bind("<<ComboboxSelected>>",lambda e:self._tr_kind_changed())
+        self._L(fm,"Waveform",2,0)
+        cb=self._CB(fm,self.tr_kind,[t for _,t in TR_WAVES],2,1,w=14)
+        cb.bind("<<ComboboxSelected>>",lambda e:self._tr_kind_changed())
+        self._tr_rowsw={}
+        def row(key,label,var,r,c,w=11,hint=None):
+            lb=self._L(fm,label,r,c); en=self._E(fm,var,r,c+1,w)
+            if hint: Tip(en,hint,self.F["small"])
+            self._tr_rowsw[key]=(lb,en)
+        row("v0","Low (V)",self.tr_v0,3,0,hint="The source's low level (a step: its value before the step)")
+        row("v1","High (V)",self.tr_v1,3,2,hint="The source's high level (a step: its value after the step;\nconstant: its value)")
+        row("f","Frequency (Hz)",self.tr_f,4,0,hint="Periodic sources; a pulse with frequency 0 is a single pulse")
+        row("duty","Duty (%)",self.tr_duty,4,2,hint="Square wave: the share of the period at the high level")
+        row("tr","Rise (s)",self.tr_rise,5,0,hint="Rise time of the edges (a step: its ramp; 0 = a jump).\nSquare wave: 0 = 1 % of the period")
+        row("tf","Fall (s)",self.tr_fall,5,2,hint="Fall time of a pulse (0 = the rise time)")
+        row("td","Delay (s)",self.tr_delay,6,0,hint="The source starts (or steps) after this time")
+        row("tw","Width (s)",self.tr_width,6,2,hint="Pulse: time at the high level")
+        lb=self._L(fm,"Points t,V;…",7,0); en=self._E(fm,self.tr_pts,7,1,34,columnspan=3)
+        Tip(en,"Piecewise linear: time,value pairs separated by ; e.g. 0,0; 1e-6,10; 2e-6,10; 3e-6,-5",self.F["small"])
+        self._tr_rowsw["pts"]=(lb,en)
+        self.tr_lR=self._L(fm,"R (Ω)",8,0); self.tr_eR=self._E(fm,self.tr_R,8,1,11)
+        self.tr_lL=self._L(fm,"L (H)",8,2); self.tr_eL=self._E(fm,self.tr_L,8,3,11)
+        Tip(self.tr_eR,"Series resistance of the die (Power device: active area below; 0 mm² = per simulated cell)",self.F["small"])
+        Tip(self.tr_eL,"Series inductance: sets di/dt at turn-off (an inductive switching test)",self.F["small"])
+        self._L(fm,"Periods",9,0); e=self._E(fm,self.tr_periods,9,1,11)
+        Tip(e,"How long to run, in periods of a periodic source",self.F["small"])
+        self._L(fm,"or end (s)",9,2); e=self._E(fm,self.tr_tend,9,3,11)
+        Tip(e,"End time in seconds (0 = the periods; a step or a single pulse needs one)",self.F["small"])
+        self._L(fm,"Accuracy",10,0); e=self._E(fm,self.tr_rtol,10,1,11)
+        Tip(e,"Relative error per step (local truncation error, 1e-3 is a good default;\n"
+              "1e-4 for precise waveforms - more steps)",self.F["small"])
+        self.tr_info=tk.Label(box,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w",justify="left")
+        self.tr_info.pack(fill=tk.X,padx=8)
+        self._hint(box,"One terminal (a net) follows the source through the series R and L; every other contact stays "
+                       "at its Contacts-page voltage. The run starts from the DC operating point at the source's value "
+                       "at t = 0. Currents and R, L are die values when Power device → Active area is set "
+                       "(the cell scaled up), else per simulated cell. A current source drives the terminal with "
+                       "the waveform in amperes. Results: the Transient tab - the time slider there puts any "
+                       "moment into the other tabs.")
+        self._tr_kind_changed()
+    def _tr_key(self,var,table):
+        rev={t:k for k,t in table}; return rev.get(var.get(),table[0][0])
+    def _tr_kind_changed(self):
+        k=self._tr_key(self.tr_kind,TR_WAVES); ck=self._tr_key(self.tr_circ,TR_CIRCUITS)
+        show=set(self._TR_ROWS.get(k,()))
+        for key,(lb,en) in self._tr_rowsw.items():
+            if key in show: lb.grid(); en.grid()
+            else: lb.grid_remove(); en.grid_remove()
+        u="A" if ck=="I" else "V"
+        lo,hi=("Before (%s)","After (%s)") if k=="step" else (("Value (%s)",)*2 if k=="dc" else ("Low (%s)","High (%s)"))
+        self._tr_rowsw["v0"][0].configure(text=lo%u); self._tr_rowsw["v1"][0].configure(text=hi%u)
+        for w in (self.tr_lR,self.tr_eR,self.tr_lL,self.tr_eL):
+            if ck=="RL": w.grid()
+            else: w.grid_remove()
+        self._tr_note()
+    def _tr_note(self):
+        try:
+            s=self._tr_settings(strict=False); n=self._tr_cells()
+            T=wave_period(s["wave"]); te=tr_end_time(s)
+            txt=f"Runs {fmt_time(te)}"+(f" = {te/T:.3g} periods of {fmt_time(T)}" if T else "")
+            txt+=f" · die = {n:.3g} cells" if n!=1. else " · values per simulated cell (no active area)"
+            fast=tr_newton_fits(self._fnum(self.Nx,2),self._fnum(self.Ny,2),self._fnum(self.Nz,2),self.mesh_type.get()=="tri")
+            txt+=(" · coupled Newton (fast)" if fast else " · Gummel loop: a 2-D/3-D mesh - expect minutes")
+            self.tr_info.configure(text=txt)
+        except Exception: self.tr_info.configure(text="")
+    def _tr_cells(self):
+        return tr_cells((self._fnum(self.Lx,1.),self._fnum(self.Ly,1.),self._fnum(self.Lz,1.)),self._power())
+    def _run_mode_changed(self):
+        tr=self.run_mode.get()=="transient"
+        if tr:
+            self.sw_box.pack_forget(); self.tr_box.pack(fill=tk.X,before=self.sw_bf); self._tr_note()
+        else:
+            self.tr_box.pack_forget(); self.sw_box.pack(fill=tk.X,before=self.sw_bf)
+        txt="⏱ Transient" if tr else "↔ Sweep"
+        try:
+            self.b_swp.configure(text=txt); self.b_swp2.configure(text=("⏱ Run transient (F6)" if tr else "↔ Run sweep (F6)"))
+        except Exception: pass
+    def _tr_settings(self,strict=True):
+        """The Transient form as a settings dict (tr_settings); strict: raise ValueError on a bad field."""
+        def f(v,name,lo=None):
+            try: x=float(v.get())
+            except Exception:
+                if strict: raise ValueError(f"Transient: {name} must be a number")
+                return 0.
+            if not math.isfinite(x) or (lo is not None and x<lo):
+                if strict: raise ValueError(f"Transient: {name} must be ≥ {lo:g}")
+                return 0.
+            return x
+        k=self._tr_key(self.tr_kind,TR_WAVES); ck=self._tr_key(self.tr_circ,TR_CIRCUITS)
+        pts=[]
+        if k=="pwl":
+            for part in str(self.tr_pts.get()).replace("\\n",";").split(";"):
+                part=part.strip()
+                if not part: continue
+                try:
+                    a,b=[float(x) for x in part.replace(" ",",").split(",") if x!=""][:2]; pts.append([a,b])
+                except Exception:
+                    if strict: raise ValueError(f"Transient points: '{part}' is not 'time,value'")
+        w=dict(kind=k,v0=f(self.tr_v0,"low"),v1=f(self.tr_v1,"high"),f=f(self.tr_f,"frequency",0.),
+               duty=f(self.tr_duty,"duty",0.)/100.,tr=f(self.tr_rise,"rise",0.),tf=f(self.tr_fall,"fall",0.),
+               td=f(self.tr_delay,"delay",0.),tw=f(self.tr_width,"width",0.),pts=pts)
+        s=tr_settings(dict(tgt=self._gmap.get(self.tr_tgt.get()),wave=w,
+                           circ=dict(kind=ck,R=f(self.tr_R,"R",0.),L=f(self.tr_L,"L",0.)),
+                           periods=f(self.tr_periods,"periods",0.),t_end=f(self.tr_tend,"end time",0.),
+                           rtol=f(self.tr_rtol,"accuracy",0.)))
+        return s
+    def _tr_apply(self,s):
+        """Put a transient settings dict into the form."""
+        s=tr_settings(s); w=s["wave"]; c=s["circ"]
+        self.tr_kind.set(dict(TR_WAVES).get(w.get("kind"),TR_WAVES[0][1]))
+        self.tr_circ.set(dict(TR_CIRCUITS).get(c.get("kind"),TR_CIRCUITS[0][1]))
+        for v,k,sc in ((self.tr_v0,"v0",1.),(self.tr_v1,"v1",1.),(self.tr_f,"f",1.),(self.tr_duty,"duty",100.),
+                       (self.tr_rise,"tr",1.),(self.tr_fall,"tf",1.),(self.tr_delay,"td",1.),(self.tr_width,"tw",1.)):
+            v.set(float(w.get(k,0.) or 0.)*sc)
+        self.tr_pts.set("; ".join(f"{a:g},{b:g}" for a,b in (w.get("pts") or [])))
+        self.tr_R.set(float(c.get("R",0.) or 0.)); self.tr_L.set(float(c.get("L",0.) or 0.))
+        self.tr_periods.set(float(s.get("periods",3.) or 0.)); self.tr_tend.set(float(s.get("t_end",0.) or 0.))
+        self.tr_rtol.set(float(s.get("rtol",1e-3)))
+        rev={k:d for d,k in self._gmap.items()}
+        if s.get("tgt") in rev: self.tr_tgt.set(rev[s["tgt"]])
+        self._tr_kind_changed()
+
+    def _transient(self):
+        if self.busy: return
+        try: t,solver,models,T,graded=self._snapshot()
+        except ValueError as e: messagebox.showerror("Cannot run the transient",str(e)); return
+        try: s=self._tr_settings()
+        except ValueError as e: messagebox.showerror("Cannot run the transient",str(e)); return
+        cons=t["cons"]; groups=con_groups(cons)
+        bad=tr_check(s,groups)
+        if bad: messagebox.showerror("Cannot run the transient","Transient: "+"; ".join(bad)+"."); return
+        sig=device_signature(t,solver,models,T,graded)
+        vapp=[c.V for c in cons]; L=(t["Lx"],t["Ly"],t["Lz"]); pw=self._power()
+        te=tr_end_time(s); job=Job("transient",1); job.nthreads=self._nthreads(); job.frac=0.
+        self._trlive=dict(t=[],I=[],V=[],Vs=[]); self._trlive_last=0.; self._trlive_tgt=group_of(cons,s["tgt"])
+        self.sv.set(f"Transient {s['tgt']}: {fmt_time(te)}…"); self._log(f"Transient {self.tname}: {s['tgt']}, "
+                    f"{dict(TR_WAVES)[s['wave']['kind']]}, {dict(TR_CIRCUITS)[s['circ']['kind']]}, {fmt_time(te)}")
+        reuse=bool(self.reuse_sol.get()); self.nb.select(self.tt)
+        def on_step(k,rec): self._q.put(("trpoint",rec))
+        def work(job):
+            fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
+            R=run_transient_dev(cons,s,L,pw,vapp=vapp,job=job,on_step=on_step)
+            self._c_ok=True
+            s_=pull()
+            if s_ is not None:
+                s_["dev"]=dict(regs=t["regs"],cons=cons,sheets=t.get("sheets",[]),L=L,defects=t.get("defects") or [])
+                s_["models"]=models
+            return dict(R=R,s=s_,fresh=fresh,dt=time.time()-job.t0,stopped=job.stop,cons=cons,vapp=vapp,
+                        t=t,models=models,T=T,dev=dict(regs=t["regs"],cons=cons,sheets=t.get("sheets",[]),L=L,
+                        defects=t.get("defects") or []))
+        self._start(job,work,self._tr_done)
+    def _tr_point(self,rec):
+        lv=self._trlive; m=self._tr_cells()
+        lv["t"].append(rec["t"]); lv["Vs"].append(rec["Vs"])
+        lv["I"].append(rec["I"]); lv["V"].append(rec["V"])
+        now=time.time()
+        if now-self._trlive_last>0.7 and len(lv["t"])>2:
+            self._trlive_last=now
+            try: self._plot_tr(live=True)
+            except Exception: pass
+    def _tr_done(self,r):
+        R=r["R"]; st=R["stats"]; mt=R["metrics"]
+        self.trd=dict(R=R,cons=r["cons"],labels=[c.label for c in r["cons"]],tname=self.tname,dev=r["dev"],
+                      models=r["models"],T=r["T"],k=len(R["snaps"])-1,device=self._device_json_safe(),sig=self._c_sig)
+        state="STOPPED" if r["stopped"] else ("done" if st.get("done") else f"stopped at {fmt_time(st.get('t_end',0.))}")
+        self.cv2.set(f"transient {st['steps']} steps · {r['dt']:.1f} s")
+        self.sv.set(f"Transient {state}: {st['steps']} steps ({st['rejected']} repeated for accuracy, "
+                    f"{st['failed']} for convergence), {r['dt']:.1f} s"+("" if st.get("newton") else " (Gummel path)"))
+        self._log(f"Transient {state}: {st['steps']} steps, {st['its']} iterations, {r['dt']:.1f} s; "+tr_summary(mt))
+        if r["s"] is not None:
+            self.sol=r["s"]; self._c_sol=r["s"]
+            self._sol_ctx=dict(vapp=list(np.asarray(R["V"])[-1]) if len(R["t"]) else r["vapp"],flt=[],Vx=None,
+                               note=f"transient, t = {fmt_time(R['t'][-1]) if len(R['t']) else 0}")
+            self._new_solution_views()
+        self._tr_slider_range(); self._plot_tr(); self.nb.select(self.tt)
+    def _device_json_safe(self):
+        try: return self._device_json()
+        except Exception: return None
+
+    def _init_tr_tab(self):
+        cf=self._strip(self.tt)
+        tk.Label(cf,text="Time",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(4,2))
+        self.tr_pos=tk.IntVar(value=0)
+        self.tr_scale=ttk.Scale(cf,from_=0,to=1,orient=tk.HORIZONTAL,command=lambda v:self._tr_slider(v))
+        self.tr_scale.pack(side=tk.LEFT,fill=tk.X,expand=True,padx=4)
+        self.tr_tl=tk.Label(cf,text="—",bg=C["panel"],fg=C["yellow"],font=self.F["mono"],width=16,anchor="w")
+        self.tr_tl.pack(side=tk.LEFT,padx=4)
+        b=self._btn(cf,"Show in all tabs",self._tr_show_snap,bg=C["border"]); b.pack(side=tk.LEFT,padx=4)
+        Tip(b,"Put the device's state at the slider's time into the other tabs (Bands, 3D Slicer,\n"
+              "Current, Field) - the plasma being swept out, the depletion region growing.",self.F["small"])
+        b=self._btn(cf,"GIF…",self._tr_gif,bg=C["border"]); b.pack(side=tk.LEFT,padx=4)
+        Tip(b,"Save the run as an animated GIF: the waveforms with a moving cursor and the\n"
+              "electron and hole densities along the device at each moment.",self.F["small"])
+        self._panels_menu(cf,"tt",self._plot_tr)
+        self.ftr,self.cvtr=self._mfig(self.tt,fs=(13,6))
+    def _tr_slider_range(self):
+        d=self.trd; n=len((d or {}).get("R",{}).get("snaps") or [])
+        self.tr_scale.configure(from_=0,to=max(n-1,1)); self.tr_scale.set(max(n-1,0))
+        self._tr_label(max(n-1,0))
+    def _tr_label(self,k):
+        d=self.trd
+        try: self.tr_tl.configure(text=f"t = {fmt_time(d['R']['snaps'][k][0])}")
+        except Exception: self.tr_tl.configure(text="—")
+    def _tr_slider(self,v):
+        d=self.trd
+        if not d or not d["R"].get("snaps"): return
+        k=int(round(float(v))); k=max(0,min(k,len(d["R"]["snaps"])-1))
+        if k==d.get("k"): return
+        d["k"]=k; self._tr_label(k); self._debounce("_tr_after",lambda:self._plot_tr(),120)
+    def _tr_show_snap(self):
+        d=self.trd
+        if self.busy: return
+        if not d or not d["R"].get("snaps"):
+            messagebox.showinfo("Transient","Run a transient first (Sweep page → Transient, F6)."); return
+        k=d.get("k",0); ts,st=d["R"]["snaps"][k]
+        if st is None: messagebox.showinfo("Transient","This run holds no field states (a light results file)."); return
+        R=d["R"]; i=int(np.argmin(np.abs(np.asarray(R["t"])-ts)))
+        try:
+            for c,V in enumerate(np.asarray(R["V"])[i]): api_setV(c,float(V))
+            if not set_state(st): raise ValueError("the core did not accept the state (another device is loaded?)")
+            s=pull()
+        except Exception as e: messagebox.showerror("Transient",f"Cannot show this moment: {e}"); return
+        if s is None: return
+        s["dev"]=d["dev"]; s["models"]=d["models"]
+        self.sol=s; self._c_sol=s
+        self._sol_ctx=dict(vapp=[float(v) for v in np.asarray(R["V"])[i]],flt=[],Vx=None,note=f"transient, t = {fmt_time(ts)}")
+        self._fill_results(s,d["cons"],self._sol_ctx["vapp"],[],None,note=self._sol_ctx["note"])
+        self._new_solution_views(); self.sv.set(f"Showing the transient at t = {fmt_time(ts)} in every tab")
+
+    def _tr_ax(self,ax,grid=True):
+        ax.set_facecolor(C["bg"])
+        if grid: ax.grid(alpha=0.25)
+    def _tr_prof_setup(self,d):
+        """Per-node ln N_c,eff, ln N_v,eff of the mesh now in the core (the run's):
+        any stored state then gives its densities, n = exp(lnc + (psi - phi_n)/VT)."""
+        if d.get("lnc") is not None: return True
+        try:
+            Nx,Ny,Nz=api_Nx(),api_Ny(),api_Nz(); N=Nx*Ny*Nz
+            st=(d["R"].get("snaps") or [(0,None)])[-1][1]
+            if st is None or len(st[0])!=N or _PRISM is not None: return False
+            def get(w):
+                b=(D*N)(); api_bulk(w,b); return np.frombuffer(b,dtype=np.float64,count=N).copy()
+            VT=1.380649e-23*float(d.get("T",300.))/1.602176634e-19
+            psi,n,p,qn,qp,kind=get(0),get(1),get(2),get(15),get(16),get(13)
+            semi=np.rint(kind)==0
+            with np.errstate(all="ignore"):
+                d["lnc"]=np.where(semi,np.log(np.maximum(n,1e-300))-(psi-qn)/VT,np.nan)
+                d["lnv"]=np.where(semi,np.log(np.maximum(p,1e-300))-(qp-psi)/VT,np.nan)
+            d["VT"]=VT; d["shape"]=(Nz,Ny,Nx)
+            d["xyz"]=(np.array([api_xs(i) for i in range(Nx)]),np.array([api_ys(j) for j in range(Ny)]),
+                      np.array([api_zs(l) for l in range(Nz)]))
+            Nn=get(14); d["Nnet"]=np.where(semi,np.abs(Nn),np.nan)
+            return True
+        except Exception: return False
+    def _tr_profile(self,d,k):
+        """(position nm, log10 n, log10 p, log10 |N|) in cm^-3 along the middle of the cell's longest axis at snapshot k."""
+        if not self._tr_prof_setup(d): return None
+        ts,st=d["R"]["snaps"][k]
+        if st is None: return None
+        Nz,Ny,Nx=d["shape"]; ax=int(np.argmax([Nx,Ny,Nz]))
+        idx=[Nz//2,Ny//2,Nx//2]; idx[2-ax]=slice(None); idx=tuple(idx)
+        r=lambda a: np.asarray(a,float).reshape(Nz,Ny,Nx)[idx]
+        psi,qn,qp=(r(a) for a in st); VT=d["VT"]
+        with np.errstate(all="ignore"):
+            ln=(r(d["lnc"])+(psi-qn)/VT)/math.log(10.)-6.; lp=(r(d["lnv"])+(qp-psi)/VT)/math.log(10.)-6.
+            lN=np.log10(np.maximum(r(d["Nnet"]),1.))-6.
+        pos=d["xyz"][ax]*1e9
+        return pos,ln,lp,lN,"xyz"[ax]
+
+    def _plot_tr(self,live=False):
+        fig,cv=self.ftr,self.cvtr
+        d=self.trd
+        if live:
+            lv=self._trlive; m=self._tr_cells()
+            if not lv["t"]: return
+            t=np.asarray(lv["t"]); Iall=np.asarray(lv["I"]); Vall=np.asarray(lv["V"]); Vs=np.asarray(lv["Vs"])
+            tgt=[c for c in getattr(self,"_trlive_tgt",[0]) if c<Iall.shape[1]] or [0]
+            I=Iall[:,tgt].sum(axis=1)*m; V=Vall[:,tgt[0]]; R=None; mt={}
+            ck=self._tr_key(self.tr_circ,TR_CIRCUITS)
+        else:
+            if not d: self._placeholder(fig,cv,"No transient yet - Sweep page → Transient, then ⏱ (F6)"); return
+            R=d["R"]; m=float(R.get("m",1.)); tgt=list(R.get("tgt") or [0])
+            t=np.asarray(R["t"]); I=np.asarray(R["I"])[:,tgt].sum(axis=1)*m; V=np.asarray(R["V"])[:,tgt[0]]
+            Vs=np.asarray(R["Vs"]); mt=R.get("metrics") or {}
+            ck=((R.get("s") or {}).get("circ") or {}).get("kind","RL")
+            if ck=="I": Vs=Vs*m
+        vis=self._vis("tt")
+        if not live and not (R.get("snaps")): vis=[k for k in vis if k!="prof"]
+        if not vis: self._no_panels(fig,cv); return
+        fig.clear(); n=len(vis)
+        tu,tf=1.,1.
+        span=float(t[-1]-t[0]) if len(t) else 1.
+        for u,f_ in (("s",1.),("ms",1e-3),("µs",1e-6),("ns",1e-9),("ps",1e-12)):
+            if span>=f_*0.999 or u=="ps": tu,tf=u,f_; break
+        tt=t/tf
+        cols=2 if n>1 else 1; rows=(n+1)//2
+        gs=GridSpec(rows,cols,figure=fig,hspace=0.42,wspace=0.28,left=0.07,right=0.97,top=0.9,bottom=0.1)
+        cur=None
+        if d and not live and R.get("snaps"):
+            k=max(0,min(d.get("k",0),len(R["snaps"])-1)); cur=R["snaps"][k][0]/tf
+        for i,key in enumerate(vis):
+            ax=fig.add_subplot(gs[i//cols,i%cols]); self._tr_ax(ax)
+            if key=="wave":
+                if ck=="I":
+                    ax.plot(tt,V,color=TCOLS[0],lw=1.4,label="terminal voltage")
+                    ax.set_ylabel("V (V)")
+                    a2=ax.twinx(); self._tr_ax(a2,grid=False); a2.plot(tt,Vs,color=TCOLS[2],lw=1.,ls="--",label="source (A)")
+                    a2.set_ylabel("source current (A)")
+                else:
+                    ax.plot(tt,Vs,color=TCOLS[2],lw=1.,ls="--",label="source")
+                    ax.plot(tt,V,color=TCOLS[0],lw=1.4,label="terminal")
+                    ax.set_ylabel("V (V)")
+                ax.legend(loc="best",fontsize=8,framealpha=0.5); ax.set_title("Voltages",fontsize=10,color=C["text"])
+            elif key=="cur":
+                ax.plot(tt,I,color=TCOLS[1],lw=1.4); ax.axhline(0,color=C["sub"],lw=0.6)
+                ax.set_ylabel("I (A, die)" if m!=1. else "I (A, cell)")
+                if "IRM" in mt and not live:
+                    ax.axhline(mt["IRM"],color=TCOLS[3],lw=0.8,ls=":")
+                    if "t0" in mt: ax.axvline(mt["t0"]/tf,color=TCOLS[3],lw=0.8,ls=":")
+                    if "trr" in mt and "t0" in mt: ax.axvline((mt["t0"]+mt["trr"])/tf,color=TCOLS[3],lw=0.8,ls="--")
+                ax.set_title("Current into the driven terminal",fontsize=10,color=C["text"])
+            elif key=="charge":
+                if R is not None and len(t):
+                    qn=(np.asarray(R["Qn"])-np.nanmin(R["Qn"]))*m*1e6; qp=(np.asarray(R["Qp"])-np.nanmin(R["Qp"]))*m*1e6
+                    ax.plot(tt,qn,color=TCOLS[0],lw=1.2,label="electrons"); ax.plot(tt,qp,color=TCOLS[3],lw=1.2,label="holes")
+                    ax.legend(loc="best",fontsize=8,framealpha=0.5)
+                ax.set_ylabel("stored charge (µC)" if m!=1. else "stored charge (µC, cell)")
+                ax.set_title("Charge stored in the device (above its lowest value in the run)",fontsize=10,color=C["text"])
+            elif key=="prof":
+                pr=self._tr_profile(d,d.get("k",0)) if (d and not live) else None
+                if pr is not None:
+                    pos,ln,lp,lN,an=pr
+                    ax.plot(pos/1e3,ln,color=TCOLS[0],lw=1.4,label="n"); ax.plot(pos/1e3,lp,color=TCOLS[3],lw=1.4,label="p")
+                    ax.plot(pos/1e3,lN,color=C["sub"],lw=0.8,ls="--",label="|N_D − N_A|")
+                    hi=np.nanmax(np.concatenate([ln,lp,lN])) if len(ln) else 20.
+                    ax.set_ylim(max(hi-14.,-5.),hi+0.5); ax.set_xlabel(f"{an} (µm)"); ax.set_ylabel("log₁₀ density (cm⁻³)")
+                    ax.legend(loc="best",fontsize=8,framealpha=0.5)
+                    ax.set_title(f"Carriers along the device at t = {fmt_time(R['snaps'][d.get('k',0)][0])}",fontsize=10,color=C["text"])
+                else: ax.text(0.5,0.5,"(after the run)",ha="center",va="center",color=C["sub"],transform=ax.transAxes)
+                continue
+            ax.set_xlabel(f"t ({tu})")
+            if cur is not None: ax.axvline(cur,color=C["yellow"],lw=1.0,alpha=0.8)
+        title=f"{(d or {}).get('tname',self.tname)} - transient"
+        if mt and not live: title+="   "+tr_summary(mt,short=True)
+        fig.suptitle(title,fontsize=10,color=C["text"])
+        cv.draw_idle()
+    def _tr_gif(self):
+        d=self.trd
+        if not d or not d["R"].get("snaps"):
+            messagebox.showinfo("Transient","Run a transient first (Sweep page → Transient, F6)."); return
+        try: from PIL import Image
+        except Exception: messagebox.showerror("Export GIF","Needs Pillow (pip install pillow)."); return
+        p=filedialog.asksaveasfilename(defaultextension=".gif",filetypes=[("Animated GIF","*.gif")],
+                                       initialfile=f"{(d.get('tname') or 'device').replace(' ','_').replace(':','')}_transient.gif")
+        if not p: return
+        keep=d.get("k",0); frames=[]; pal=None
+        try:
+            n=len(d["R"]["snaps"])
+            for k in range(n):
+                d["k"]=k; self._plot_tr(); self.cvtr.draw()
+                img=Image.fromarray(np.asarray(self.cvtr.buffer_rgba())[:,:,:3].copy())
+                if pal is None: pal=img.quantize(colors=GIF_COLORS)
+                frames.append(img.quantize(palette=pal))
+                if k%10==0: self.sv.set(f"Writing GIF… frame {k+1}/{n}"); self.update_idletasks()
+            frames[0].save(p,save_all=True,append_images=frames[1:],duration=[120]*(len(frames)-1)+[1500],loop=0)
+            self.sv.set(f"Saved the transient ({len(frames)} frames) to {p}"); self._log(f"Transient GIF → {p}")
+        except Exception as e: messagebox.showerror("Export GIF",str(e))
+        finally:
+            d["k"]=keep; self._plot_tr()
+
     def _init_results_tab(self):
         pw=ttk.PanedWindow(self.tr,orient=tk.VERTICAL); pw.pack(fill=tk.BOTH,expand=True)
         top=tk.Frame(pw,bg=C["panel"])
@@ -8470,6 +9660,9 @@ class App(tk.Tk):
         if not tgt:
             ivc=t.get("ivc",0); tgt=next((k for k,idx in groups if ivc in idx),groups[0][0] if groups else "")
         self._refresh_groups(tgt=tgt,flt=t.get("ivfloat") or "(none)",out=t.get("ivout") or "auto")
+        self._tr_apply(dict(t.get("tran") or {},tgt=(t.get("tran") or {}).get("tgt") or tgt))
+        self.run_mode.set(t.get("run","sweep")); self._run_mode_changed()
+        self.trd=None; self._plot_tr()
         self._rfr(redraw=False); self._rfi(redraw=False); self._rfc(redraw=False); self._rfd(redraw=False); self._def_centre(); self._def_sc_whole()
         pk=t.get("prof")                  # Current tab: show the current under this contact
         if pk and group_of(self.cons,pk):
@@ -8511,9 +9704,13 @@ class App(tk.Tk):
         cur_t=self._gmap.get(self.iv_tgt.get()) if tgt is None else tgt
         cur_f=self._gmap.get(self.iv_flt.get(),"(none)") if flt is None else flt
         cur_o=self._gmap.get(self.iv_out.get(),"auto") if out is None else out
+        cur_tr=self._gmap.get(self.tr_tgt.get()) if hasattr(self,"cb_trt") else None
         self.cb_tgt.configure(values=disp)
         self.cb_flt.configure(values=["(none)"]+disp)
         self.cb_out.configure(values=["auto"]+disp)
+        if hasattr(self,"cb_trt"):
+            self.cb_trt.configure(values=disp)
+            self.tr_tgt.set(rev.get(cur_tr,rev.get(cur_t,disp[0] if disp else "")))
         self.iv_tgt.set(rev.get(cur_t,disp[0] if disp else ""))
         self.iv_flt.set(rev.get(cur_f,"(none)"))
         self.iv_out.set(rev.get(cur_o,"auto"))
@@ -9082,13 +10279,15 @@ class App(tk.Tk):
             t,it,res,steps,phase,tot=progress()
             ph={1:"equilibrium",2:"gate ramp",3:"bias ramp"}.get(int(phase),"")
             el=time.time()-job.t0
-            if job.kind=="sweep":
+            if job.kind=="transient":
+                frac=min(max(getattr(job,"frac",0.),0.),1.); txt=f"step {job.k} · Newton {job.ev}" if job.k else "starting"
+            elif job.kind=="sweep":
                 frac=(job.k+min(max(t,0.),1.))/max(job.N,1)
                 ex=getattr(job,"extra",0)
                 txt=getattr(job,"tag","")+f"point {min(job.k+1,job.N)}/{job.N}"+(f" (+{ex} refined)" if ex else "")
             else:
                 frac=min(max(t,0.),1.); txt="solving"
-            if job.ev>1: txt+=f" · I=0 search #{job.ev}"
+            if job.ev>1 and job.kind!="transient": txt+=f" · I=0 search #{job.ev}"
             if ph: txt+=f" · {ph} {100*t:.0f}% · Gummel {int(it)} · res {res:.1e}"
             if job.stop: txt="stopping…"
             self.pg["value"]=100.*frac; self.pg_txt.set(f"{txt} · {el:.0f} s")
@@ -9097,6 +10296,7 @@ class App(tk.Tk):
             while True:
                 kind,data=self._q.get_nowait()
                 if kind=="point": self._iv_point(data)
+                elif kind=="trpoint": self._tr_point(data)
                 elif kind=="call":                 # a worker asks the Tk thread to run this
                     try: data()
                     except Exception: self._log("ERROR: "+traceback.format_exc().strip().splitlines()[-1])
@@ -9212,6 +10412,7 @@ class App(tk.Tk):
 
     def _sweep(self):
         if self.busy: return
+        if self.run_mode.get()=="transient": return self._transient()
         try: t,solver,models,T,graded=self._snapshot()
         except ValueError as e: messagebox.showerror("Cannot sweep",str(e)); return
         try:
@@ -11908,6 +13109,7 @@ class App(tk.Tk):
                               out=self._gmap.get(self.iv_out.get()),Vs=self.ivS.get(),Ve=self.ivE.get(),
                               N=self.ivN.get(),bv=self.bv_thr.get(),cap=bool(self.iv_cap.get())),
                    power=dict(area=self._fnum(self.pw_area),rsp=self._fnum(self.pw_rsp),rpkg=self._fnum(self.pw_rpkg)),
+                   run=self.run_mode.get(),transient=self._tr_settings(strict=False),
                    solver=dict(T=self.T.get(),max_p=self.max_p.get(),max_c=self.max_c.get(),max_g=self.max_g.get(),
                                tol_p=self.tol_p.get(),tol_c=self.tol_c.get(),bgn=self.m_bgn.get(),
                                tau=self.m_tau.get(),vsat=self.m_vsat.get(),qc=self.m_qc.get(),
@@ -11964,9 +13166,18 @@ class App(tk.Tk):
         if device_signature(t,solver,models,T,graded)!=self._c_sig:
             messagebox.showinfo("Save results","The device or the solver settings were changed after the last run. "
                                 "Run it again (or undo the change) before saving its results."); return
+        trd=self.trd if (self.trd is not None and self.trd.get("sig")==self._c_sig and self.trd["R"].get("snaps")) else None
+        if trd is not None and self.run_mode.get()!="transient": trd=None    # (DC mode: the solution and sweeps)
         p=filedialog.asksaveasfilename(defaultextension=".npz",filetypes=[("SemiSim results","*.npz")],
-                                       initialfile=f"{self.tname or 'device'}_results.npz".replace(" ","_").replace(":",""))
+                                       initialfile=f"{self.tname or 'device'}_{'transient' if trd else 'results'}.npz".replace(" ","_").replace(":",""))
         if not p: return
+        if trd is not None:
+            try:
+                tr_results(p,self._device_json(),trd["R"],note=self.tname)
+                mb=os.path.getsize(p)/1e6
+                self.sv.set(f"Transient saved → {p} ({mb:.1f} MB)"); self._log(f"Transient results saved to {p} ({mb:.1f} MB)")
+            except Exception: messagebox.showerror("Save results",traceback.format_exc())
+            return
         try:
             ctx=getattr(self,"_sol_ctx",None) or {}
             st=dict(name="solution",label=ctx.get("note") or "solution",Vs=list(s.get("Vs") or []),
@@ -12006,7 +13217,9 @@ class App(tk.Tk):
         self._apply_device_json(d,regs,cons,sheets,defects,src=p,label=f"results from {os.path.basename(p)}")
         try: t,solver,models,T,graded=self._snapshot()
         except ValueError as e: messagebox.showerror("Open results",str(e)); return
-        if k is None: k=int((res.get("extra") or {}).get("current",0) or 0)
+        if k is None:
+            ex=res.get("extra") or {}
+            k=len(res["states"])-1 if ex.get("tool")=="transient" else int(ex.get("current",0) or 0)
         k=min(max(int(k),0),len(res["states"])-1)
         sig=device_signature(t,solver,models,T,graded)
         job=Job("run",1); job.nthreads=self._nthreads()
@@ -12049,188 +13262,69 @@ class App(tk.Tk):
             rec["show"]=bool(pi.get("show",True)); rec["when"]=pi.get("when",rec["when"]); self.pins.append(rec)
         if any("pin" in sw["info"] for sw in res["sweeps"]): self._pins_fill()
         if self.ivd is not None: self._plot_iv()
+        R=tr_from_results(res)
+        if R is not None:
+            dev=dict(regs=self.regs,cons=cons,sheets=self.sheets,L=(self._fnum(self.Lx),self._fnum(self.Ly),self._fnum(self.Lz)),
+                     defects=self.defects)
+            self.trd=dict(R=R,cons=cons,labels=[c.label for c in cons],tname=self.tname,dev=dev,models=s.get("models") if s else 0,
+                          T=self._fnum(self.T,300.),k=r["k"],device=res["device"],sig=self._c_sig)
+            self.run_mode.set("transient"); self._run_mode_changed()
+            self._tr_slider_range(); self.tr_scale.set(r["k"]); self.trd["k"]=r["k"]; self._tr_label(r["k"]); self._plot_tr()
         msg=(f"Results opened: {os.path.basename(r['p'])} - {st.get('label') or 'solution'}, computed "
              f"{res.get('created') or '?'} with SemiSim 3D {res.get('program','?')}; "
              +("the file holds no fields (a light copy), so this state was solved now"
                if r.get("solved") else "nothing solved")+f" ({time.time()-r['t0']:.1f} s)")
         self.sv.set(msg); self._log(msg)
-        self.cv2.set(f"opened · {len(res['sweeps'])} sweep(s)"); self.nb.select(self.tb)
+        self.cv2.set(f"opened · {len(res['sweeps'])} sweep(s)"); self.nb.select(self.tt if R is not None else self.tb)
 
     # ─── SHORT-CHANNEL GRID (Analysis → Short-channel effects) ──
     SCE_COL={"planar":"Planar (bulk)","finfet":"FinFET (tri-gate)","gaa":"Gate all around (nanowire)"}
     SCE_GATES={"planar":"one gate, on top","finfet":"gate on 3 sides of an 8 nm fin",
                "gaa":"gate all around an 8 nm wire"}
-    SCE_LEGEND=("Maps: a vertical cut along the channel through its middle (x from the gate's source edge), "
-                "gate off (V_G = 0).  Colour: electron density; lighter area inside white lines: the depletion "
-                "regions (carriers below half the doping); thin lines: equipotentials every 0.1 V; grey: oxide, "
-                "light grey: gate metal.  Toggle V_D to see the drain's depletion region and field spread "
-                "towards the source.  Barrier: the lowest conduction-band edge of every cross-section along "
-                "the channel - the barrier the source electrons must climb; the drain lowers it (DIBL).  "
-                "Verdict: works = SS ≤ 80 mV/dec and DIBL ≤ 100 mV/V.  λ: natural length (how far the "
-                "source and drain reach into the channel).")
-    def _sce_default_dir(self):
-        return self._load_settings().get("sce_dir") or os.path.join(os.path.expanduser("~"),"SemiSim3D","short-channel")
-    def _sce_win(self):
-        top=getattr(self,"_sce_top",None)
-        if top is not None and top.winfo_exists():
-            top.deiconify(); top.lift(); return
-        top=tk.Toplevel(self); top.title("Short-channel effects - planar, FinFET and gate-all-around")
-        top.configure(bg=C["panel"]); self._sce_top=top
-        try:
-            W=min(1500,int(self.winfo_screenwidth()*0.9)); H=min(1000,int(self.winfo_screenheight()*0.88))
-            top.geometry(f"{W}x{H}+{max(0,self.winfo_rootx()+40)}+{max(0,self.winfo_rooty()+30)}")
-        except Exception: pass
-        if not hasattr(self,"sce_view"):
-            self.sce_view=tk.StringVar(value="depletion"); self.sce_vd=tk.StringVar(value="hi")
-            self.sce_fine=tk.BooleanVar(value=False); self._sce_dir=self._sce_default_dir()
-            self.sce_bundled=tk.BooleanVar(value=bool(self._load_settings().get("sce_bundled",True)))
-        r1=tk.Frame(top,bg=C["panel"]); r1.pack(fill=tk.X,padx=8,pady=(6,2))
-        tk.Label(r1,text="Show",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
-        for v,lab in (("depletion","Depletion & potential"),("barrier","Barrier along the channel"),
-                      ("transfer","Transfer curves")):
-            tk.Radiobutton(r1,text=lab,variable=self.sce_view,value=v,command=self._sce_draw,bg=C["panel"],
-                           fg=C["text"],selectcolor=C["bg"],activebackground=C["panel"],activeforeground=C["text"],
-                           font=self.F["ui"]).pack(side=tk.LEFT,padx=4)
-        tk.Label(r1,text="   maps at V_D =",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
-        for v,lab in (("lo",f"{SCE_VDL:g} V"),("hi",f"{SCE_VDD:g} V")):
-            tk.Radiobutton(r1,text=lab,variable=self.sce_vd,value=v,command=self._sce_draw,bg=C["panel"],
-                           fg=C["text"],selectcolor=C["bg"],activebackground=C["panel"],activeforeground=C["text"],
-                           font=self.F["ui"]).pack(side=tk.LEFT,padx=2)
-        r2=tk.Frame(top,bg=C["panel"]); r2.pack(fill=tk.X,padx=8,pady=2)
-        self._sce_run_btn=self._btn(r2,"▶ Run missing",lambda:self._sce_run(False),bg=C["green"],fg="#03130a")
-        self._sce_run_btn.pack(side=tk.LEFT,padx=2)
-        self._btn(r2,"Run all again",lambda:self._sce_run(True),bg=C["border"]).pack(side=tk.LEFT,padx=2)
-        self._btn(r2,"■ Stop",self._stop,bg=C["border"]).pack(side=tk.LEFT,padx=2)
-        self._check(r2,"Fine mesh (2.5-3× the nodes)",self.sce_fine,self._sce_reload)
-        cb=self._check(r2,"Results that come with the program",self.sce_bundled,self._sce_bundled_changed)
-        Tip(cb,"Show the grid computed for this release (both meshes) wherever your folder has no\n"
-               "file of its own - nothing to compute.  Your own results (▶ Run) always come first.\n"
-               "Click a panel to open that device in the main window.",self.F["small"])
-        self._btn(r2,"Folder…",self._sce_pick_dir,bg=C["border"]).pack(side=tk.LEFT,padx=(10,2))
-        self._btn(r2,"Export GIF…",self._sce_gif,bg=C["border"]).pack(side=tk.RIGHT,padx=2)
-        self._btn(r2,"Export PNG…",self._sce_png,bg=C["border"]).pack(side=tk.RIGHT,padx=2)
-        self._btn(r2,"Why? (help)",lambda:self._help("Short-channel effects"),bg=C["border"]).pack(side=tk.RIGHT,padx=2)
-        self._sce_status=tk.Label(top,text="",bg=C["panel"],fg=C["yellow"],font=self.F["small"],anchor="w",
-                                  justify="left")
-        self._sce_status.pack(fill=tk.X,padx=10)
-        fr=tk.Frame(top,bg=C["bg"]); fr.pack(fill=tk.BOTH,expand=True,padx=4,pady=2)
-        self._sce_fig=Figure(figsize=(12,8),facecolor=C["bg"])
-        self._sce_cv=FigureCanvasTkAgg(self._sce_fig,master=fr); self._sce_cv.get_tk_widget().pack(fill=tk.BOTH,expand=True)
-        self._sce_cv.mpl_connect("button_press_event",self._sce_click)
-        lg=tk.Label(top,text=self.SCE_LEGEND,bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",anchor="w",
-                    wraplength=900)
-        lg.pack(side=tk.BOTTOM,fill=tk.X,padx=10,pady=(2,6),before=fr)
-        lg.bind("<Configure>",lambda e:lg.config(wraplength=max(400,e.width-20)))
-        self._sce_reload()
-    def _sce_pick_dir(self):
-        d=filedialog.askdirectory(initialdir=self._sce_dir if os.path.isdir(self._sce_dir) else os.path.expanduser("~"),
-                                  parent=self._sce_top,title="Folder of the short-channel grid's results files")
-        if not d: return
-        self._sce_dir=d; self._settings_put(sce_dir=d)
-        self._sce_reload()
-    def _sce_reload(self):
-        """Read the grid's results files of the chosen mesh: the folder's own,
-        then (option on) those that come with the program."""
-        self._sce_data={}; fine=bool(self.sce_fine.get()); bad=[]; nb=0; prog=set()
-        for a in SCE_ARCH:
-            for L in SCE_L:
-                p=sce_cell_path(self._sce_dir,a,L,fine); bundled=False
-                if not os.path.isfile(p):
-                    q=sce_cell_path(SCE_BUNDLED,a,L,fine)
-                    if not (self.sce_bundled.get() and os.path.isfile(q)): continue
-                    p,bundled=q,True
-                try:
-                    c=sce_load_cell(p)
-                    if c:
-                        c["bundled"]=bundled; self._sce_data[(a,L)]=c
-                        if bundled: nb+=1; prog.add(c.get("program","?"))
-                except Exception as e: bad.append(f"{os.path.basename(p)} ({e})")
-        n=len(self._sce_data); mesh="fine" if fine else "normal"
-        if nb:
-            msg=(f"{n} of 9 cells ({mesh} mesh): {nb} come with the program (computed with SemiSim "
-                 f"{', '.join(sorted(prog))})"+(f", {n-nb} from {self._sce_dir}" if n>nb else ""))
-        else: msg=f"{n} of 9 cells computed ({mesh} mesh) in {self._sce_dir}"
-        if n<9: msg+=(" - ▶ Run missing computes the rest (all nine take minutes on the normal mesh, "
-                      "about four times as long on the fine one)")
-        msg+="   ·   click a panel to open that device in the main window"
-        if bad: msg+="\nUnreadable: "+", ".join(bad)
-        self._sce_msg(msg); self._sce_draw()
-    def _sce_bundled_changed(self):
-        self._settings_put(sce_bundled=bool(self.sce_bundled.get())); self._sce_reload()
-    def _sce_click(self,ev):
-        """A click on a panel: open that device in the main window or compute it."""
-        key=getattr(ev.inaxes,"_sce_key",None) if ev.inaxes is not None else None
-        if key is None or self.busy: return
-        c=self._sce_data.get(key); name=SCE_NAMES[key]+(" (fine mesh)" if self.sce_fine.get() else "")
-        m=tk.Menu(self._sce_top,tearoff=0,bg=C["panel"],fg=C["text"],activebackground=C["accent"],
-                  activeforeground="white",font=self.F["ui"])
-        if c is not None:
-            m.add_command(label=f"Open {name} in the main window"+
-                          (" (its fields are solved first: light copy)" if c.get("light") else ""),
-                          command=lambda:self._sce_open(key))
-        m.add_command(label=("Compute again: " if c is not None else "Compute: ")+name,
-                      command=lambda:self._sce_run(True,cells=[key]))
-        w=self._sce_cv.get_tk_widget()
-        try: m.tk_popup(w.winfo_rootx()+int(ev.x),w.winfo_rooty()+int(w.winfo_height()-ev.y))
-        finally: m.grab_release()
-    def _sce_open(self,key):
-        c=self._sce_data.get(key)
-        if c is None or not c.get("path"): return
-        self._load_results(c["path"]); self.lift()
-    def _sce_msg(self,txt):
-        if getattr(self,"_sce_top",None) is not None and self._sce_top.winfo_exists():
-            self._sce_status.config(text=txt)
-    def _sce_run(self,redo,cells=None):
-        """Compute the missing cells (redo: all of them; cells: just these)."""
-        if self.busy: return
-        fine=bool(self.sce_fine.get()); folder=self._sce_dir
-        cells=cells or [(a,L) for L in SCE_L for a in SCE_ARCH if redo or (a,L) not in self._sce_data]
-        if not cells:
-            self._sce_msg("All nine cells are shown - 'Run all again' computes them anew on this computer "
-                          f"(into {self._sce_dir})."); return
-        try: os.makedirs(folder,exist_ok=True)
-        except OSError as e: messagebox.showerror("Short-channel grid",f"Cannot use the folder {folder}:\n{e}",
-                                                  parent=self._sce_top); return
-        job=Job("sweep",len(cells)); job.nthreads=self._nthreads()
-        self._c_sig=None; self._c_ok=False; self._c_sol=None      # the core will hold the grid's devices
-        self._log(f"Short-channel grid: computing {len(cells)} cell(s), {'fine' if fine else 'normal'} mesh → {folder}")
-        self._sce_msg(f"Computing {len(cells)} cell(s)… each is saved to {folder} as soon as it is done "
-                      "(Stop keeps the finished ones)")
-        def work(job):
-            done=[]
-            for i,(a,L) in enumerate(cells):
-                if job.stop: break
-                job.tag=f"cell {i+1}/{len(cells)} {SCE_NAMES[(a,L)]} · "
-                c=sce_run_cell(a,L,folder=folder,fine=fine,job=job,nthreads=job.nthreads)
-                if c is None: break
-                self._q.put(("call",lambda c=c:self._sce_cell_done(c)))
-                done.append((a,L))
-            return dict(done=done,stopped=job.stop,n=len(cells),t0=job.t0)
-        self._start(job,work,self._sce_run_done)
-    def _sce_cell_done(self,c):
-        self._sce_data[(c["arch"],c["L"])]=c
-        m=c["metrics"]
-        self._log(f"Short-channel grid: {c['name']}: {m['verdict']}, SS {m['SS']:.0f} mV/dec, "
-                  f"DIBL {m['DIBL']:.0f} mV/V, I_off {m['Ioff']:.1e} A/µm ({c['dt']:.0f} s)")
-        if getattr(self,"_sce_top",None) is not None and self._sce_top.winfo_exists(): self._sce_draw()
-    def _sce_run_done(self,r):
-        dt=time.time()-r["t0"]
-        txt=(f"{len(r['done'])} of {r['n']} cell(s) computed in {dt/60:.1f} min"+(" - stopped" if r["stopped"] else "")+
-             f"; {len(self._sce_data)} of 9 cells shown")
-        self.sv.set("Short-channel grid: "+txt); self._sce_msg(txt)
+    SCE_LEGEND={
+        "maps":("Maps: a vertical cut along the channel through its middle (x from the gate's source edge), gate off "
+                "(V_G = 0), at the V_D chosen below; any quantity of the list, on one colour scale; white lines: "
+                "depletion edges (carriers below half the doping)."),
+        "curves":("Curves: the transfer curves I_D(V_G) at V_D = 0.05 V (blue) and 0.7 V (red), dotted: V_th at each; "
+                  "the shift between them is the DIBL, the slope below V_th the SS.  'curves in one plot': the 0.7 V "
+                  "curves of all nine devices together."),
+        "depletion":("Depletion & potential: the same cut, gate off.  Colour: electron density; lighter area inside "
+                     "white lines: the depletion regions; thin lines: equipotentials every 0.1 V; grey: oxide, light "
+                     "grey: gate metal.  Toggle V_D to see the drain's depletion region and field spread towards the "
+                     "source."),
+        "barrier":("Barrier: the lowest conduction-band edge of every cross-section along the channel - the barrier the "
+                   "source electrons must climb; the drain lowers it (DIBL)."),
+        "transfer":("Transfer curves: I_D(V_G) at V_D = 0.05 and 0.7 V, with the verdict of each device.")}
+    SCE_VERDICT=("Verdict: works = SS ≤ 80 mV/dec and DIBL ≤ 100 mV/V.  λ: natural length (how far the source and "
+                 "drain reach into the channel).")
+    def _cmp_sce_open(self):
+        """Analysis → Short-channel effects: Compare devices with the planar /
+        FinFET / GAA grid (its results come with the program)."""
+        self._cmp_win()
+        p=os.path.join(CMP_EXAMPLES,"short_channel_planar_finfet_gaa.json")
+        if self._cmp.get("kind")=="sce": return
+        if os.path.isfile(p): self._cmp_example(p)
+        elif self._cmp_keep_going(): self._cmp_set(sce_comparison())
     def _sce_badge(self,m):
         v=m.get("verdict","")
         return ("✓ works",C["green"]) if v=="works" else (("✗ "+v) if v else "?",C["red"])
-    def _sce_draw(self):
-        if getattr(self,"_sce_top",None) is None or not self._sce_top.winfo_exists(): return
-        fig=self._sce_fig; fig.clear()
-        view=self.sce_view.get(); vd=self.sce_vd.get()
+    def _sce_draw_into(self,fig,data,view,vd,keyof=None,sel=None,title=None):
+        """The short-channel grid (data: {(arch, L): cell}) in one of its views
+        - depletion & potential maps at V_D vd, the barrier along the channel,
+        the transfer curves; keyof(arch, L): the comparison cell key of each
+        panel (clicks and the selection frame)."""
+        fig.clear()
         gs=fig.add_gridspec(3,3,left=0.065,right=0.93 if view=="depletion" else 0.985,top=0.86,bottom=0.06,
                             wspace=0.2,hspace=0.42)
         im=None
         for i,L in enumerate(SCE_L):
             for j,a in enumerate(SCE_ARCH):
-                ax=fig.add_subplot(gs[i,j]); c=self._sce_data.get((a,L)); ax._sce_key=(a,L)
+                ax=fig.add_subplot(gs[i,j]); c=data.get((a,L)); ax._sce_key=(a,L)
+                k=keyof(a,L) if keyof else None
+                if k is not None:
+                    ax._cmp_key=k
+                    for sp in ax.spines.values():
+                        sp.set_edgecolor(C["accent"] if k==sel else C["border"]); sp.set_linewidth(2.2 if k==sel else 0.8)
                 lam=sce_lambda(a)
                 if j==0: ax.annotate(f"L = {L:g} nm",xy=(-0.2,0.5),xycoords="axes fraction",rotation=90,
                                      ha="center",va="center",fontsize=11,color=C["text"],fontweight="bold")
@@ -12265,9 +13359,8 @@ class App(tk.Tk):
                          f"the drain's field",
              "barrier":"The source barrier along the channel at low and high V_D (gate off)",
              "transfer":"Transfer curves I_D(V_G) at V_D = 0.05 and 0.7 V"}[view]
-        fig.suptitle(ttl+"   ·   rows: shorter channels   ·   columns: more gate around the silicon",
-                     color=C["text"],fontsize=11,y=0.99)
-        self._sce_cv.draw_idle()
+        fig.suptitle((title+"   ·   " if title else "")+ttl+"   ·   rows: shorter channels   ·   columns: more gate "
+                     "around the silicon",color=C["text"],fontsize=10.5 if title else 11,y=0.99)
     def _sce_map(self,ax,c,vd,xlabel=True):
         from matplotlib.colors import ListedColormap
         from matplotlib.patches import Rectangle
@@ -12333,34 +13426,11 @@ class App(tk.Tk):
         ax.set_ylabel("I_D (A/µm)",fontsize=7.5,labelpad=1)
         ax.tick_params(labelsize=7)
         if legend: ax.legend(fontsize=7,loc="lower right",framealpha=0.6)
-    def _sce_png(self):
-        p=filedialog.asksaveasfilename(defaultextension=".png",filetypes=[("PNG","*.png"),("PDF","*.pdf"),("SVG","*.svg")],
-                                       initialfile=f"short_channel_{self.sce_view.get()}.png",parent=self._sce_top)
-        if not p: return
-        try:
-            self._sce_fig.savefig(p,dpi=150,facecolor=C["bg"]); self._sce_msg(f"Saved {p}")
-        except Exception as e: messagebox.showerror("Export PNG",str(e),parent=self._sce_top)
-    def _sce_gif(self):
-        try: from PIL import Image
-        except Exception: messagebox.showerror("Export GIF","Needs Pillow (pip install pillow).",parent=self._sce_top); return
-        p=filedialog.asksaveasfilename(defaultextension=".gif",filetypes=[("Animated GIF","*.gif")],
-                                       initialfile="short_channel_depletion.gif",parent=self._sce_top)
-        if not p: return
-        self.sce_view.set("depletion"); keep=self.sce_vd.get(); frames=[]
-        try:
-            for vd in ("lo","hi"):
-                self.sce_vd.set(vd); self._sce_draw(); self._sce_cv.draw()
-                frames.append(Image.fromarray(np.asarray(self._sce_cv.buffer_rgba())[:,:,:3].copy()))
-            frames[0].save(p,save_all=True,append_images=frames[1:],duration=1400,loop=0)
-            self._sce_msg(f"Saved {p} (V_D = {SCE_VDL:g} V ↔ {SCE_VDD:g} V)")
-        except Exception as e: messagebox.showerror("Export GIF",str(e),parent=self._sce_top)
-        finally:
-            self.sce_vd.set(keep); self._sce_draw()
     # ─── COMPARISON GRID (Analysis → Compare devices) ──────────
-    CMP_COLS=[("cell","Cell",230),("sweep","Sweep",150),("pts","Points",60),("BV","BV (V)",70),
+    CMP_COLS=[("cell","Cell",230),("sweep","Sweep / source",170),("pts","Points",60),("BV","BV (V)",70),
               ("Vlast","V reached (V)",100),("Jlast","J at the end (A/cm²)",140),("Ronsp","R_on,sp (mΩ·cm²)",125),
-              ("Vth","V_th (V)",70),("SS","SS (mV/dec)",95),("Emax","E_max (MV/cm)",110),("dt","Time (s)",70),
-              ("state","Results",260)]
+              ("Vth","V_th (V)",70),("SS","SS (mV/dec)",95),("eta","η",60),("IRM","I_RM (A)",75),("trr","t_rr",80),
+              ("Qrr","Q_rr (µC)",80),("Emax","E_max (MV/cm)",110),("dt","Time (s)",70),("state","Results",260)]
     def _cmp_default_dir(self):
         return self._load_settings().get("cmp_dir") or os.path.join(os.path.expanduser("~"),"SemiSim3D","comparisons")
     def _cmp_win(self):
@@ -12421,16 +13491,34 @@ class App(tk.Tk):
         self._cmp_sel_lbl.pack(side=tk.LEFT,padx=10)
         self._cmp_status=tk.Label(top,text="",**pn,fg=C["yellow"],font=self.F["small"],anchor="w",justify="left")
         self._cmp_status.pack(fill=tk.X,padx=10)
-        r4=tk.Frame(top,**pn); r4.pack(fill=tk.X,padx=8,pady=(2,2))
-        tk.Label(r4,text="Show",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
-        for v,lab in (("maps","Maps"),("curves","I-V curves")):
-            tk.Radiobutton(r4,text=lab,variable=self.cmp_view,value=v,command=self._cmp_draw,**pn,fg=C["text"],
+        self._cmp_status.bind("<Configure>",lambda e:self._cmp_status.config(wraplength=max(300,e.width-16)))
+        r4p=tk.Frame(top,**pn); r4p.pack(fill=tk.X,padx=8,pady=(2,2))
+        r4=tk.Frame(r4p,**pn); r4.pack(fill=tk.X); self._cmp_bar_std=r4
+        rs=tk.Frame(r4p,**pn); self._cmp_bar_sce=rs                 # the short-channel grid's extras
+        if not hasattr(self,"cmp_sce_vd"):
+            self.cmp_sce_vd=tk.StringVar(value="hi"); self.cmp_sce_fine=tk.BooleanVar(value=False)
+        tk.Label(rs,text="Short-channel grid:   maps at V_D =",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        for v,lab in (("lo",f"{SCE_VDL:g} V"),("hi",f"{SCE_VDD:g} V")):
+            tk.Radiobutton(rs,text=lab,variable=self.cmp_sce_vd,value=v,command=self._cmp_draw,**pn,fg=C["text"],
                            selectcolor=C["field"],activebackground=C["panel"],activeforeground=C["text"],
-                           font=self.F["ui"]).pack(side=tk.LEFT,padx=3)
+                           font=self.F["ui"]).pack(side=tk.LEFT,padx=2)
+        cb=self._check(rs,"Fine mesh (2.5-3× the nodes)",self.cmp_sce_fine,self._cmp_reload)
+        Tip(cb,"The nine devices solved on a finer mesh, into their own files (the release's come with the\n"
+               "program for both meshes).",self.F["small"])
+        self._btn(rs,"Why? (help)",lambda:self._help("Short-channel effects"),bg=C["border"]).pack(side=tk.LEFT,padx=(12,2))
+        tk.Label(r4,text="Show",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        self._cmp_sce_rb=[]
+        for v,lab in (("maps","Maps"),("curves","Curves (I-V / I(t))"),("depletion","Depletion & potential"),
+                      ("barrier","Barrier along the channel"),("transfer","Transfer curves")):
+            rb=tk.Radiobutton(r4,text=lab,variable=self.cmp_view,value=v,command=self._cmp_view_changed,**pn,fg=C["text"],
+                              selectcolor=C["field"],activebackground=C["panel"],activeforeground=C["text"],
+                              font=self.F["ui"])
+            rb.pack(side=tk.LEFT,padx=3)
+            if v in ("depletion","barrier","transfer"): self._cmp_sce_rb.append(rb)
         cb=ttk.Combobox(r4,textvariable=self.cmp_qty,values=[q[1] for q in CMP_QTY],state="readonly",width=30,
-                        font=self.F["ui"]); cb.pack(side=tk.LEFT,padx=(8,2))
+                        font=self.F["ui"]); cb.pack(side=tk.LEFT,padx=(8,2)); self._cmp_qty_cb=cb
         cb.bind("<<ComboboxSelected>>",lambda e:self._cmp_draw())
-        tk.Label(r4,text="  at point",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        self._cmp_pt_hdr=tk.Label(r4,text="  at point",**pn,fg=C["sub"],font=self.F["ui"]); self._cmp_pt_hdr.pack(side=tk.LEFT)
         sc=ttk.Scale(r4,from_=0,to=CMP_STORE-1,orient="horizontal",length=140,
                      command=lambda v:self._cmp_pt_moved(v)); sc.set(self.cmp_pt.get()); sc.pack(side=tk.LEFT,padx=2)
         self._cmp_pt_scale=sc
@@ -12504,6 +13592,7 @@ class App(tk.Tk):
         try: cmp=cmp_load(p)
         except ValueError as e: messagebox.showerror("Example",str(e),parent=self._cmp_top); return
         self._cmp_set(cmp,None)
+        if cmp.get("kind")=="sce": return                 # (its reload said what is shown)
         self._cmp_msg(f"Example '{cmp['title']}' - "+("its results come with the program (shown where they match); "
                       if cmp.get("bundled") else "")+"▶ Run missing computes the rest (it asks where to save first).")
     def _cmp_save(self):
@@ -12526,7 +13615,7 @@ class App(tk.Tk):
         self._cmp_msg(f"Saved {p}; results go to {cmp_results_dir(p)}"); self._cmp_reload(); return True
     # ── table editing
     def _cmp_size(self,dr,dc):
-        if self.busy: return
+        if self.busy or self._cmp_sce_fixed(): return
         nr,nc=len(self._cmp["rows"])+dr,len(self._cmp["cols"])+dc
         if not (1<=nr<=CMP_MAX and 1<=nc<=CMP_MAX): return
         lost=[c["name"] for k,c in self._cmp["cells"].items() if cmp_rc(k)[0]>=nr or cmp_rc(k)[1]>=nc]
@@ -12541,8 +13630,14 @@ class App(tk.Tk):
                 for c in range(len(self._cmp["cols"])):
                     if cmp_key(r,c) not in self._cmp["cells"]: self._cmp_select(cmp_key(r,c)); return self._cmp_sel
         return self._cmp_sel
+    def _cmp_sce_fixed(self):
+        if self._cmp_is_sce():
+            messagebox.showinfo("Compare devices","The short-channel grid keeps its nine devices (its own views need them). "
+                                "'New' starts a comparison of your own - put the editor's devices into it.",parent=self._cmp_top)
+            return True
+        return False
     def _cmp_put_editor(self):
-        if self.busy: return
+        if self.busy or self._cmp_sce_fixed(): return
         k=self._cmp_target()
         if k is None: messagebox.showinfo("Compare devices","Click a cell first.",parent=self._cmp_top); return
         try: self._snapshot()
@@ -12572,7 +13667,7 @@ class App(tk.Tk):
         if v and v.strip(): cell["name"]=v.strip(); self._cmp_changed(); self._cmp_draw(); self._cmp_table()
     def _cmp_clear(self):
         k=self._cmp_sel
-        if not k or k not in self._cmp["cells"] or self.busy: return
+        if not k or k not in self._cmp["cells"] or self.busy or self._cmp_sce_fixed(): return
         if not messagebox.askyesno("Compare devices",f"Remove '{self._cmp['cells'][k]['name']}' from the table?",
                                    parent=self._cmp_top): return
         del self._cmp["cells"][k]; self._cmp_data.pop(k,None); self._cmp_changed(); self._cmp_draw(); self._cmp_table()
@@ -12582,6 +13677,7 @@ class App(tk.Tk):
         v=simpledialog.askstring("Rename",f"Name of {which} {i+1}:",initialvalue=lst[i],parent=self._cmp_top)
         if v and v.strip(): lst[i]=v.strip(); self._cmp_changed(); self._cmp_draw()
     def _cmp_fill_win(self):
+        if self._cmp_sce_fixed(): return
         k=self._cmp_sel; cell=self._cmp["cells"].get(k or "")
         if cell is None or self.busy:
             messagebox.showinfo("Fill","Click a cell that holds a device: it is the starting point, and the cells to "
@@ -12622,6 +13718,8 @@ class App(tk.Tk):
             elif kd=="material": opts=[tx for _,tx in regs]; hint.config(text="e.g. Si, 4H-SiC, GaN")
             elif kd=="allmat": opts=mats; hint.config(text="e.g. Si, 4H-SiC, GaN  (every region of the chosen material)")
             elif kd=="T": opts=[]; hint.config(text="e.g. 300, 375, 450 (K)")
+            elif kd=="f": opts=[]; hint.config(text="e.g. 1e3, 1e5, 1e6 (Hz) - the cell's transient source")
+            elif kd=="tau": opts=[]; hint.config(text="e.g. 1e-7, 1e-6, 1e-5 (s) - the background SRH lifetime")
             else: opts=[]; hint.config(text="e.g. -200, -1500, -1500 (V): each cell's own sweep range")
             tcb.configure(values=opts,state="readonly" if opts else "disabled"); tv.set(opts[0] if opts else "")
         kcb.bind("<<ComboboxSelected>>",upd); upd()
@@ -12642,6 +13740,7 @@ class App(tk.Tk):
         self._btn(bf,"Fill",go,bg=C["green"],fg="#03130a").pack(side=tk.RIGHT,padx=3)
         self._btn(bf,"Cancel",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
     def _cmp_same_sweep(self):
+        if self._cmp_sce_fixed(): return
         k=self._cmp_sel; cell=self._cmp["cells"].get(k or "")
         if cell is None or self.busy:
             messagebox.showinfo("Same sweep","Click the cell whose sweep the others should get.",parent=self._cmp_top); return
@@ -12711,10 +13810,64 @@ class App(tk.Tk):
         hit=cache.get(p)
         if hit is None or hit[0]!=mt: hit=(mt,cmp_load_cell(p)); cache[p]=hit
         return dict(hit[1]) if hit[1] is not None else None
+    def _cmp_is_sce(self): return self._cmp.get("kind")=="sce"
+    def _cmp_bars(self):
+        """The short-channel grid's own views (radio buttons next to Maps and
+        Curves) and its extras bar: shown only while that grid is loaded."""
+        sce=self._cmp_is_sce()
+        try:
+            for rb in self._cmp_sce_rb:
+                if sce: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
+                else: rb.pack_forget()
+            if sce:
+                self._cmp_bar_sce.pack(fill=tk.X,pady=(2,0))
+                for w in (self._cmp_pt_hdr,self._cmp_pt_scale,self._cmp_pt_lbl): w.pack_forget()
+            else:
+                if not self._cmp_pt_hdr.winfo_manager():
+                    self._cmp_pt_hdr.pack(side=tk.LEFT,after=self._cmp_qty_cb)
+                    self._cmp_pt_scale.pack(side=tk.LEFT,padx=2,after=self._cmp_pt_hdr)
+                    self._cmp_pt_lbl.pack(side=tk.LEFT,after=self._cmp_pt_scale)
+                self._cmp_bar_sce.pack_forget()
+                if self.cmp_view.get() in ("depletion","barrier","transfer"): self.cmp_view.set("maps")
+        except Exception: pass
+    def _cmp_sce_reload(self):
+        """The short-channel grid's cells: the comparison's folder first, then
+        the results that come with the program (the chosen mesh)."""
+        fine=bool(self.cmp_sce_fine.get()); folder=self._cmp_folder(); self._cmp_sce={}; self._cmp_data={}
+        bad=[]; nb=0; prog=set()
+        for a in SCE_ARCH:
+            for L in SCE_L:
+                k=sce_cmp_key(self._cmp,a,L)
+                if k is None: continue
+                for f,bund in ((folder,False),(SCE_BUNDLED,True)):
+                    if not f: continue
+                    p=sce_cell_path(f,a,L,fine)
+                    if not os.path.isfile(p): continue
+                    try: c=sce_load_cell(p)
+                    except Exception as e: bad.append(f"{os.path.basename(p)} ({e})"); continue
+                    if c is None: continue
+                    c["bundled"]=bund; self._cmp_sce[(a,L)]=c; self._cmp_data[k]=sce_cmp_panel(c)
+                    if bund: nb+=1; prog.add(c.get("program","?"))
+                    break
+        n=len(self._cmp_sce); mesh="fine" if fine else "normal"
+        msg=(f"{n} of 9 cells ({mesh} mesh)"+(f"; {nb} come with the program (SemiSim {', '.join(sorted(prog))})" if nb else "")
+             +("" if n==9 else " - ▶ Run missing computes the rest (all nine take minutes on the normal mesh, about "
+                               "four times as long on the fine one)")+"   ·   click a panel: open that device in the main window")
+        if bad: msg+="\nUnreadable: "+", ".join(bad)
+        self._cmp_sce_note=msg; self._cmp_sce_legend()
+        self._cmp_select(self._cmp_sel); self._cmp_draw(); self._cmp_table()
+    def _cmp_sce_legend(self):
+        v=self.cmp_view.get()
+        self._cmp_msg(getattr(self,"_cmp_sce_note","")+"\n"+self.SCE_LEGEND.get(v,"")+"  "+self.SCE_VERDICT)
+    def _cmp_view_changed(self):
+        if self._cmp_is_sce(): self._cmp_sce_legend()
+        self._cmp_draw()
     def _cmp_reload(self):
         """Read every cell's results file: the comparison's own folder first,
         then the results that come with an example; a result whose device
         was changed since is kept but marked stale."""
+        self._cmp_bars()
+        if self._cmp_is_sce(): return self._cmp_sce_reload()
         self._cmp_data={}; folder=self._cmp_folder(); bfold=self._cmp_bundled(); bad=[]
         for k,cell in self._cmp["cells"].items():
             for f,bund in ((folder,False),(bfold,True)):
@@ -12741,6 +13894,7 @@ class App(tk.Tk):
     def _cmp_run(self,mode):
         """Compute cells: 'missing' (no up-to-date result), 'all' or 'sel' (the selected one)."""
         if self.busy: return
+        if self._cmp_is_sce(): return self._cmp_sce_run(mode)
         cells=self._cmp["cells"]
         if not cells: messagebox.showinfo("Compare devices","Put devices into the cells first.",parent=self._cmp_top); return
         order=[cmp_key(r,c) for r in range(len(self._cmp["rows"])) for c in range(len(self._cmp["cols"]))]
@@ -12774,6 +13928,44 @@ class App(tk.Tk):
                 done.append(k)
             return dict(done=done,errs=errs,stopped=job.stop,n=len(keys),t0=job.t0)
         self._start(job,work,self._cmp_run_done)
+    def _cmp_sce_run(self,mode):
+        """Compute short-channel cells (the gate-off states and the transfer
+        curves at both V_D) into the comparison's folder."""
+        fine=bool(self.cmp_sce_fine.get())
+        keyed={sce_cmp_key(self._cmp,a,L):(a,L) for a in SCE_ARCH for L in SCE_L}
+        if mode=="sel": cells=[keyed[self._cmp_sel]] if self._cmp_sel in keyed else []
+        elif mode=="all": cells=[(a,L) for L in SCE_L for a in SCE_ARCH]
+        else: cells=[(a,L) for L in SCE_L for a in SCE_ARCH if (a,L) not in getattr(self,"_cmp_sce",{})]
+        if not cells:
+            self._cmp_msg("All nine cells are shown - 'Run all again' computes them anew on this computer."
+                          if mode=="missing" else "Click a cell first."); return
+        if not self._cmp.get("_path"):
+            messagebox.showinfo("Compare devices","Save the comparison first: its results go into a folder next to it.",
+                                parent=self._cmp_top)
+            if not self._cmp_save_as(): return
+        folder=self._cmp_folder()
+        try: os.makedirs(folder,exist_ok=True)
+        except OSError as e: messagebox.showerror("Compare devices",f"Cannot use the folder {folder}:\n{e}",parent=self._cmp_top); return
+        job=Job("sweep",len(cells)); job.nthreads=self._nthreads()
+        self._c_sig=None; self._c_ok=False; self._c_sol=None
+        self._log(f"Short-channel grid: computing {len(cells)} cell(s), {'fine' if fine else 'normal'} mesh → {folder}")
+        self._cmp_msg(f"Computing {len(cells)} cell(s)… each is saved as soon as it is done (Stop keeps the finished ones)")
+        def work(job):
+            done=[]
+            for i,(a,L) in enumerate(cells):
+                if job.stop: break
+                job.tag=f"cell {i+1}/{len(cells)} {SCE_NAMES[(a,L)]} · "
+                c=sce_run_cell(a,L,folder=folder,fine=fine,job=job,nthreads=job.nthreads)
+                if c is None: break
+                self._q.put(("call",lambda c=c:self._cmp_sce_done(c)))
+                done.append((a,L))
+            return dict(done=done,errs=[],stopped=job.stop,n=len(cells),t0=job.t0)
+        self._start(job,work,self._cmp_run_done)
+    def _cmp_sce_done(self,c):
+        m=c["metrics"]
+        self._log(f"Short-channel grid: {c['name']}: {m['verdict']}, SS {m['SS']:.0f} mV/dec, "
+                  f"DIBL {m['DIBL']:.0f} mV/V, I_off {m['Ioff']:.1e} A/µm ({c['dt']:.0f} s)")
+        if getattr(self,"_cmp_top",None) is not None and self._cmp_top.winfo_exists(): self._cmp_sce_reload()
     def _cmp_cell_done(self,k,c):
         cell=self._cmp["cells"].get(k)
         if cell is None or cell["id"]!=c["id"]: return
@@ -12789,6 +13981,10 @@ class App(tk.Tk):
         if r["errs"]: self._log("Comparison: "+"; ".join(r["errs"]))
     def _cmp_open_cell(self):
         d=self._cmp_data.get(self._cmp_sel or "")
+        if self._cmp_is_sce():
+            if d is None or self.busy or not d.get("path"):
+                messagebox.showinfo("Compare devices","Click a computed cell first.",parent=self._cmp_top); return
+            self._load_results(d["path"]); self.lift(); return
         if d is None or self.busy:
             messagebox.showinfo("Compare devices","Click a computed cell first.",parent=self._cmp_top); return
         self._load_results(d["path"]); self.lift()
@@ -12796,6 +13992,8 @@ class App(tk.Tk):
     @staticmethod
     def _cmp_summary(m):
         f=lambda v,fmt: (format(v,fmt) if isinstance(v,(int,float)) and v==v else "–")
+        if m.get("kind")=="transient": return tr_summary(m,tiny=True)
+        if m.get("kind")=="sce": return f"{m.get('verdict','?')}: SS {f(m.get('SS'),'.0f')} mV/dec, DIBL {f(m.get('DIBL'),'.0f')} mV/V"
         if m.get("kind")=="transfer": return f"V_th {f(m.get('Vth'),'.3g')} V, SS {f(m.get('SS'),'.0f')} mV/dec"
         if "BV" in m: return f"BV {f(m['BV'],'.4g')} V, E_max {f(m.get('Emax'),'.3g')} MV/cm"
         if "BV_stall" in m: return f"BV ≈ {f(m['BV_stall'],'.4g')} V (solver stall), E_max {f(m.get('Emax'),'.3g')} MV/cm"
@@ -12805,21 +14003,39 @@ class App(tk.Tk):
     def _cmp_rows(self):
         out=[]
         f=lambda v,fmt: (format(v,fmt) if isinstance(v,(int,float)) and v==v else "–")
+        if self._cmp_is_sce():
+            for r in range(len(self._cmp["rows"])):
+                for c in range(len(self._cmp["cols"])):
+                    k=cmp_key(r,c); cell=self._cmp["cells"].get(k)
+                    if cell is None: continue
+                    d=self._cmp_data.get(k); swt=f"Gate 0 → {SCE_VDD:g} V at V_D {SCE_VDL:g} / {SCE_VDD:g} V"
+                    if d is None: out.append((k,[cell["name"],swt]+["–"]*13+["not computed"])); continue
+                    m=d["metrics"]
+                    st=(f"{m.get('verdict','?')}, DIBL {f(m.get('DIBL'),'.0f')} mV/V, I_off {f(m.get('Ioff'),'.1e')} A/µm · "
+                        +("comes with the program" if d["bundled"] else f"computed {d.get('created','?')}")
+                        +f" (SemiSim {d.get('program','?')})")
+                    out.append((k,[cell["name"],swt,"2 sweeps","–","–","–","–",f(m.get("Vth"),".3g"),f(m.get("SS"),".1f"),
+                                   "–","–","–","–","–",f(m.get("dt"),".0f"),st]))
+            return out
         for r in range(len(self._cmp["rows"])):
             for c in range(len(self._cmp["cols"])):
                 k=cmp_key(r,c); cell=self._cmp["cells"].get(k)
                 if cell is None: continue
                 sw=cell["device"].get("sweep") or {}; d=self._cmp_data.get(k)
                 swt=f"{sw.get('tgt')} {float(sw.get('Vs',0)):g} → {float(sw.get('Ve',0)):g} V"
-                if d is None: out.append((k,[cell["name"],swt]+["–"]*9+["not computed"])); continue
+                if cell["device"].get("run")=="transient": swt=tr_source_text(cell["device"].get("transient"))
+                if d is None: out.append((k,[cell["name"],swt]+["–"]*13+["not computed"])); continue
                 m=d["metrics"]
                 bv=(f(m.get("BV"),".4g") if "BV" in m else ("≈ "+f(m["BV_stall"],".4g")+" stall") if "BV_stall" in m
                     else (("> "+f(m["BV_above"],".4g")) if "BV_above" in m else "–"))
                 st=("changed since computed - run again" if d["stale"] else
                     ("comes with the program" if d["bundled"] else f"computed {d.get('created','?')}")
                     +f" (SemiSim {d.get('program','?')})")
-                out.append((k,[cell["name"],swt,f"{m.get('conv','?')}/{m.get('npts','?')}",bv,f(m.get("Vlast"),".4g"),
+                pts=f"{m.get('conv','?')}/{m.get('npts','?')}" if m.get("kind")!="transient" else f"{m.get('npts','?')} steps"
+                out.append((k,[cell["name"],swt,pts,bv,f(m.get("Vlast"),".4g"),
                                f(m.get("Jlast"),".3g"),f(m.get("Ronsp"),".4g"),f(m.get("Vth"),".3g"),f(m.get("SS"),".1f"),
+                               f(m.get("eta"),".3f"),f(m.get("IRM"),".3g"),fmt_time(m["trr"]) if "trr" in m else "–",
+                               f(m["Qrr"]*1e6 if "Qrr" in m else None,".3g"),
                                f(m.get("Emax"),".3g"),f(m.get("dt"),".0f"),st]))
         return out
     def _cmp_table(self):
@@ -12827,8 +14043,13 @@ class App(tk.Tk):
         if tv is None: return
         try: tv.delete(*tv.get_children())
         except Exception: return
-        for k,vals in self._cmp_rows(): tv.insert("","end",iid=k,values=vals)
+        rows=self._cmp_rows()
+        for k,vals in rows: tv.insert("","end",iid=k,values=vals)
         if self._cmp_sel in tv.get_children(): tv.selection_set(self._cmp_sel)
+        cols=[c for c,_,_ in self.CMP_COLS]; keep={"cell","sweep","pts","dt","state"}
+        used=[c for i,c in enumerate(cols) if c in keep or any(v[i] not in ("–","") for _,v in rows)]
+        try: tv.configure(displaycolumns=used if any(m for m in self._cmp_data.values()) else cols)
+        except Exception: pass
     def _cmp_csv(self):
         import csv
         p=filedialog.asksaveasfilename(parent=self._cmp_top,defaultextension=".csv",filetypes=[("CSV","*.csv")],
@@ -12848,11 +14069,17 @@ class App(tk.Tk):
     @staticmethod
     def _cmp_pidx(d,k):
         n=len(d["cuts"]); return 0 if n<=1 else int(round(min(max(k,0),CMP_STORE-1)/(CMP_STORE-1)*(n-1)))
+    def _cmp_cut(self,d,k):
+        """Which stored cut a map shows: the point slider's, or for a short-
+        channel panel the V_D chosen on its bar."""
+        if d.get("sce_c") is not None:
+            return min(len(d["cuts"])-1,0 if self.cmp_sce_vd.get()=="lo" else 1)
+        return self._cmp_pidx(d,k)
     def _cmp_field(self,d,q,k):
         st=d["static"]
         if q=="dop": return np.asarray(st.get("dop"),float)
         if not d["cuts"]: return None
-        c=d["cuts"][self._cmp_pidx(d,k)]; a=c.get(q)
+        c=d["cuts"][self._cmp_cut(d,k)]; a=c.get(q)
         return None if a is None else np.asarray(a,float)
     def _cmp_scale(self,q,k):
         """One colour range for every cell (the same scale), from all their maps."""
@@ -12870,10 +14097,18 @@ class App(tk.Tk):
         return lo,(hi if hi>lo else lo+1e-9)
     def _cmp_draw(self):
         if getattr(self,"_cmp_top",None) is None or not self._cmp_top.winfo_exists(): return
+        if self._cmp_is_sce() and self.cmp_view.get() in ("depletion","barrier","transfer"):
+            self._sce_draw_into(self._cmp_fig,getattr(self,"_cmp_sce",{}),self.cmp_view.get(),self.cmp_sce_vd.get(),
+                                keyof=lambda a,L:sce_cmp_key(self._cmp,a,L),sel=self._cmp_sel,title=self._cmp["title"])
+            self._cmp_cv.draw_idle(); return
         fig=self._cmp_fig; fig.clear(); cmp=self._cmp; nr,nc=len(cmp["rows"]),len(cmp["cols"])
         view=self.cmp_view.get(); q=self._cmp_qkey(); kp=int(self.cmp_pt.get())
-        self._cmp_pt_lbl.config(text="last converged" if kp>=CMP_STORE-1 else ("first point" if kp==0 else
-                                f"point {kp+1} of {CMP_STORE}"))
+        if any(d.get("tr") is not None for d in self._cmp_data.values()):      # snapshots over the last period
+            self._cmp_pt_lbl.config(text="end of the period" if kp>=CMP_STORE-1 else ("start of the period" if kp==0
+                                    else f"{kp}/{CMP_STORE-1} of the period"))
+        else:
+            self._cmp_pt_lbl.config(text="last converged" if kp>=CMP_STORE-1 else ("first point" if kp==0 else
+                                    f"point {kp+1} of {CMP_STORE}"))
         if view=="curves" and self.cmp_overlay.get():
             self._cmp_overlay(fig); self._cmp_cv.draw_idle(); return
         maps=view=="maps"
@@ -12910,9 +14145,11 @@ class App(tk.Tk):
                     else: self._cmp_iv(ax,d,xlabel=(r==nr-1))
                 except Exception as e:
                     ax.text(0.5,0.5,f"cannot draw: {e}",ha="center",va="center",transform=ax.transAxes,color=C["red"],fontsize=8)
-                Vp=d["points"][self._cmp_pidx(d,kp)] if (maps and d["points"]) else None
+                Vp=d["points"][self._cmp_cut(d,kp)] if (maps and d["points"]) else None
                 nm=cell["name"]; nm=nm if len(nm)<=46 else "…"+nm[-45:]
-                ttl=f"{nm}\n{self._cmp_summary(m)}"+(f" · map at {Vp:.4g} V" if Vp is not None else "")
+                at="" if Vp is None else (f" · map at t = {fmt_time(Vp)}" if d.get("tr") is not None else
+                                          f" · map at V_D = {Vp:.4g} V" if d.get("sce_c") is not None else f" · map at {Vp:.4g} V")
+                ttl=f"{nm}{at}\n{self._cmp_summary(m)}"
                 ax.set_title(ttl,fontsize=7.5,color=C["sub"],loc="left",pad=3)
                 if d.get("stale"):
                     ax.text(0.5,0.5,"changed since computed\n▶ Run missing",ha="center",va="center",transform=ax.transAxes,
@@ -12922,8 +14159,8 @@ class App(tk.Tk):
             cax=fig.add_axes([0.93,0.25,0.012,0.5]); cb=fig.colorbar(im,cax=cax)
             cb.set_label(f"{qlab} ({qunit})",color=C["text"],fontsize=9); cb.ax.tick_params(colors=C["sub"],labelsize=8)
         sub=(f"{qlab} - {'same colour scale for all' if sc else 'own colour scale per cell'}; white lines: depletion "
-             f"edges, dashed: junctions" if maps else "I-V curve of every cell (its own sweep); BV / V_th marked, "
-             "grey dots: below the solver's resolution")
+             f"edges, dashed: junctions" if maps else "I-V curve of every cell (its own sweep), or I(t) of a transient; "
+             "BV / V_th / I_RM marked, grey dots: below the solver's resolution")
         fig.suptitle(f"{cmp['title']}   ·   {sub}",color=C["text"],fontsize=10.5,y=0.985)
         self._cmp_cv.draw_idle()
     def _cmp_map(self,ax,d,q,kp,sc,xlabel=True):
@@ -12946,7 +14183,7 @@ class App(tk.Tk):
         im=None
         if Q is not None:
             im=ax.pcolormesh(H,Vv,np.ma.masked_invalid(Q),cmap=cmap_for(cm),vmin=vmin,vmax=vmax,shading="nearest")
-        cut=d["cuts"][self._cmp_pidx(d,kp)] if d["cuts"] else None
+        cut=d["cuts"][self._cmp_cut(d,kp)] if d["cuts"] else None
         Nn=np.asarray(st.get("Nnet"),float)
         with np.errstate(all="ignore"):
             if cut is not None:
@@ -12987,12 +14224,35 @@ class App(tk.Tk):
     @staticmethod
     def _cmp_short(m):
         f=lambda v,fmt: (format(v,fmt) if isinstance(v,(int,float)) and v==v else "–")
+        if m.get("kind")=="transient": return tr_summary(m,short=True)
+        if m.get("kind")=="sce": return f"SS {f(m.get('SS'),'.0f')}, DIBL {f(m.get('DIBL'),'.0f')}"
         if "BV" in m: return f"BV {f(m['BV'],'.4g')} V"
         if "BV_stall" in m: return f"BV ≈ {f(m['BV_stall'],'.4g')} V"
         if "Ronsp" in m: return f"R_on,sp {f(m['Ronsp'],'.3g')} mΩ·cm²"
         if m.get("Vth") is not None: return f"V_th {f(m['Vth'],'.3g')} V"
         return ""
+    def _cmp_tr_curve(self,ax,d,xlabel=True,col=None,label=None):
+        """A transient cell's current into its driven terminal against time (die values)."""
+        tr=d["tr"]; m=d["metrics"]; t=np.asarray(tr["t"],float)
+        I=np.asarray(tr["I"],float); tg=[c for c in tr.get("tgt") or [0] if I.ndim==2 and c<I.shape[1]] or [0]
+        I=I[:,tg].sum(axis=1)*float(tr.get("m",1.)) if I.ndim==2 else I
+        T=wave_period((tr.get("s") or {}).get("wave") or {})
+        if T: tu,tf="periods",T                    # periodic: t / T - cells of other frequencies line up
+        else:
+            span=float(t[-1]-t[0]) if len(t) else 1.; tu,tf="s",1.
+            for u,f_ in (("s",1.),("ms",1e-3),("µs",1e-6),("ns",1e-9)):
+                if span>=f_*0.999: tu,tf=u,f_; break
+        col=col or C["accent"]
+        ax.plot(t/tf,I,color=col,lw=1.2,label=label); ax.axhline(0,color=C["sub"],lw=0.5)
+        if label is None and "IRM" in m: ax.axhline(m["IRM"],color=C["red"],ls=":",lw=0.9)
+        if label is None:
+            if xlabel: ax.set_xlabel("t / T (periods)" if tu=="periods" else f"t ({tu})",fontsize=7.5,labelpad=1)
+            ax.set_ylabel("I (A)" if float(tr.get("m",1.))!=1. else "I (A per cell)",fontsize=7.5,labelpad=1)
+            ax.tick_params(labelsize=7); ax.grid(True,lw=0.3,ls="--")
+        return tu
     def _cmp_iv(self,ax,d,xlabel=True,col=None,label=None):
+        if d.get("tr") is not None: return self._cmp_tr_curve(ax,d,xlabel,col,label)
+        if d.get("sce_c") is not None: self._sce_iv(ax,d["sce_c"],legend=False,xlabel=xlabel); return "V_G"
         V,Y,Ff,ylab,cv,res=self._cmp_curve(d); m=d["metrics"]; info=d["info"]
         col=col or C["accent"]; logy=self.cmp_log.get() and m.get("kind")!="output"
         if logy:
@@ -13024,25 +14284,51 @@ class App(tk.Tk):
                 if d is None or cell is None or d.get("stale"): continue
                 col=TCOLS[n%len(TCOLS)]; n+=1
                 s=self._cmp_short(d["metrics"]); nm=cell["name"]; nm=nm if len(nm)<=40 else "…"+nm[-39:]
-                self._cmp_iv(ax,d,col=col,label=nm+(f"  ({s})" if s else ""))
-                ylab=ylab or self._cmp_curve(d)[3]
+                if d.get("sce_c") is not None:              # colour: architecture (column), line: length (row)
+                    sc=d["sce_c"]; V,I=sc["curves"].get("hi",(np.zeros(0),np.zeros(0))); W=sc["sce"].get("W",1.)*1e-3
+                    ax.semilogy(V,np.maximum(np.asarray(I,float)/W,1e-16),color=TCOLS[c%len(TCOLS)],
+                                ls=("-","--",":")[r%3],lw=1.5,label=nm+(f"  ({s})" if s else ""))
+                    ylab=f"I_D (A/µm) at V_D = {SCE_VDD:g} V"; self._cmp_xl="V_G (V)"; continue
+                tu=self._cmp_iv(ax,d,col=col,label=nm+(f"  ({s})" if s else ""))
+                if d.get("tr") is not None:
+                    ylab=ylab or "I (A)"; xl="t / T (periods)" if tu=="periods" else f"t ({tu})"
+                else: ylab=ylab or self._cmp_curve(d)[3]; xl="swept voltage (V)"
+                self._cmp_xl=xl
         if not n:
             ax.text(0.5,0.5,"nothing computed yet - ▶ Run missing",ha="center",va="center",transform=ax.transAxes,color=C["sub"])
             return
-        ax.set_xlabel("swept voltage (V)",fontsize=9); ax.set_ylabel(ylab or "",fontsize=9); ax.grid(True,lw=0.3,ls="--")
+        ax.set_xlabel(getattr(self,"_cmp_xl","swept voltage (V)"),fontsize=9); ax.set_ylabel(ylab or "",fontsize=9); ax.grid(True,lw=0.3,ls="--")
         ax.legend(fontsize=7.5,loc="upper left",bbox_to_anchor=(1.01,1.0),framealpha=0.7)
-        fig.suptitle(f"{self._cmp['title']}   ·   all cells in one plot (dashed: BV; grey dots: below the solver's "
-                     f"resolution)",color=C["text"],fontsize=10.5)
+        what=(f"the transfer curves at V_D = {SCE_VDD:g} V of all nine (colour: architecture, line: channel length)"
+              if self._cmp_is_sce() else "all cells in one plot (dashed: BV; grey dots: below the solver's resolution)")
+        fig.suptitle(f"{self._cmp['title']}   ·   {what}",color=C["text"],fontsize=10.5)
     def _cmp_png(self):
         p=filedialog.asksaveasfilename(parent=self._cmp_top,defaultextension=".png",
                                        filetypes=[("PNG","*.png"),("PDF","*.pdf"),("SVG","*.svg")],
-                                       initialfile=f"comparison_{self.cmp_view.get()}.png")
+                                       initialfile=(f"short_channel_{self.cmp_view.get()}.png" if self._cmp_is_sce()
+                                                    else f"comparison_{self.cmp_view.get()}.png"))
         if not p: return
         try: self._cmp_fig.savefig(p,dpi=150,facecolor=C["bg"]); self._cmp_msg(f"Saved {p}")
         except Exception as e: messagebox.showerror("Export",str(e),parent=self._cmp_top)
     def _cmp_gif(self):
         try: from PIL import Image
         except Exception: messagebox.showerror("Export GIF","Needs Pillow (pip install pillow).",parent=self._cmp_top); return
+        if self._cmp_is_sce():
+            p=filedialog.asksaveasfilename(parent=self._cmp_top,defaultextension=".gif",filetypes=[("Animated GIF","*.gif")],
+                                           initialfile="short_channel_"+("maps" if self.cmp_view.get()=="maps" else "depletion")+".gif")
+            if not p: return
+            keepv,keep=self.cmp_view.get(),self.cmp_sce_vd.get(); frames=[]
+            try:
+                self.cmp_view.set("maps" if keepv=="maps" else "depletion")     # V_D low ↔ high
+                for vd in ("lo","hi"):
+                    self.cmp_sce_vd.set(vd); self._cmp_draw(); self._cmp_cv.draw()
+                    frames.append(Image.fromarray(np.asarray(self._cmp_cv.buffer_rgba())[:,:,:3].copy()))
+                frames[0].save(p,save_all=True,append_images=frames[1:],duration=1400,loop=0)
+                self._cmp_msg(f"Saved {p} (V_D = {SCE_VDL:g} V ↔ {SCE_VDD:g} V)")
+            except Exception as e: messagebox.showerror("Export GIF",str(e),parent=self._cmp_top)
+            finally:
+                self.cmp_view.set(keepv); self.cmp_sce_vd.set(keep); self._cmp_draw()
+            return
         p=filedialog.asksaveasfilename(parent=self._cmp_top,defaultextension=".gif",filetypes=[("Animated GIF","*.gif")],
                                        initialfile="comparison_maps.gif")
         if not p: return
@@ -13094,6 +14380,10 @@ class App(tk.Tk):
         self.tau0.set(str(so.get("tau0","") or ""))
         self.caxis.set(caxis_of(so))
         self._refresh_groups(tgt=sw.get("tgt"),flt=sw.get("flt") or "(none)",out=sw.get("out") or "auto")
+        trs=d.get("transient") or {}
+        self._tr_apply(dict(trs,tgt=trs.get("tgt") or sw.get("tgt")))
+        self.run_mode.set(d.get("run","sweep") if d.get("run") in ("sweep","transient") else "sweep"); self._run_mode_changed()
+        self.trd=None; self._plot_tr()
         self._rfr(redraw=False); self._rfi(redraw=False); self._rfc(redraw=False); self._rfd(redraw=False); self._show_sheets()
         self._def_centre(); self._def_sc_whole()
         self.t_name.config(text=self.tname); self.t_cat.config(text=label or f"from {os.path.basename(p)}")

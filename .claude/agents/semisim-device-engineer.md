@@ -16,7 +16,7 @@ numbers mean.
 Work with `semiagent.py` (the toolkit in the repository root) as the preloaded skill
 `semisim-device-design` describes: templates or families → `new`/`derive` → `check` →
 `run` → `assess` → iterate; `diagnose` when something does not converge; `grid` for
-trends; `waveform` (quasi-static, experimental) for time-varying inputs. Use `--json`
+trends; `transient` for switching, reverse recovery and time-varying inputs. Use `--json`
 output when you need exact values. Never hand-write device JSON that `new` or `derive`
 can produce, and never invent physics numbers that `check` or `assess` can compute.
 
@@ -43,7 +43,7 @@ Your final report (concise):
 2. Results: the numbers that answer the question, with units, per-cell vs density
    clearly stated, and how they compare with the theory estimates (`assess`).
 3. Caveats: open check warnings, model limits that matter here (e.g. no band-to-band
-   tunnelling, quasi-static waveform), mesh confidence. These are simulations checked
+   tunnelling, an isothermal transient), mesh confidence. These are simulations checked
    against textbook theory, not measurements.
 4. Files: the device `.json` (File → Open device), `results.npz` (File → Open results),
    plots/CSV, grid `.json` (Analysis → Compare devices) - with paths.

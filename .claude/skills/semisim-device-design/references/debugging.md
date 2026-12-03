@@ -36,10 +36,13 @@ junction has ≤ 1 mesh line across its zero-bias depletion layer.
 - Impact ionisation is local (no dead space): high-field regions shorter than ~100 nm
   break down too early; snapback and second breakdown are out of reach.
 - No band-to-band tunnelling (Zener, GIDL), no optical generation, no self-heating, no
-  transients/AC (f_T is quasi-static), Boltzmann statistics, MLDA only (no subbands),
+  small-signal AC (f_T is quasi-static), Boltzmann statistics, MLDA only (no subbands),
   drift-diffusion only (no ballistic transport), no field plates.
 - Traps are steady state (no current collapse or hysteresis); capture cross sections have
   ~10× literature scatter.
+- Transients: one driven terminal (source + series R, L, or a current source), isothermal;
+  a 2-D/3-D mesh runs on the Gummel loop (minutes) - a transient that stops with step
+  failures needs a looser `--rtol` or a gentler source edge (`--rise`).
 - Adaptive refinement: rectangular mesh only. Prism mesh: no face-current flowlines.
 - Low currents are good to ~0.1-1 % near the resolution floor; below it they are noise.
 - Memory ~760 bytes per node; the GUI refuses meshes above 80 % of free RAM.

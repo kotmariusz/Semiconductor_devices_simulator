@@ -41,7 +41,8 @@ without solving).
 | `diagnose DEVICE [--sweep] [--budget S]` | why it does not converge; a remedy that works | - |
 | `grid DEVICE --vary PATH=v1,v2 [--vary2 …] [--auto-bv] -o FILE [--run]` | a comparison grid; `--auto-bv` makes every cell a breakdown sweep (reverse, to 1.15 × its own estimated BV, avalanche on) | comparison `.json` (+ `_results/`) |
 | `grid-run FILE [--force]` | solve a grid's missing cells (overnight runs) | `_results/cell_*.npz` |
-| `waveform DEVICE --terminal T --shape sine …` | experimental quasi-static response to V(t) | `waveform.csv`, `.png`, `.json` |
+| `transient DEVICE [--shape … --freq … --R … --L … --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
+| `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
 
 `DEVICE` is a device file (`.json`), a results file (`.npz`), a run folder or a template
 name (exact or a unique part of it: `"IRLZ44N), diffused"`).
@@ -103,7 +104,34 @@ limit, V_th against the long-channel value, field-effect mobility against the un
 curve, I_on/I_off; β, collector ideality, f_T and the Kirk current of a BJT; C_max against
 C_ox. It ends with the mesh-confidence advice.
 
-## Time-varying inputs (experimental)
+## Time domain: `transient`
+
+`transient DEVICE` runs the device's Transient settings (Sweep page → Transient, the
+`transient` block of a device file; the `Transient: …` templates have them) or a source
+given on the command line: `--terminal`, `--shape sine|square|pulse|step|triangle|dc|pwl`,
+`--low/--high` (V; A for a current source), `--freq`, `--duty`, `--rise/--fall/--delay/--width`,
+`--pwl "t,v; t,v"`, `--circuit RL|V|I`, `--R`/`--L` (die values), `--periods` or `--t-end`,
+`--rtol` (local error per step, 1e-3), and two device edits: `--tau` (SRH lifetime of every
+semiconductor, s) and `--area` (die area, mm²). The core integrates the drift-diffusion
+equations in time (BDF1/BDF2 with error-controlled steps, the displacement current at the
+contacts, the circuit in the same Newton system for quasi-1-D devices; a 2-D/3-D mesh takes
+minutes). It writes `results.npz` (File → Open results: the Transient tab and its time
+slider), `transient.csv` (t, source, terminal voltage and currents, stored electron and hole
+charge), `transient.png` and `params.json` with the numbers: I_RM, t_rr (IEC 60747-2),
+Q_rr, softness, I_F and di/dt at the turn-off, the stored plasma then; for a periodic source
+η = (Q_f − Q_r)/(Q_f + Q_r) and the mean power over the last period.
+
+`assess RUN_DIR` (or `transient … --assess`) judges a transient: Q_rr against the plasma the
+run itself stored at the zero crossing, the stored plasma against charge control (τ_HL·I_F;
+emitter recombination when it is much less), I_RM against di/dt·t_a (a di/dt-controlled
+recovery), Kingston's storage time for an abrupt switch-off, the softness, the half period
+against the lifetime for a rectifier (with the remedies: a shorter lifetime, a Schottky
+diode), and the t_rr classes of real diodes. `derive` edits the transient settings with
+paths such as `transient.wave.f=1e6`, `transient.circ.R=5`; `grid DEVICE --vary
+"transient.wave.f=1e3,1e5,1e6" --vary2 "solver.tau0=1e-7,1e-6,1e-5"` makes the frequency ×
+lifetime grid of the Compare devices example.
+
+## Time-varying inputs, quasi-static (`waveform`)
 
 `waveform` applies V(t) - `sine`, `square`, `pulse`, `triangle` or `pwl "t:v,…"` - to one
 terminal and solves the steady state at every time point (each continuing from the last).
@@ -118,7 +146,7 @@ device's response times and the frequency up to which the picture holds:
 - majority-carrier devices are limited by transit and dielectric relaxation (GHz).
 
 It cannot show diode reverse recovery, transit-time delay or any non-quasi-static
-effect. A transient solver (time stepping in the core) is the planned next step.
+effect - use `transient` for those.
 Outputs: `waveform.csv` (V, DC current, charge and total current of every terminal),
 `waveform.png` (input, current, I-V loop), `waveform.json` (harmonics, phase to V, THD,
 energy per cycle, validity).
@@ -138,10 +166,11 @@ their theory comparison and caveats, and never changes the program's source.
 ## For developers
 
 `semiagent.py` uses only GUI-independent functions of `main.py` (`template_device_json`,
-`device_from_json`, `setup_device`, `run_point`, `run_sweep`, `cmp_run_cell`, the
-extraction functions, `save_results`) and mirrors the core's material table
+`device_from_json`, `setup_device`, `run_point`, `run_sweep`, `run_transient_dev`,
+`cmp_run_cell`, the extraction functions, `save_results`, `tr_results`) and mirrors the core's material table
 (`mat_init`). `tests/test_agent.py` (about a minute) checks the mirror against the core
 (n_i, E_g, mobility through solved resistors), the breakdown calculator against the bundled
 comparison results, the check on every template, every family (check, run, assess), derive,
-results files, grids, the waveform and the command line. Change `MATERIALS` in
+results files, grids, the waveform, the transient (reverse recovery, the circuit equation,
+rectification against frequency) and the command line. Change `MATERIALS` in
 semiagent.py together with `mat_init()`.

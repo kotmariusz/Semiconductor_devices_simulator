@@ -1,4 +1,4 @@
-# SemiSim 3D — semiconductor device simulator (v0.2.6)
+# SemiSim 3D — semiconductor device simulator (v0.2.7)
 
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
@@ -6,26 +6,29 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 65 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 67 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect and avalanche breakdown), MOSFETs, FinFETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes. New in 0.2.6: a short-channel-effects grid that compares planar,
-FinFET and gate-all-around transistors at three gate lengths and shows why
-each one fails where it does (it comes computed); comparison grids you build
-yourself (up to 6 × 6 devices - doping variants, materials, device types -
-solved, saved and shown side by side as field maps, I-V curves and a table of
-BV, R_on, V_th and peak field); results files, so a long run (a fine mesh, a
-big comparison) is computed once and opened later without solving; a light
-theme and adjustable plot colours. Since 0.2.5 it runs natively on Windows.
+photodiodes. New in 0.2.7: transient (time-domain) simulation - a source
+(sine, square, pulse, step, piecewise linear) drives one terminal through a
+series R and L, and the device is solved in time: reverse recovery of a power
+diode (I_RM, t_rr, Q_rr), switching, and the frequency at which a PiN
+rectifier stops rectifying because its stored charge cannot leave in time; an
+agent toolkit (`semiagent.py`) that designs, checks, runs and judges devices
+from the command line, with a physics check before every run. In 0.2.6: a
+short-channel-effects grid (planar, FinFET and gate-all-around at three gate
+lengths), comparison grids you build yourself (up to 6 × 6 devices side by
+side as field maps, curves and a table), results files, a light theme and
+adjustable plot colours. Since 0.2.5 it runs natively on Windows.
 
-> **v0.2.6 is an early public version and still a test version.** Its results
+> **v0.2.7 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
 
-**Short-channel effects** (Analysis → Short-channel effects): planar, FinFET and gate-all-around n-FETs at
+**Short-channel effects** (Analysis → Short-channel effects, in Compare devices): planar, FinFET and gate-all-around n-FETs at
 L = 100, 30 and 12 nm, gate off at V_D = 0.7 V. The drain's depletion region and field (white lines,
 equipotentials) reach the source in the short planar device - electrons leak through its body - while the fin
 and, at 12 nm, only the wire with the gate all around keep a gate-controlled barrier.
@@ -38,6 +41,21 @@ breakdown, BV 156 / 86 / 44 / 762 V) and conducting (bottom: R_on,sp 70 / 2.9 / 
 example puts one p⁺n diode in Si, 4H-SiC and GaN (BV 53 / 931 / 1022 V at 1e16 cm⁻³).
 
 ![Comparison grid: VDMOS drift doping and a superjunction MOSFET, field maps at breakdown and in the on-state](docs/screenshots/compare_mosfet_doping.png)
+
+**Transient** (Sweep page → Transient): a 600 V Si PiN rectifier on a ±100 V sine through 10 Ω at 1 kHz,
+100 kHz and 1 MHz, with carrier lifetimes of 100 ns, 1 µs and 10 µs (Compare devices → Examples). While
+it conducts, the diode fills with an electron-hole plasma; when the voltage reverses that charge has to
+leave before the junction can block. Once the half period nears the lifetime it cannot leave in time and
+the diode conducts backwards through much of the reverse half-wave - the rectification η drops to
+0.78 / 0.27 / 0.10 at 1 MHz.
+
+![Transient: PiN rectifier, frequency × lifetime - the current over the last period of each cell](docs/screenshots/transient_rectifier_grid.png)
+
+The reverse recovery of the same diode switched off from 10 A at −52 A/µs: I_RM −11.1 A, t_rr 615 ns,
+Q_rr 3.44 µC (IEC 60747-2). The time slider puts any moment into the other tabs - here the plasma being
+swept out of the n⁻ region.
+
+![Transient tab: reverse recovery of a PiN diode, voltages, current, stored charge and the carriers along the device](docs/screenshots/transient_reverse_recovery.png)
 
 | Electron flow in a 55 V VDMOS cell: the map, with equal-current flowlines | … and through the 3-D view |
 |---|---|
@@ -98,29 +116,34 @@ Update with `git pull`. Details: [docs/MANUAL.md](docs/MANUAL.md#install).
 
 1. Pick a device in the `Device ▾` menu.
 2. `▶ Run` (F5) solves it - look at the Bands, Current and Field tabs.
-3. `↔ Sweep` (F6) runs an I-V sweep; `■ Stop` (Esc) stops.
+3. `↔ Sweep` (F6) runs an I-V sweep; `■ Stop` (Esc) stops. Sweep page →
+   `Transient` runs the device in time instead (a source through R and L on
+   one terminal; try the `Transient: …` templates).
 4. Change regions, contacts or defects in the editor and run again.
 5. File → Save results keeps the solution and the sweeps; File → Open results
    shows them again later without solving.
 6. Analysis → Compare devices: put devices (or variants of one) into a grid,
-   ▶ Run missing, compare maps, curves and numbers; Examples ▾ has two ready ones.
+   ▶ Run missing, compare maps, curves and numbers; Examples ▾ has four ready
+   ones (with the short-channel grid and the PiN rectifier against frequency).
 7. Options → Theme (dark / light) and Options → Plot colours.
 8. Analysis → Check the device's physics: depletion, punch-through, breakdown
    voltage, threshold, contacts and mesh, estimated before you run.
 
 Without the window, or with an AI assistant: `python3 semiagent.py` makes
 devices from a few numbers (`new pin --bv 600`), checks, runs and judges them
-against theory ([docs/AGENT.md](docs/AGENT.md)).
+against theory, also in time (`transient "PiN reverse recovery" --assess`;
+[docs/AGENT.md](docs/AGENT.md)).
 
 F1 opens the help. F11 fills the screen (on WSL use it instead of the
 maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 315
+- The physics is checked against textbook theory (`validate.py`, 332
   checks), not yet against measurements of real devices.
-- Results can be wrong; band-to-band tunnelling, light, self-heating and
-  transients are not modelled, avalanche breakdown is a local-field model,
+- Results can be wrong; band-to-band tunnelling, light and self-heating are
+  not modelled, transients have one driven terminal (a source with R and L)
+  and are fast only for quasi-1-D devices, avalanche breakdown is a local-field model,
   f_T and the capacitances are quasi-static estimates, and the SiC MOSFET
   channel model is checked against typical NO-annealed devices, not fitted
   to a process ([Limitations](docs/MANUAL.md#limitations)). Check anything important
