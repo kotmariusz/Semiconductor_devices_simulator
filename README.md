@@ -47,15 +47,22 @@ example puts one p⁺n diode in Si, 4H-SiC and GaN (BV 53 / 931 / 1022 V at 1e16
 it conducts, the diode fills with an electron-hole plasma; when the voltage reverses that charge has to
 leave before the junction can block. Once the half period nears the lifetime it cannot leave in time and
 the diode conducts backwards through much of the reverse half-wave - the rectification η drops to
-0.78 / 0.27 / 0.10 at 1 MHz.
+0.78 / 0.27 / 0.09 at 1 MHz. Each cell is run until its cycles repeat (Stabilized cycles).
 
-![Transient: PiN rectifier, frequency × lifetime - the current over the last period of each cell](docs/screenshots/transient_rectifier_grid.png)
+![Transient: PiN rectifier, frequency × lifetime - the current over the stabilized period of each cell](docs/screenshots/transient_rectifier_grid.png)
 
 The reverse recovery of the same diode switched off from 10 A at −52 A/µs: I_RM −11.1 A, t_rr 615 ns,
 Q_rr 3.44 µC (IEC 60747-2). The time slider puts any moment into the other tabs - here the plasma being
 swept out of the n⁻ region.
 
 ![Transient tab: reverse recovery of a PiN diode, voltages, current, stored charge and the carriers along the device](docs/screenshots/transient_reverse_recovery.png)
+
+Stabilized cycles: the same diode as a half-wave rectifier charging a 5 µF smoothing capacitor with a
+200 Ω load. The run goes on until a cycle repeats the one before; the capacitor's slow charge-up is
+extrapolated (▼) and verified, so it is stable after 15 cycles instead of ~85 - V_load 78.9 V, ripple
+0.92 V. The numbers and the maps come from the shaded stabilized cycle.
+
+![Transient tab: stabilized cycles of a PiN half-wave rectifier with a smoothing capacitor, the load voltage with its extrapolations and the shaded stabilized cycle](docs/screenshots/transient_stabilized_cycles.png)
 
 | Electron flow in a 55 V VDMOS cell: the map, with equal-current flowlines | … and through the 3-D view |
 |---|---|

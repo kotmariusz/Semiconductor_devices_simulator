@@ -227,6 +227,14 @@ def t_transient():
         eta[f] = P["transient"]["metrics"].get("eta", float("nan"))
     check("a PiN rectifier (τ = 1 µs) rectifies at 10 kHz and fails at 1 MHz", eta[1e4] > 0.98 and eta[1e6] < 0.6,
           f"η = {eta[1e4]:.3f} at 10 kHz, {eta[1e6]:.3f} at 1 MHz")
+    P = SA.transient("half-wave rectifier with capacitor", out=os.path.join(TMP, "tr_cap"), C=1e-6)
+    m = P["transient"]["metrics"]; sd = P["transient"]["stats"].get("steady") or {}
+    check("stabilized cycles, a PiN rectifier into 1 µF ∥ 200 Ω: the search converges (with jumps of the capacitor's "
+          "voltage)", m.get("stable") and m.get("cycles", 99) <= 20 and sd.get("jumps", 0) >= 1 and 70. < m.get("Vo", 0) < 82.,
+          M.tr_summary(m))
+    A = SA.assess(P["out"]); lv = {f["code"]: f["level"] for f in A.findings}
+    check("assess: stabilized, the ripple within the capacitor's charge balance", lv.get("run.steady") == "ok"
+          and lv.get("physics.ripple") == "ok" and os.path.isfile(P["files"].get("plot", "")), str(lv))
     d, ch = SA.derive("PiN rectifier", sets=["transient.wave.f=2e5", "transient.circ.R=5", "solver.tau0=1e-7"])
     check("derive edits the transient block (nested paths)", d["transient"]["wave"]["f"] == 2e5
           and d["transient"]["circ"]["R"] == 5 and d["transient"]["wave"]["kind"] == "sine", "; ".join(ch))
@@ -258,6 +266,16 @@ def t_cli():
     except Exception:
         ok = False
     check("transient --json gives the reverse recovery", ok, r.stderr.strip()[-200:])
+    r = subprocess.run(exe + ["transient", "PiN rectifier", "--freq", "1e6", "--C", "1e-6", "--Rload", "200", "--stabilize",
+                              "--max-cycles", "5", "--no-accel", "--no-plot", "--json", "-o", os.path.join(TMP, "cli_ss")],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout); s = js["transient"]["settings"]; m = js["transient"]["metrics"]
+        ok = (s["circ"]["C"] == 1e-6 and s["circ"]["Rp"] == 200. and s["steady"]["on"] and s["steady"]["max"] == 5
+              and s["steady"]["acc"] is False and m.get("steady") and m.get("cycles", 99) <= 5 and m.get("Vo") is not None)
+    except Exception:
+        ok = False
+    check("transient --C --Rload --stabilize --max-cycles --no-accel reach the run", ok, r.stderr.strip()[-200:])
 
 
 if __name__ == "__main__":

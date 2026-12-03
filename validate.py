@@ -1869,7 +1869,8 @@ def s25_comparison_grid():
 
 
 def s26_transient():
-    print("26. Transient (time domain): steady state, Kirchhoff, charge, BDF order, Kingston storage time, rectifier")
+    print("26. Transient (time domain): steady state, Kirchhoff, charge, BDF order, Kingston storage time, rectifier, "
+          "stabilized cycles with a load capacitor")
     from math import erf
 
     def erfinv(y):
@@ -1977,6 +1978,82 @@ def s26_transient():
     check(26, "η falls with frequency: 1 kHz > 100 kHz > 1 MHz", float(eta[0] > eta[1] > eta[2]), 1., 0., "abs",
           f"(η = {eta[0]:.3f}, {eta[1]:.3f}, {eta[2]:.3f})")
     check(26, "at 1 MHz (half period 0.25 τ_HL: the plasma cannot recombine) η", eta[2], 0., 0.5, "range")
+    # 7. stabilized cycles (the periodic steady state) with a load capacitor.  A linear resistor - a uniform n-Si
+    #    bar, velocity saturation off - in series with R_s and C ∥ R_p on a sine: the exact periodic state is the
+    #    phasor solution.  The run starts with C discharged and stops when a cycle end repeats the one before.
+    Lx = Lz = 1000.; Ly = 5000.
+    bar = dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=2, Ny=30, Nz=2, regs=[M.Reg("Si", 0, 0, 0, Lx, Ly, Lz, "n", 1e17, "bar")],
+               cons=[M.con_full(2, 0, 0., "A"), M.con_full(3, 0, 0., "B")], cut="Y", dense_x=[], dense_y=[], dense_z=[])
+    lin = M.M_DEFAULT & ~M.M_VSAT
+    M.setup_device(bar, models=lin)
+    M.api_setV(0, 0.01); M.api_resolve(); Ia = M.api_conI(0); M.api_setV(0, -0.01); M.api_resolve()
+    Rd = 0.02 / (Ia - M.api_conI(0))                     # the bar's resistance (per cell)
+    f = 1e4; Tp = 1. / f; w = 2 * math.pi * f
+
+    def fit(tt, y, t0):                                   # mean and phasor of the fundamental: a sin + b cos -> a + jb
+        mk = tt >= t0 - 1e-15; x = tt[mk]
+        c = np.linalg.lstsq(np.c_[np.ones_like(x), np.sin(w * x), np.cos(w * x)], y[mk], rcond=None)[0]
+        return c[0], complex(c[1], c[2])
+
+    def rc(v0, v1, Rs, Rp, C, steady, dtn=None, method=0, t_end=2 * Tp):
+        M.setup_device(bar, models=lin); M.api_resolve(); M.api_trmethod(method, M.TR_NEWTON_FLOPS)
+        try:
+            return M.run_transient(bar["cons"], [0], dict(kind="sine", v0=v0, v1=v1, f=f, td=0.),
+                                   dict(kind="RL", R=Rs, L=0., C=C, Rp=Rp), t_end, rtol=1e-4, nsnap=0, steady=steady,
+                                   dt_max=Tp / dtn if dtn else None)
+        finally:
+            M.api_trmethod(0, M.TR_NEWTON_FLOPS)
+    # 7a. ω R_p C = 1, R_p = R_s + R_bar: the capacitor's and the resistors' parts alike; 400 steps a period
+    Rs = Rd; Rt = Rd + Rs; Rp = Rt; C = 1. / (w * Rp)
+    R = rc(-0.1, 0.1, Rs, Rp, C, dict(tol=1e-4, max=40, out=1), dtn=400)
+    tt = np.asarray(R["t"]); sd = R["stats"]["steady"]
+    ZL = Rp / (1 + 1j * w * Rp * C); Iph = 0.1 / (Rt + ZL); Vph = Iph * ZL
+    _, Ip = fit(tt, np.asarray(R["I"])[:, 0], sd["t_ss"]); _, Vp = fit(tt, np.asarray(R["Vo"]), sd["t_ss"])
+    check(26, "stabilized cycles, R_s + C ∥ R_p on a resistor: current amplitude = the phasor solution", abs(Ip),
+          abs(Iph), 2e-4, "rel", f"(stable after {sd['cycles']} cycles)")
+    check(26, "… its phase (°)", math.degrees(np.angle(Ip)), math.degrees(np.angle(Iph)), 0.01, "abs")
+    check(26, "… the capacitor's voltage amplitude", abs(Vp), abs(Vph), 2e-4, "rel")
+    # 7b. a slow mode: an offset sine charges C through R_s + R_bar and R_p discharges it, τ = C (R ∥ R_p) = 5
+    #     periods.  The search extrapolates the capacitor's voltage (Aitken) - against plain cycling and the exact
+    #     mean V_C = V_mean R_p/(R + R_p)
+    Rp = 4 * Rt; C = 6.25 * Tp / Rt; exact = 0.1 * Rp / (Rt + Rp)
+    Ra = rc(0., 0.2, Rs, Rp, C, dict(tol=1e-4, max=200, out=1))
+    Rb = rc(0., 0.2, Rs, Rp, C, dict(tol=1e-4, max=200, out=1, acc=False))
+    sa, sb = Ra["stats"]["steady"], Rb["stats"]["steady"]
+    ma, _ = fit(np.asarray(Ra["t"]), np.asarray(Ra["Vo"]), sa["t_ss"])
+    mb, _ = fit(np.asarray(Rb["t"]), np.asarray(Rb["Vo"]), sb["t_ss"])
+    sc = exact + abs(0.1 / (Rt + Rp / (1 + 1j * w * Rp * C)) * Rp / (1 + 1j * w * Rp * C))
+    check(26, "slow mode (τ = 5 periods): the extrapolated search's mean V_C = V_mean R_p/(R + R_p)", ma, exact, 1e-4, "rel",
+          f"(stable after {sa['cycles']} cycles, {sa['jumps']} jump(s))")
+    check(26, "… plain cycling ends within its tolerance of it (the distance estimate is honest; of the peak V_C)",
+          abs(mb - exact) / sc, 0., 1.5e-4, "abs", f"(stable after {sb['cycles']} cycles)")
+    check(26, "… the search needs at most a third of plain cycling's cycles", sa["cycles"] / sb["cycles"], 0., 1. / 3, "range")
+    # 7c. the Gummel path (the circuit and the load solved outside the core) = the coupled Newton path
+    Rp = Rt; C = 1. / (w * Rp)
+    A_, B_ = rc(-0.1, 0.1, Rs, Rp, C, None, method=0), rc(-0.1, 0.1, Rs, Rp, C, None, method=1)
+    ta, tb = np.asarray(A_["t"]), np.asarray(B_["t"])
+    dv = max(float(np.max(np.abs(np.interp(tb, ta, A_["Vo"]) - B_["Vo"]))) / float(np.max(np.abs(A_["Vo"]))),
+             float(np.max(np.abs(np.interp(tb, ta, np.asarray(A_["I"])[:, 0]) - np.asarray(B_["I"])[:, 0])))
+             / float(np.max(np.abs(np.asarray(A_["I"])[:, 0]))))
+    check(26, "the load on the Gummel path (circuit outside the core) = the coupled Newton path, 2 periods", dv, 0., 1e-5,
+          "abs", f"({B_['stats']['steps']} steps)")
+    # 8. a nonlinear case: the PiN half-wave rectifier into 1 µF ∥ 200 Ω (R_load C = 20 periods): the extrapolated
+    #    search and plain cycling reach the same periodic state; the ripple is the capacitor's charge balance
+    nm = "Transient: Si PiN half-wave rectifier with capacitor"
+    dv_ = M.template_device_json(nm, M.TEMPLATES[nm]())
+    tt_, solver, mdl, T, graded = M.device_from_json(dv_); out = []
+    for acc in (True, False):
+        s = M.tr_settings(dv_["transient"]); s["circ"]["C"] = 1e-6; s["steady"].update(tol=1e-4, max=150, acc=acc)
+        M.setup_device(tt_, solver=solver, models=mdl, T=T, graded=graded); M.api_resolve()
+        R = M.run_transient_dev(tt_["cons"], s, (tt_["Lx"], tt_["Ly"], tt_["Lz"]), dv_.get("power"), nsnap=0)
+        out.append((R["metrics"], R["stats"]["steady"]))
+    (ma, sa), (mb, sb) = out
+    check(26, "PiN rectifier into 1 µF ∥ 200 Ω: V_load, extrapolated search vs plain cycling", ma["Vo"], mb["Vo"], 3e-4, "rel",
+          f"({ma['Vo']:.3f} V after {sa['cycles']} cycles, {sa['jumps']} jump(s); {mb['Vo']:.3f} V after {sb['cycles']})")
+    check(26, "… the ripple", ma["ripple"], mb["ripple"], 3e-3, "rel", f"({ma['ripple']:.3f} V)")
+    est = (ma["Iload"] * 1e-5 + abs(ma.get("Qrr", 0.))) / 1e-6
+    check(26, "… the ripple within the charge the capacitor gives between pulses: (I_load T + Q_rr)/C", ma["ripple"] / est,
+          0.4, 1.0, "range", f"({est:.3g} V)")
 
 
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,

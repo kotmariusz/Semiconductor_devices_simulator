@@ -3,7 +3,7 @@
  "version": 1,
  "title": "PiN rectifier: frequency \u00d7 lifetime (reverse recovery)",
  "program": "0.2.7",
- "created": "2026-12-01 23:19:01",
+ "created": "2026-12-03 00:05:26",
  "rows": [
   "f = 1 kHz",
   "f = 100 kHz",
@@ -162,12 +162,20 @@
      "circ": {
       "kind": "RL",
       "R": 10.0,
-      "L": 0.0
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
      },
      "periods": 3.0,
      "t_end": 0.0,
      "rtol": 0.001,
-     "dtmax": 0.0
+     "dtmax": 0.0,
+     "steady": {
+      "on": true,
+      "tol": 0.001,
+      "max": 60,
+      "out": 1
+     }
     },
     "power": {
      "area": 10.0,
@@ -343,12 +351,20 @@
      "circ": {
       "kind": "RL",
       "R": 10.0,
-      "L": 0.0
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
      },
      "periods": 3.0,
      "t_end": 0.0,
      "rtol": 0.001,
-     "dtmax": 0.0
+     "dtmax": 0.0,
+     "steady": {
+      "on": true,
+      "tol": 0.001,
+      "max": 60,
+      "out": 1
+     }
     },
     "power": {
      "area": 10.0,
@@ -524,12 +540,20 @@
      "circ": {
       "kind": "RL",
       "R": 10.0,
-      "L": 0.0
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
      },
      "periods": 3.0,
      "t_end": 0.0,
      "rtol": 0.001,
-     "dtmax": 0.0
+     "dtmax": 0.0,
+     "steady": {
+      "on": true,
+      "tol": 0.001,
+      "max": 60,
+      "out": 1
+     }
     },
     "power": {
      "area": 10.0,
@@ -705,12 +729,20 @@
      "circ": {
       "kind": "RL",
       "R": 10.0,
-      "L": 0.0
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
      },
      "periods": 3.0,
      "t_end": 0.0,
      "rtol": 0.001,
-     "dtmax": 0.0
+     "dtmax": 0.0,
+     "steady": {
+      "on": true,
+      "tol": 0.001,
+      "max": 60,
+      "out": 1
+     }
     },
     "power": {
      "area": 10.0,
@@ -886,12 +918,20 @@
      "circ": {
       "kind": "RL",
       "R": 10.0,
-      "L": 0.0
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
      },
      "periods": 3.0,
      "t_end": 0.0,
      "rtol": 0.001,
-     "dtmax": 0.0
+     "dtmax": 0.0,
+     "steady": {
+      "on": true,
+      "tol": 0.001,
+      "max": 60,
+      "out": 1
+     }
     },
     "power": {
      "area": 10.0,
@@ -1067,12 +1107,20 @@
      "circ": {
       "kind": "RL",
       "R": 10.0,
-      "L": 0.0
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
      },
      "periods": 3.0,
      "t_end": 0.0,
      "rtol": 0.001,
-     "dtmax": 0.0
+     "dtmax": 0.0,
+     "steady": {
+      "on": true,
+      "tol": 0.001,
+      "max": 60,
+      "out": 1
+     }
     },
     "power": {
      "area": 10.0,
@@ -1248,12 +1296,20 @@
      "circ": {
       "kind": "RL",
       "R": 10.0,
-      "L": 0.0
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
      },
      "periods": 3.0,
      "t_end": 0.0,
      "rtol": 0.001,
-     "dtmax": 0.0
+     "dtmax": 0.0,
+     "steady": {
+      "on": true,
+      "tol": 0.001,
+      "max": 60,
+      "out": 1
+     }
     },
     "power": {
      "area": 10.0,
@@ -1429,12 +1485,20 @@
      "circ": {
       "kind": "RL",
       "R": 10.0,
-      "L": 0.0
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
      },
      "periods": 3.0,
      "t_end": 0.0,
      "rtol": 0.001,
-     "dtmax": 0.0
+     "dtmax": 0.0,
+     "steady": {
+      "on": true,
+      "tol": 0.001,
+      "max": 60,
+      "out": 1
+     }
     },
     "power": {
      "area": 10.0,
@@ -1610,12 +1674,20 @@
      "circ": {
       "kind": "RL",
       "R": 10.0,
-      "L": 0.0
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
      },
      "periods": 3.0,
      "t_end": 0.0,
      "rtol": 0.001,
-     "dtmax": 0.0
+     "dtmax": 0.0,
+     "steady": {
+      "on": true,
+      "tol": 0.001,
+      "max": 60,
+      "out": 1
+     }
     },
     "power": {
      "area": 10.0,
@@ -1648,6 +1720,6 @@
  "next_id": 10,
  "plane": "auto",
  "pos": 0.5,
- "note": "A 600 V Si PiN diode (10 mm\u00b2) rectifying a \u00b1100 V sine through 10 \u03a9. Rows: the source frequency; columns: the carrier lifetime. Where the half period is longer than the lifetime the diode recovers in time and rectifies (\u03b7 \u2248 1); at 1 MHz with \u03c4 \u2265 1 \u00b5s the stored charge outlives the half period and the diode conducts backwards through most of it (\u03b7 falls towards 0).",
+ "note": "A 600 V Si PiN diode (10 mm\u00b2) rectifying a \u00b1100 V sine through 10 \u03a9. Rows: the source frequency; columns: the carrier lifetime. Where the half period is longer than the lifetime the diode recovers in time and rectifies (\u03b7 \u2248 1); at 1 MHz with \u03c4 \u2265 1 \u00b5s the stored charge outlives the half period and the diode conducts backwards through most of it (\u03b7 falls towards 0). Each cell runs until its cycles repeat (Stabilized cycles): the numbers, maps and curves are of the stabilized period.",
  "bundled": "pin_rectifier_frequency_lifetime_results"
 }

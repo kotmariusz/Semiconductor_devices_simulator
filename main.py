@@ -736,8 +736,14 @@ def check_device_json(d):
             if k in w: num(w[k],f"transient {k}",-1e6,1e6)
         for k in ("f","duty","tr","tf","td","tw"):
             if k in w: num(w[k],f"transient {k}",0.,1e12)
-        for k in ("R","L"):
+        for k in ("R","L","C","Rp"):
             if k in c: num(c[k],f"transient {k}",0.,1e12)
+        st=tr.get("steady")
+        if st is not None:
+            if not isinstance(st,dict): raise ValueError("transient: 'steady' must be an object")
+            if "tol" in st: num(st["tol"],"transient steady tol",1e-7,0.5)
+            if "max" in st: num(st["max"],"transient steady max (cycles)",3,1e5)
+            if "out" in st: num(st["out"],"transient steady out (cycles)",1,1000)
         for k in ("periods","t_end","dtmax"):
             if k in tr: num(tr[k],f"transient {k}",0.,1e6)
         if "rtol" in tr: num(tr["rtol"],"transient rtol",1e-7,0.5)
@@ -2310,6 +2316,34 @@ def T_tr_pin_switching():
              desc="Time domain: reverse recovery of a Si PiN diode (600 V, 10 mm², τ = 1 µs): 10 A, then the "
                   "source ramps to −300 V (−50 A/µs) - t_rr, Q_rr, I_RM")
     return t
+def T_tr_pin_smoothing():
+    """Time domain: a half-wave rectifier with a smoothing capacitor -
+    stabilized cycles.
+
+    The same 600 V PiN diode (10 mm^2, lifetime 1 us) on a +-100 V, 100 kHz
+    sine through 5 ohm charges a 5 uF capacitor with 200 ohm across it (the
+    load; Sweep page: Transient, C and R_load).  The capacitor starts
+    discharged, and it discharges into the load with R_load C = 1 ms = 100
+    periods: the first cycles are a start-up - the diode carries large
+    charging currents and the load voltage creeps up cycle after cycle.
+    'Stabilized cycles' (on here) runs until a cycle repeats the one before
+    to 1e-3 and reports the numbers, plot and maps of that periodic state:
+    the capacitor's slow approach is extrapolated (Aitken, from its voltage
+    at the cycle ends), so it takes ~15 cycles where plain cycling needs
+    ~85.  In the periodic state the diode conducts only in short pulses near
+    the source's peaks (the load voltage, ~79 V, plus the forward drop and
+    the 5 ohm), and every turn-off is a reverse recovery that pulls Q_rr back
+    out of the capacitor - part of the ~0.9 V ripple.  The Transient tab
+    shades the stabilized cycles; 'only the stabilized cycles' hides the
+    start-up.  Switch Stabilized cycles off (and set the periods) to watch
+    the start-up itself."""
+    t=_tr_pin(1e-6)
+    t.update(run="transient",tran=dict(tgt="Anode",wave=dict(kind="sine",v0=-100.,v1=100.,f=1e5,td=0.),
+                                       circ=dict(kind="RL",R=5.,L=0.,C=5e-6,Rp=200.),periods=10.,rtol=1e-3,
+                                       steady=dict(on=True,tol=1e-3,max=100,out=1)),
+             desc="Time domain: half-wave rectifier with a smoothing capacitor - the Si PiN (600 V, 10 mm², τ = 1 µs) "
+                  "on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω: stabilized cycles (V_load, ripple)")
+    return t
 
 def _bv_bjt(mode):
     t=_fx_bjt(NC=1e16,NB=1e17,tC=3000.,Vbe=0.,Vce=0.,ii=True,emitter=(mode!="cbo"))
@@ -3249,6 +3283,7 @@ TEMPLATES = {
     # ── time domain (Sweep page: Transient) ──────────────────────
     "Transient: Si PiN rectifier vs frequency":    T_tr_pin_rectifier,
     "Transient: Si PiN reverse recovery (t_rr)":   T_tr_pin_switching,
+    "Transient: Si PiN half-wave rectifier with capacitor": T_tr_pin_smoothing,
     # ── short-channel effects grid (planar / FinFET / GAA x 3 gate lengths) ──
     **SCE_TEMPLATES,
 }
@@ -3307,7 +3342,7 @@ TEMPLATE_GROUPS = [
         "BJT effects: emitter current crowding","BJT effects: Early effect (output curve)",
         "Avalanche: Si p+n diode breakdown","Avalanche: NPN BV_CBO, BV_CES, BV_CEO"]),
     ("Time domain (transient)", ["Transient: Si PiN rectifier vs frequency",
-        "Transient: Si PiN reverse recovery (t_rr)"]),
+        "Transient: Si PiN reverse recovery (t_rr)", "Transient: Si PiN half-wave rectifier with capacitor"]),
 ]
 def template_groups():
     """[(category, [names])] covering every template exactly once."""
@@ -3880,6 +3915,9 @@ api_trmethod= _opt("api3_tr_method",V,I,D)                                  # 0 
 api_tracc   = _opt("api3_tr_accept",I,D,default=0)                          # keep the level just solved (t)
 api_trback  = _opt("api3_tr_restore",I,default=0)                           # back to the newest held level
 api_trend   = _opt("api3_tr_end",V)
+api_trload  = _opt("api3_tr_load",V,D,D)                                    # load in series: C (F), Rp across it (ohm)
+api_trvout  = _opt("api3_tr_vout",D,default=0.)                             # the load's voltage at the last level
+api_trsetvo = _opt("api3_tr_setvo",V,D)                                     # set it at every held level (a jump)
 api_trget   = _opt("api3_tr_get",I,DP,DP,DP,default=0)                      # Q, I_cond, I_disp per contact
 api_trinfo  = _opt("api3_tr_info",D,DP,DP,default=0.)                       # t of the newest level; QF range
 QE=1.602176634e-19                                                          # elementary charge (C)
@@ -4192,7 +4230,7 @@ def _tr_mask(drv):
     return m
 
 def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_max=None,dt_first=None,
-                  nsnap=TR_MAX_SNAPS,vapp=None,settle=True,max_steps=100000,snap_span=None,order=2):
+                  nsnap=TR_MAX_SNAPS,vapp=None,settle=True,max_steps=1000000,snap_span=None,order=2,steady=None):
     """Time-domain run: the terminal `drv` (contact indices, driven together)
     follows the source waveform `wave` (wave_value) through the circuit `circ`
     - dict(kind='RL', R=ohm, L=H): a voltage source with a series resistance
@@ -4208,17 +4246,42 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     on_step(k, rec) after every accepted step.  Returns a dict of arrays:
     t, Vs (source), V (contact voltages), I (total contact currents, A per
     cell), Ic (conduction part), Q (electrode charges, C), Qn, Qp (stored
-    electron / hole charge, C), its, err, order - and snaps: up to nsnap
-    states [(t, state)] at evenly spaced times (over snap_span = (t0, t1),
-    default the whole run); plus stats."""
+    electron / hole charge, C), Vo (the load's voltage), its, err, order -
+    and snaps: up to nsnap states [(t, state)] at evenly spaced times (over
+    snap_span = (t0, t1), default the whole run); plus stats.
+    circ may hold a load in series with the terminal: C (F) with Rp (ohm, 0 =
+    none) across it - a smoothing capacitor and its load; it starts
+    discharged.  steady = dict(tol, max, out, acc) - a periodic source only:
+    stabilized cycles.  The run goes on cycle after cycle (t_end is then
+    ignored) until a cycle repeats the one before: the state at its end -
+    every contact's current and charge, the terminal and load voltages, the
+    stored electron and hole charge - differs from the state at its start
+    by <= tol (each relative to its peak, or swing, over the cycle), and so
+    does the distance to the periodic state estimated from how fast that
+    change shrinks (d rho/(1 - rho), rho = the ratio of the last changes) -
+    or `max` cycles have run; then `out` cycles more are recorded (the
+    snapshots cover them; snap_span='last': their last period only).  With
+    a load capacitor (acc, default on) its voltage at the cycle ends is
+    extrapolated to its limit when it approaches geometrically (Aitken),
+    and the cycles after the jump verify it.  stats['steady'] tells how it
+    went (d: the changes, dw: the largest change point by point, jumps)."""
     nc=len(cons); drv=[int(c) for c in drv]; mask=_tr_mask(drv)
     vapp=list(vapp) if vapp is not None else [c.V for c in cons]
     kind=(circ or {}).get("kind","V"); R=float((circ or {}).get("R",0.) or 0.); Lh=float((circ or {}).get("L",0.) or 0.)
-    if kind=="RL" and R<=0 and Lh<=0: kind="V"
+    Cl=float((circ or {}).get("C",0.) or 0.) if kind=="RL" else 0.; Rp=float((circ or {}).get("Rp",0.) or 0.)
+    Cl=Cl if Cl>0 else 0.; Rp=Rp if (Rp>0 and Cl>0) else 0.
+    if kind=="RL" and R<=0 and Lh<=0 and Cl<=0: kind="V"
     newton=bool(api_trnewton())
     for c in range(nc):
         if c not in drv: api_setV(c,vapp[c])
     T=wave_period(wave); t_end=float(t_end)
+    st_on=bool(steady)
+    if st_on:
+        if not T: raise ValueError("stabilized cycles need a periodic source")
+        st_tol=float(steady.get("tol",1e-3) or 1e-3); st_max=max(int(steady.get("max",100) or 100),3)
+        st_out=max(int(steady.get("out",1) or 1),1); td_=float(wave.get("td",0.) or 0.)
+        st_acc=bool(steady.get("acc",True))
+        t_end=td_+(st_max+st_out)*T                   # the longest the run can take
     if not t_end>0: raise ValueError("the end time must be > 0")
     if dt_max is None: dt_max=min(T/40. if T else t_end/200.,t_end/200.)
     fixed=[vapp[c] for c in range(nc) if c not in drv]
@@ -4246,18 +4309,22 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
         nh=stats.get("nh",1); hp=stats.get("hp",h)
         if nh>=3 and order>=2: w=h/hp; a0,a1,a2=(1+2*w)/(1+w),-(1+w),w*w/(1+w)
         else: a0,a1,a2=1.,-1.,0.
-        Ih=gstate.get("Ih",[0.,0.])
+        Ih=gstate.get("Ih",[0.,0.]); Zl=Vh=0.
         if kind=="I": G,S=0.,src
         else:
-            Rt=R+Lh*a0/h; G=1./Rt; S=G*(src-Lh*(a1*Ih[0]+a2*Ih[1])/h)
+            if Cl>0 and gstate.get("load"):
+                Zl=1./(Cl*a0/h+(1./Rp if Rp>0 else 0.)); Vo=gstate["Vo"]; Vh=-Zl*Cl*(a1*Vo[0]+a2*Vo[1])/h
+            Rt=R+Lh*a0/h+Zl; G=1./Rt; S=G*(src-Lh*(a1*Ih[0]+a2*Ih[1])/h-Vh)
         V=gstate.get("Vd",src if kind!="I" else 0.)
         hist=[]; ok=False; o=None
         for ev in range(30):
-            ok=api_trstep2(h,2,0 if ev==0 else 1,VSc[0],mask,1,V,0.,0.,out); o=list(out)
+            ok=api_trstep2(h,order,0 if ev==0 else 1,VSc[0],mask,1,V,0.,0.,out); o=list(out)
             if not ok: return False,o
             I=sum(api_conI(c) for c in drv); F=G*V+I-S
             hist.append((V,F))
-            if abs(F)<=1e-6*max(abs(I),abs(S),1e-30)+1e-15*abs(G*V): return True,o
+            if abs(F)<=1e-6*max(abs(I),abs(S),1e-30)+1e-15*abs(G*V):
+                gstate["Vo_new"]=Zl*(S-G*V)+Vh if Zl>0 else 0.
+                return True,o
             if len(hist)>=2 and hist[-1][0]!=hist[-2][0]:
                 (x1,f1),(x2,f2)=hist[-2],hist[-1]; sl=(f2-f1)/(x2-x1)
             else:
@@ -4266,7 +4333,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
             V=V-F/sl
         return False,o
     # ---- start: the DC operating point at the source's value at t = 0
-    api_trend()
+    api_trend(); api_trload(0.,0.)                 # (a load capacitor joins at t = 0, discharged)
     s0=wave_value(wave,0.)
     if kind=="V":
         for c in drv: api_setV(c,s0)
@@ -4296,31 +4363,83 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
                 old=(I,Vd); h*=2. if k>3 else 1.5
             stats["settled"]=ok_settle
             api_trbegin()                              # the settled state is t = 0
+    if Cl>0:
+        if newton: api_trload(Cl,Rp)
+        gstate["load"]=True; gstate["Vo"]=[0.,0.]; gstate["Vo_new"]=0.
     # ---- the run
-    bps=wave_breaks(wave,t_end)+[t_end]
+    corners=wave_breaks(wave,t_end)
+    if st_on:                                       # cycle ends: steps land there (no restart), the cycles are compared
+        soft=[td_+k*T for k in range(1,st_max+st_out+1)]
+        cs=set(round(x,18) for x in corners)
+        bps=sorted(set([round(x,18) for x in corners+soft]+[round(t_end,18)]))
+        bcorner=[x in cs for x in bps]
+    else:
+        bps=corners+[t_end]; bcorner=[True]*len(bps)
+    if snap_span=="last": snap_span=(t_end-T,t_end) if T else None
     s0_,s1_=(0.,t_end) if not snap_span else (max(0.,float(snap_span[0])),min(t_end,float(snap_span[1])))
-    snap_t=list(np.linspace(s0_,s1_,max(2,int(nsnap)))) if nsnap else []
-    rec=dict(t=[],Vs=[],V=[],I=[],Ic=[],Q=[],Qn=[],Qp=[],its=[],err=[],order=[])
+    snap_t=list(np.linspace(s0_,s1_,max(2,int(nsnap)))) if (nsnap and not st_on) else []
+    snap_last=bool(st_on and snap_span is not None)
+    rec=dict(t=[],Vs=[],V=[],I=[],Ic=[],Q=[],Qn=[],Qp=[],Vo=[],its=[],err=[],order=[])
     snaps=[]
     def record(t,src,o):
         Qb=(D*nc)(); Icb=(D*nc)(); Idb=(D*nc)(); api_trget(Qb,Icb,Idb)
         Qn,Qp=carrier_charge()
         V=[api_Vsol(c) if c not in drv else (o[7] if (o and o[7]) else api_Vsol(c)) for c in range(nc)]
         V=[float(v) if v==v else float(vapp[c]) for c,v in enumerate(V)]
-        r=dict(t=t,Vs=src,V=V,I=[api_conI(c) for c in range(nc)],Ic=list(Icb),Q=list(Qb),Qn=Qn,Qp=Qp,
+        Vo=(float(api_trvout()) if newton else float(gstate.get("Vo_new",0.))) if Cl>0 else 0.
+        r=dict(t=t,Vs=src,V=V,I=[api_conI(c) for c in range(nc)],Ic=list(Icb),Q=list(Qb),Qn=Qn,Qp=Qp,Vo=Vo,
                its=int(o[3]) if o else 0,err=float(o[0]) if o else -1.,order=int(o[4]) if o else 0)
         for kk in rec: rec[kk].append(r[kk])
+        snap_now(t)
+        if on_step: on_step(len(rec["t"])-1,r)
+    def snap_now(t):
         while snap_t and t>=snap_t[0]-1e-15*max(t_end,1e-30):
             st=get_state()
             if st is not None: snaps.append((float(t),[np.asarray(a,np.float64) for a in st]))
             snap_t.pop(0)
-        if on_step: on_step(len(rec["t"])-1,r)
+    NPH=256
+    def cycle_change(k):
+        """How much cycle k differs from cycle k-1 (cycle ends: recorded
+        indices cyc[k]): (de, dw).  de, the convergence measure: the change of
+        the state from one cycle end to the next - every contact's current
+        and electrode charge, the driven terminal's voltage, the load
+        voltage, the stored electron and hole charge - each relative to that
+        quantity's peak over cycle k (a stored charge: its swing).  Exact
+        values at the cycle ends (the steps land there): free of where the
+        steps fall in between; the state at a cycle end decides the next
+        cycle.  dw, for the record: the largest change point by point of the
+        current, the terminal voltage and the load voltage (interpolated at
+        256 phases), relative to their peaks - its floor is the step
+        control's own noise (~rtol), higher with sharp edges."""
+        i0,i1,i2=cyc[k-2],cyc[k-1],cyc[k]
+        Ia=np.asarray(rec["I"][i1:i2+1],float); Ipk=max(float(np.max(np.abs(Ia))),Ifloor[0],1e-300)
+        Qfl=1e-3*Ipk*T                                   # (a charge floor: a thousandth of a peak current's period)
+        de=0.
+        def ch(q,fl):
+            q=np.asarray(q,float); return abs(q[-1]-q[0])/max(float(np.max(np.abs(q))),fl,1e-300)
+        for c in range(nc):
+            de=max(de,ch(Ia[:,c],1e-6*Ipk),ch(np.asarray(rec["Q"][i1:i2+1],float)[:,c],Qfl))
+        de=max(de,ch(np.asarray(rec["V"][i1:i2+1],float)[:,drv[0]],1e-3*VSc[0]))
+        if Cl>0: de=max(de,ch(rec["Vo"][i1:i2+1],1e-3*VSc[0]))
+        for key in ("Qn","Qp"):
+            q=np.asarray(rec[key][i1:i2+1],float)
+            if np.all(np.isfinite(q)): de=max(de,abs(q[-1]-q[0])/max(float(q.max()-q.min()),Qfl,1e-300))
+        tt=np.asarray(rec["t"][i0:i2+1])
+        qs=[(np.asarray(rec["I"][i0:i2+1])[:,drv].sum(axis=1),Ifloor[0]),
+            (np.asarray(rec["V"][i0:i2+1])[:,drv[0]],1e-3*VSc[0])]
+        if Cl>0: qs.append((np.asarray(rec["Vo"][i0:i2+1]),1e-3*VSc[0]))
+        a=td_+(k-2)*T; ph=np.linspace(0.,T,NPH,endpoint=False); dw=0.
+        for q,fl in qs:
+            qa=np.interp(a+ph,tt,q); qb=np.interp(a+T+ph,tt,q)
+            sc=max(float(np.max(np.abs(qa))),float(np.max(np.abs(qb))),fl,1e-300)
+            dw=max(dw,float(np.max(np.abs(qb-qa)))/sc)
+        return de,dw
     # t = 0 record (the start state; its currents are DC ones)
     o0=[0.]*8; o0[7]=api_Vsol(drv[0]) if drv else 0.
     Q0=(D*nc)(); api_trget(Q0,None,None)
     Qn,Qp=carrier_charge()
     r0=dict(t=0.,Vs=s0,V=[float(api_Vsol(c)) if api_Vsol(c)==api_Vsol(c) else float(vapp[c]) for c in range(nc)],
-            I=[api_conI(c) for c in range(nc)],Ic=[api_conI(c) for c in range(nc)],Q=list(Q0),Qn=Qn,Qp=Qp,its=0,err=0.,order=0)
+            I=[api_conI(c) for c in range(nc)],Ic=[api_conI(c) for c in range(nc)],Q=list(Q0),Qn=Qn,Qp=Qp,Vo=0.,its=0,err=0.,order=0)
     for kk in rec: rec[kk].append(r0[kk])
     if snap_t and snap_t[0]<=0.:
         st=get_state()
@@ -4330,51 +4449,132 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     gstate["Ih"]=[sum(r0["I"][c] for c in drv),0.]; gstate["Vd"]=r0["V"][drv[0]] if drv else 0.
     t=0.; nh=1; bi=0; restart=True; h=None; hp=None
     dtmin=1e-9*t_end
+    cyc={0:0}; Ifloor=[1e-30]                           # record index of every cycle end; current scale
+    if st_on:
+        stats["steady"]=dict(tol=st_tol,max=st_max,out=st_out,d=[],dw=[],est=None,rho=None,converged=False,cycles=None,
+                             t_ss=None,jumps=0)
+        if td_>0: cyc={}                              # cycle 1 starts at the delay
+    st_done=False; last_jump=0; dvalid=[]; cut=False; jumped=False
     while t<t_end*(1-1e-12) and stats["steps"]<max_steps:
         if job is not None and job.stop: break
         while bi<len(bps) and bps[bi]<=t*(1+1e-12)+1e-300: bi+=1
         tb=bps[bi] if bi<len(bps) else t_end
+        tb_corner=bcorner[bi] if bi<len(bps) else True
         if restart:
             api_trrest(); nh=1
             hr=(tb-t)/50.
             if dt_first: hr=min(hr,float(dt_first))
+            if jumped: hr=min(hr,dt_max/50.); jumped=False      # (after a jump of the load: a short first step)
             h=hr if h is None else min(h,hr)
         h=min(h,dt_max,tb-t)
-        if tb-t-h<0.2*h: h=tb-t                       # land on the corner, no sliver
+        if tb-t-h<0.2*h:                              # no sliver before a corner: land on it - after a cut
+            h=tb-t if (not cut or tb-t<=h*(1+1e-9)) else 0.5*(tb-t)    # step, in two halves (never longer again)
         stats["nh"]=nh; stats["hp"]=hp if hp else h
         # a step that ends on a corner sees the source's value just before it
         # (a jump belongs to the next step, which restarts the integration)
-        src=wave_value(wave,t+h-1e-9*h if abs(t+h-tb)<=1e-12*max(t_end,1e-30) else t+h)
+        src=wave_value(wave,t+h-1e-9*h if (tb_corner and abs(t+h-tb)<=1e-12*max(t_end,1e-30)) else t+h)
         ok,o=step(h,src,0)
         if _TR_DEBUG: print(f"  tr t={t:.4e} h={h:.3e} ok={ok} its={o[3]:.0f} ord={o[4]:.0f} lte={o[0]:.2e},{o[1]:.2e},{o[2]:.2e} V={o[7]:.5g} nh={nh}",file=sys.stderr)
         if not ok:
-            api_trback(); stats["failed"]+=1; h*=0.25
+            api_trback(); stats["failed"]+=1; h*=0.25; cut=True
             if h<dtmin: break
             continue
         p=int(o[4]) if o[4] else 1
         e=None
         if o[0]>=0: e=max(o[0],o[1],0.1*o[2])/rtol
         if e is not None and e>1.:
-            api_trback(); stats["rejected"]+=1
+            api_trback(); stats["rejected"]+=1; cut=True
             h*=max(0.2,0.9*e**(-1./(p+1)))
             if h<dtmin: break
             continue
-        t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); hp=h
+        t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); hp=h; cut=False
         Inow=sum(api_conI(c) for c in drv)
         gstate["Ih"]=[Inow,gstate["Ih"][0]]; gstate["Vd"]=o[7] if o[7] else gstate.get("Vd",0.)
+        if Cl>0 and not newton: gstate["Vo"]=[gstate.get("Vo_new",0.),gstate["Vo"][0]]
         record(t,src,o)
-        VSc[0]=max(VSc[0],max(abs(v) for v in rec["V"][-1]))
-        if job is not None: job.k=stats["steps"]; job.ev=int(o[3]); job.frac=t/t_end
-        at_corner=bi<len(bps) and abs(t-bps[bi])<=1e-12*max(t_end,1e-30)
-        restart=at_corner
+        VSc[0]=max(VSc[0],max(abs(v) for v in rec["V"][-1])); Ifloor[0]=max(Ifloor[0],1e-6*abs(Inow))
+        on_bp=bi<len(bps) and abs(t-bps[bi])<=1e-12*max(t_end,1e-30)
+        restart=on_bp and bcorner[bi]
+        if st_on and on_bp and t>=td_-1e-9*T and abs((t-td_)/T-round((t-td_)/T))<1e-6:
+            k=int(round((t-td_)/T)); cyc[k]=len(rec["t"])-1
+            if k-2 in cyc and st_done:                  # the recorded cycles: their change, for the record
+                de,dw=cycle_change(k); sd=stats["steady"]
+                sd.setdefault("d_out",[]).append(de); sd.setdefault("dw_out",[]).append(dw)
+            elif k-2 in cyc:
+                sd=stats["steady"]; dk,dw=cycle_change(k); sd["d"].append(dk); sd["dw"].append(dw)
+                if job is not None: job.cyc=k; job.dcyc=dk
+                if k-2>=last_jump: dvalid.append(dk)         # both cycles after the last jump of the load
+                dl=dvalid; conv=False; ests=[]
+                if len(dl)>=2:
+                    # the waveforms: the change, and the distance to the periodic state it implies
+                    # when the changes shrink steadily (rho: their ratio); changes that do not
+                    # shrink are the step control's noise - the cycles repeat as well as they can
+                    sd["rho"]=rho=_geo_ratio(dl[-3:])
+                    ests.append(dl[-1]*max(rho/(1.-rho),1.) if rho else dl[-1])
+                ro=None; xv=[]; sc=1.
+                if Cl>0:
+                    # the load voltage at the cycle ends after the last jump (the value at the jump's
+                    # own cycle end is the old one): a slow mode (R_load C) whose change per cycle can
+                    # hide under the waveforms' noise - its own distance estimate
+                    xv=[float(rec["Vo"][cyc[q]]) for q in range(max(last_jump+1,k-3),k+1) if q in cyc]
+                    sc=max(max(abs(v) for v in rec["Vo"][cyc[k-1]:cyc[k]+1]),1e-3*VSc[0])
+                    if len(xv)>=3:
+                        dd=np.diff(xv); ro=_geo_ratio(np.abs(dd),signs=np.sign(dd))
+                        ests.append(abs(dd[-1])/sc*(max(ro/(1.-ro),1.) if ro else 1.))
+                if ests and (Cl<=0 or len(xv)>=3):
+                    sd["est"]=max(ests); conv=dl[-1]<=st_tol and sd["est"]<=st_tol
+                if _TR_DEBUG:
+                    print(f"  cycle {k}: d {dk:.2e} jump@{last_jump} Vo {rec['Vo'][cyc[k]]:.6g} ro {ro} ests {ests} conv {conv}",file=sys.stderr)
+                if not conv and st_acc and len(xv)>=4 and k<st_max-4:
+                    # the load capacitor is the slow part: when its voltage at the cycle ends moves
+                    # geometrically (three changes, one ratio), extrapolate it to the limit (Aitken),
+                    # set it, and let the next cycles verify
+                    dd=np.diff(xv[-4:]); r1=dd[1]/dd[0] if dd[0] else 0.; r2=dd[2]/dd[1] if dd[1] else 0.
+                    if 0.3<r1<0.999 and 0.3<r2<0.999 and abs(r2-r1)<=0.25*(1.-r2):
+                        dx=dd[2]*r2/(1.-r2); cap=200.*abs(dd[2]); dx=max(-cap,min(cap,dx))
+                        if abs(dx)>st_tol*sc:
+                            xs=xv[-1]+dx
+                            if newton: api_trsetvo(xs)
+                            else: gstate["Vo"]=[xs,xs]; gstate["Vo_new"]=xs
+                            last_jump=k; dvalid=[]; sd["jumps"]+=1; restart=True; jumped=True
+                            sd.setdefault("jump_t",[]).append(float(t))
+                if conv or k>=st_max:
+                    st_done=True; sd.update(converged=bool(conv),cycles=k,t_ss=t)
+                    t_end=t+st_out*T                    # the stabilized cycles: recorded from here
+                    s0_=t_end-T if snap_last else t
+                    snap_t[:]=list(np.linspace(s0_,t_end,max(2,int(nsnap)))) if nsnap else []
+                    snap_now(t)
+            if job is not None and not st_done: job.frac=0.9*min(k/st_max,1.)
+        if job is not None:
+            job.k=stats["steps"]; job.ev=int(o[3])
+            if not st_on: job.frac=t/t_end
+            elif st_done: job.frac=0.9+0.1*min(max((t-stats["steady"]["t_ss"])/(st_out*T),0.),1.)
         if e is None: h*=1.5
         else: h*=min(2.,max(0.5,0.9*e**(-1./(p+1))))
     api_trend()
+    if st_on and not st_done:                       # stopped (or a step failed) during the search: how far it got
+        stats["steady"]["cycles"]=max([q for q in cyc if q>0] or [0])
     R={k:np.array(v,dtype=float) for k,v in rec.items()}
     R["snaps"]=snaps
     stats["dt"]=time.time()-stats["t0"]; stats["t_end"]=t; stats["done"]=bool(t>=t_end*(1-1e-9))
     R["stats"]=stats
     return R
+
+def _geo_ratio(d,signs=None):
+    """The ratio of a geometrically shrinking sequence of changes d (the last
+    two or three, magnitudes): their mean ratio when every one is smaller
+    than the one before, else 0 - not shrinking steadily: noise.  With the
+    changes' signs: mixed signs are noise (0), one sign but not shrinking a
+    mode too slow to tell from a drift (0.999, the most)."""
+    d=[float(x) for x in d][-3:]
+    if len(d)<2: return 0.
+    shrinking=all(d[q]<d[q-1] for q in range(1,len(d))) and d[0]>0
+    if signs is not None:
+        s=[float(x) for x in signs][-len(d):]
+        if any(x!=s[-1] or x==0 for x in s): return 0.
+        if not shrinking: return 0.999
+    if not shrinking: return 0.
+    return min((d[-1]/d[0])**(1./(len(d)-1)),0.999)
 
 # ── numbers of a transient (GUI-independent) ──
 def tr_recovery(t,I,t_sw=None,frac=0.1):
@@ -4446,7 +4646,8 @@ def tr_rectifier(t,I,T,periods=1):
     return dict(Qf=Qf,Qr=Qr,eta=(Qf-Qr)/(Qf+Qr) if Qf+Qr>0 else float("nan"),t0=float(t0),t1=float(t1))
 
 TR_DEFAULT=dict(tgt=None,wave=dict(kind="sine",v0=-10.,v1=10.,f=1e5,duty=0.5,tr=0.,tf=0.,td=0.,tw=0.,pts=[]),
-                circ=dict(kind="RL",R=1.,L=0.),periods=3.,t_end=0.,rtol=1e-3,dtmax=0.)
+                circ=dict(kind="RL",R=1.,L=0.,C=0.,Rp=0.),periods=3.,t_end=0.,rtol=1e-3,dtmax=0.,
+                steady=dict(on=False,tol=1e-3,max=100,out=1,acc=True))
 
 def tr_settings(d=None):
     """A complete transient settings dict (device file 'transient' block):
@@ -4454,7 +4655,7 @@ def tr_settings(d=None):
     s=copy.deepcopy(TR_DEFAULT)
     if d:
         for k,v in d.items():
-            if k in ("wave","circ") and isinstance(v,dict): s[k].update(copy.deepcopy(v))
+            if k in ("wave","circ","steady") and isinstance(v,dict): s[k].update(copy.deepcopy(v))
             else: s[k]=copy.deepcopy(v)
     return s
 
@@ -4476,8 +4677,17 @@ def tr_cells(L,power=None):
     ar=float((power or {}).get("area",0.) or 0.)*1e-6
     return ar/Afp if (ar>0 and Afp>0) else 1.
 
+def tr_steady(s):
+    """The stabilized-cycles settings of s when they are on and the source is periodic, else None."""
+    st=(s or {}).get("steady") or {}
+    return st if (st.get("on") and wave_period((s or {}).get("wave") or {})) else None
+
 def tr_end_time(s):
-    """The run's end time (s): t_end, else `periods` periods of the source, else 3 x the delay + rise + width."""
+    """The run's end time (s): t_end, else `periods` periods of the source, else 3 x the delay + rise + width.
+    Stabilized cycles: the longest the run can take (the delay + max + out periods)."""
+    st=tr_steady(s)
+    if st:
+        return float(s["wave"].get("td",0.) or 0.)+(int(st.get("max",100) or 100)+int(st.get("out",1) or 1))*wave_period(s["wave"])
     te=float(s.get("t_end",0.) or 0.)
     if te>0: return te
     T=wave_period(s["wave"])
@@ -4494,8 +4704,15 @@ def tr_check(s,groups):
     if k in ("sine","square","triangle") and not float(w.get("f",0.) or 0.)>0: out.append("the frequency must be > 0")
     if k=="pwl" and len(w.get("pts") or [])<2: out.append("a piecewise-linear source needs two points or more")
     if (s.get("circ") or {}).get("kind") not in [a for a,_ in TR_CIRCUITS]: out.append("unknown circuit")
-    if float((s.get("circ") or {}).get("R",0.) or 0.)<0 or float((s.get("circ") or {}).get("L",0.) or 0.)<0:
-        out.append("R and L must be >= 0")
+    c=s.get("circ") or {}
+    if any(float(c.get(q,0.) or 0.)<0 for q in ("R","L","C","Rp")): out.append("R, L, C and the load resistance must be >= 0")
+    if float(c.get("C",0.) or 0.)>0 and c.get("kind")!="RL": out.append("a load capacitor needs the voltage source + R, L circuit")
+    st=s.get("steady") or {}
+    if st.get("on"):
+        if not wave_period(w): out.append("stabilized cycles need a periodic source (sine, square, triangle, pulse with a frequency)")
+        if not 1e-6<=float(st.get("tol",1e-3) or 0.)<=0.1: out.append("cycle tolerance 1e-6 ... 0.1")
+        if not 3<=int(st.get("max",100) or 0)<=100000: out.append("at most 3 ... 100000 cycles")
+        if not 1<=int(st.get("out",1) or 0)<=1000: out.append("1 ... 1000 stabilized cycles to record")
     if not tr_end_time(s)>0: out.append("the end time must be > 0")
     if not 1e-6<=float(s.get("rtol",1e-3))<=0.1: out.append("accuracy (rtol) 1e-6 ... 0.1")
     return out
@@ -4510,15 +4727,18 @@ def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=
     if bad: raise ValueError("; ".join(bad))
     tgt=group_of(cons,s["tgt"]); m=tr_cells(L,power)
     c=dict(s["circ"]); w=dict(s["wave"])
-    if c["kind"]=="RL": c["R"]=float(c.get("R",0.) or 0.)*m; c["L"]=float(c.get("L",0.) or 0.)*m
+    if c["kind"]=="RL":                                  # die values -> per cell (C shares the die's charge)
+        c["R"]=float(c.get("R",0.) or 0.)*m; c["L"]=float(c.get("L",0.) or 0.)*m
+        c["C"]=float(c.get("C",0.) or 0.)/m; c["Rp"]=float(c.get("Rp",0.) or 0.)*m
     if c["kind"]=="I":                                   # die current -> per cell
         for k in ("v0","v1"): w[k]=float(w.get(k,0.))/m
         if w.get("pts"): w["pts"]=[[float(a),float(b)/m] for a,b in w["pts"]]
     t_end=tr_end_time(s); dtm=float(s.get("dtmax",0.) or 0.) or None
-    T=wave_period(w); span=(t_end-T,t_end) if (last_period and T and t_end>T) else None
+    T=wave_period(w); st=tr_steady(s)
+    span=("last" if st else (t_end-T,t_end)) if (last_period and T and t_end>T) else None
     R=run_transient(cons,tgt,w,c,t_end,job=job,on_step=on_step,rtol=float(s.get("rtol",1e-3)),dt_max=dtm,
-                    nsnap=nsnap,vapp=vapp,snap_span=span)
-    R.update(m=m,tgt=tgt,s=s,t_end=t_end)
+                    nsnap=nsnap,vapp=vapp,snap_span=span,steady=st)
+    R.update(m=m,tgt=tgt,s=s,t_end=float(R["t"][-1]) if len(R["t"]) else t_end)
     R["metrics"]=tr_metrics(R)
     return R
 
@@ -4536,6 +4756,11 @@ def tr_metrics(R):
     w=s.get("wave") or {}; T=wave_period(w) if w else None
     trap=getattr(np,"trapezoid",None) or np.trapz
     t0=t[0]
+    sd=(R.get("stats") or {}).get("steady")
+    if isinstance(sd,dict):
+        out.update(steady=True,stable=bool(sd.get("converged")),cycles=sd.get("cycles"),
+                   dcyc=(sd.get("d") or [None])[-1],dw=(sd.get("dw") or [None])[-1],est=sd.get("est"),t_ss=sd.get("t_ss"),
+                   jumps=int(sd.get("jumps") or 0))
     if T and t[-1]>=T*(1-1e-9):
         t0=t[-1]-T
         rr=tr_rectifier(t,I,T)
@@ -4543,6 +4768,13 @@ def tr_metrics(R):
         mk=t>=t0-1e-15
         tt=np.concatenate([[t0],t[mk]]); P=np.interp(tt,t,V*I)
         E=float(trap(P,tt)); out.update(E=E,P=E/T)
+        c=s.get("circ") or {}
+        if float(c.get("C",0.) or 0.)>0 and R.get("Vo") is not None and len(R["Vo"])==len(t):
+            Vo=np.interp(tt,t,np.asarray(R["Vo"],float))
+            out.update(Vo=float(trap(Vo,tt))/T,ripple=float(Vo.max()-Vo.min()),Vo_max=float(Vo.max()),Vo_min=float(Vo.min()),
+                       drift=float(Vo[-1]-Vo[0])/max(abs(float(trap(Vo,tt))/T),1e-30))   # per cycle; 0 when periodic
+            Rp=float(c.get("Rp",0.) or 0.)
+            if Rp>0: out.update(Pload=float(trap(Vo*Vo,tt))/T/Rp,Iload=out["Vo"]/Rp)
     # the last turn-off inside the window: the current goes from > 2 % of its peak to negative
     seg=t>=t0-1e-15
     ts,Is=t[seg],I[seg]
@@ -4562,7 +4794,9 @@ def tr_metrics(R):
                 t0_=out["t0"]; kz=int(np.searchsorted(t,t0_)); a,b=max(kz-3,0),min(kz+2,len(t)-1)
                 if t[b]>t[a]: out["didt"]=float((I[b]-I[a])/(t[b]-t[a]))
                 pre=np.where(t<t0_)[0]
-                up=[q for q in pre[1:] if I[q-1]<=0.<I[q]]          # the last switch-on before it
+                thr_on=0.02*max(float(I[pre].max()) if len(pre) else 0.,1e-30)
+                up=[q for q in pre[1:] if I[q-1]<=thr_on<I[q]]      # the last switch-on before it (2 % of the
+                                                                     # peak: not a junction's displacement current)
                 if up: out["ton"]=float(t0_-t[up[-1]])               # (none: forward since the DC start)
                 if len(pre):
                     kF=int(pre[np.argmax(I[pre])]); out["IF"]=float(I[kF])
@@ -4580,9 +4814,11 @@ def tr_results(path,device,R,note=""):
         k=int(np.argmin(np.abs(np.asarray(R["t"])-ts)))
         states.append(dict(name=f"snap{i}",label=f"t = {fmt_time(ts)}",t=float(ts),
                            Vs=[float(v) for v in np.asarray(R["V"])[k]],state=st))
-    xa={f"tr_{k}":np.asarray(R[k]) for k in ("t","Vs","V","I","Ic","Q","Qn","Qp","its","err","order") if k in R}
+    xa={f"tr_{k}":np.asarray(R[k]) for k in ("t","Vs","V","I","Ic","Q","Qn","Qp","Vo","its","err","order") if k in R}
+    st=R.get("stats") or {}
     meta=dict(tool="transient",s=R.get("s"),m=float(R.get("m",1.)),tgt=list(R.get("tgt") or []),metrics=R.get("metrics") or {},
-              stats={k:v for k,v in (R.get("stats") or {}).items() if isinstance(v,(int,float,bool,str))},t_end=R.get("t_end"))
+              stats={k:v for k,v in st.items() if isinstance(v,(int,float,bool,str))},t_end=R.get("t_end"))
+    if isinstance(st.get("steady"),dict): meta["stats"]["steady"]=_jsonable(st["steady"])
     return save_results(path,device,states,[],extra=meta,extra_arrays=xa,note=note)
 
 def tr_from_results(res):
@@ -4609,12 +4845,18 @@ def tr_source_text(s):
     else: src="piecewise linear"
     if c.get("kind")=="RL":
         rl=[f"{float(c.get('R',0.)):g} Ω"]+([f"{float(c['L']):g} H"] if float(c.get("L",0.) or 0.)>0 else [])
+        if float(c.get("C",0.) or 0.)>0:
+            Cv=float(c["C"]); p_=next(((f_,u_) for f_,u_ in ((1.,"F"),(1e-3,"mF"),(1e-6,"µF"),(1e-9,"nF"),(1e-12,"pF"))
+                                     if Cv>=f_*0.9995),(1e-15,"fF"))
+            rl.append(f"{Cv/p_[0]:.4g} {p_[1]}"+(f" ∥ {float(c['Rp']):g} Ω" if float(c.get("Rp",0.) or 0.)>0 else ""))
         src+=", "+" + ".join(rl)
+    if tr_steady(s): src+=", stabilized cycles"
     return f"{s.get('tgt')}: {src}"
 
-def tr_summary(mt,short=False,tiny=False):
+def tr_summary(mt,short=False,tiny=False,cycles=None):
     """One line of a transient's numbers (tr_metrics); tiny: η, I_RM, t_rr
-    only (a panel's title)."""
+    only (a panel's title).  Stabilized cycles: after how many (cycles=None:
+    not in the short form unless it was NOT stable)."""
     p=[]
     if tiny:
         if "eta" in mt: p.append(f"η {mt['eta']:.3f}")
@@ -4627,6 +4869,11 @@ def tr_summary(mt,short=False,tiny=False):
     if "Qrr" in mt and mt["Qrr"]>0: p.append(f"Q_rr = {mt['Qrr']*1e6:.3g} µC" if mt["Qrr"]>=1e-7 else f"Q_rr = {mt['Qrr']*1e9:.3g} nC")
     if "S" in mt and not short: p.append(f"softness {mt['S']:.2f}")
     if "P" in mt: p.append(f"P = {mt['P']:.3g} W")
+    if "Vo" in mt: p.append(f"V_load {mt['Vo']:.4g} V (ripple {mt['ripple']:.3g} V)")
+    if "Pload" in mt and not short: p.append(f"P_load {mt['Pload']:.3g} W")
+    if mt.get("steady") and (cycles or (cycles is None and (not short or not mt.get("stable")))):
+        p.append(f"stable after {mt.get('cycles')} cycles" if mt.get("stable") else
+                 f"NOT stable after {mt.get('cycles')} cycles (change {mt.get('dcyc') or 0:.1e})")
     if not p: p.append(f"I {mt.get('Imin',0):.3g} … {mt.get('Imax',0):.3g} A")
     return " · ".join(p)
 
@@ -5640,10 +5887,14 @@ def cmp_run_cell_tr(cell,folder=None,plane="auto",pos=0.5,job=None,nthreads=None
     xa={f"s_{k}":v for k,v in static.items()}
     for i,c in enumerate(cuts):
         for q,v in c.items(): xa[f"p{i}_{q}"]=v
-    for k in ("t","Vs","V","I"): xa[f"tr_{k}"]=np.asarray(R[k],np.float64)
+    keep=np.ones(len(R["t"]),bool)
+    if m.get("t_ss") is not None:                  # stabilized cycles: the waveforms of those only (small files)
+        keep=np.asarray(R["t"])>=float(m["t_ss"])-1e-12*float(R["t"][-1])
+    for k in ("t","Vs","V","I"): xa[f"tr_{k}"]=np.asarray(R[k],np.float64)[keep]
     states=[dict(name="first",label=f"t = {fmt_time(first['t'])}",**{k:v for k,v in first.items()}),
             dict(name="last",label=f"t = {fmt_time(last['t'])}",**{k:v for k,v in last.items()})]
-    tr=dict(t=np.asarray(R["t"]),Vs=np.asarray(R["Vs"]),V=np.asarray(R["V"]),I=np.asarray(R["I"]),m=float(R["m"]),tgt=list(R["tgt"]),s=s)
+    tr=dict(t=np.asarray(R["t"])[keep],Vs=np.asarray(R["Vs"])[keep],V=np.asarray(R["V"])[keep],I=np.asarray(R["I"])[keep],
+            m=float(R["m"]),tgt=list(R["tgt"]),s=s)
     empty=dict(V=np.zeros(0),I=np.zeros((0,nc)),F=np.zeros((0,nc)),conv=np.zeros(0,bool))
     out=dict(id=cell["id"],name=cell["name"],dhash=meta["dhash"],metrics=m,plane=plane,points=tpts,static=static,cuts=cuts,
              R=empty,info=info,groups=groups,dt=dt,path=None,created=time.strftime("%Y-%m-%d %H:%M:%S"),program=VERSION,
@@ -6894,19 +7145,23 @@ Sweep page → `Transient` (in place of `I-V sweep`) solves the device in time: 
 ## The source and the circuit
 - Waveforms: sine, square wave (duty, edge time), pulse (width, rise, fall; with frequency 0 a single pulse), step (a ramp over the rise time; 0 = a jump), triangle, constant, piecewise linear (t,V pairs).
 - Circuit: a voltage source with a series R and L (R limits the forward current and sets di/dt at turn-off, L gives the inductive turn-off of a double-pulse test), a voltage source directly on the terminal, or a current source (the waveform in amperes).
-- With Power device → Active area set, the simulated cell is scaled to the die: currents, R and L are die values.
-- Run length: periods of a periodic source, or an end time. Accuracy: the local error allowed per step (1e-3; 1e-4 for precise waveforms).
+- A load: a capacitor in series with the terminal (Load C), with a resistor across it (R across C, 0 = none) - a rectifier's smoothing capacitor and its load. It starts discharged, so the first cycles charge it; the Transient tab draws its voltage.
+- With Power device → Active area set, the simulated cell is scaled to the die: currents, R, L, C and the load resistor are die values.
+- Run length: periods of a periodic source, or an end time - or Stabilized cycles (below). Accuracy: the local error allowed per step (1e-3; 1e-4 for precise waveforms).
+## Stabilized cycles
+A circuit switched on needs a few cycles - or many - before each cycle repeats the one before: a capacitor charges, the stored charge builds up. With a periodic source, `Stabilized cycles` runs cycle after cycle until that start-up is over, then records the chosen number of stabilized cycles (Record): the numbers, the time slider and the maps come from those. A cycle counts as repeated when the state at its end - every contact's current and charge, the terminal and load voltages, the charge stored in the device - differs from the state at its start by less than the tolerance (each relative to its peak, or swing, over the cycle), and so does the distance to the periodic state estimated from how fast those changes shrink (a slow approach with small steps is not mistaken for the end). The cycle ends are exact solution points, so the comparison is free of the step pattern in between. At most `At most` cycles: the summary says NOT stable if they run out.
+A load capacitor's charge-up can take hundreds of periods (it discharges into its load with R·C). When its voltage at the cycle ends approaches its limit geometrically (three changes, one ratio), the search jumps it to the limit (Aitken's extrapolation) and the following cycles verify the jump - the ▼ marks on the load curve. What comes before the shaded stabilized cycles is then the search, not the physical start-up: switch the option off and run the periods to watch that. `only the stabilized cycles` (Transient tab) hides the search. Keep the tolerance at or above the accuracy (1e-3 with 1e-3): two cycles never repeat closer than the step control's own noise. Checked in validate.py (section 26): an R + C ∥ R load on a resistor reaches the exact phasor solution, and the search and plain cycling end in the same periodic state.
 ## How it is solved
 The drift-diffusion equations with the time derivatives of both carrier densities and the displacement current at the contacts, implicit in time: backward Euler for the first steps and after every corner of the source, then second-order BDF with variable steps. The local truncation error of each step (Milne's estimate from the predictor) sets the next one; steps land on the corners of the source. The run starts from the DC state at the source's value at t = 0 (with a series R or L, the circuit's own DC point). A device one cell across in two directions (the PiN templates, any 1-D stack) is solved by a coupled Newton method on the potential and both densities with the circuit in the same system - seconds; a 2-D or 3-D mesh by the Gummel loop - minutes.
 ## What it shows
 - The Transient tab: the source and terminal voltages, the current into the driven terminal, the charge stored in the device and the carriers along it at the slider's moment. The time slider puts any stored moment into every other tab (Show in all tabs): watch the plasma being extracted in Bands or the 3D Slicer. GIF… animates the run; File → Save results keeps it.
-- The numbers: for a current that reverses, the reverse recovery - I_RM (the peak reverse current), t_rr (IEC 60747-2: from the zero crossing to where the line through 90 % and 25 % of I_RM meets zero), Q_rr (the reverse charge until the current is back within 10 % of I_RM) and the softness t_b/t_a; for a periodic source, over the last period, the rectification η = (Q_forward − Q_reverse)/(Q_forward + Q_reverse) and the mean power dissipated.
+- The numbers: for a current that reverses, the reverse recovery - I_RM (the peak reverse current), t_rr (IEC 60747-2: from the zero crossing to where the line through 90 % and 25 % of I_RM meets zero), Q_rr (the reverse charge until the current is back within 10 % of I_RM) and the softness t_b/t_a; for a periodic source, over the last period, the rectification η = (Q_forward − Q_reverse)/(Q_forward + Q_reverse) and the mean power dissipated; with a load capacitor its mean voltage V_load, the ripple (peak to peak) and the power into the load resistor; with stabilized cycles, after how many cycles the run was stable.
 ## Why a rectifier stops rectifying at high frequency
 While a PiN diode conducts, its lightly doped middle fills with electrons and holes - a plasma of about lifetime × current. When the voltage reverses, the junction cannot block until that charge is gone: it flows back as reverse current (and recombines). With a half period long against the lifetime this is a short spike at each turn-off; once the half period comes near the lifetime, the diode conducts backwards for much of every reverse half-wave and η falls towards 0. Compare devices → Examples ▾ → `PiN rectifier: frequency × lifetime` shows it: at 1 kHz all three lifetimes rectify, at 1 MHz η drops to about 0.8 (τ = 100 ns), 0.3 (1 µs) and 0.1 (10 µs). Fast-recovery diodes shorten the lifetime (platinum, gold, electron irradiation) at the cost of a higher forward voltage; Schottky diodes store no minority charge.
 For an abrupt switch-off from I_F to a reverse current I_R, Kingston (1954) gives the storage time from erf √(t_s/τ) = I_F/(I_F + I_R); the solver reproduces it within a few per cent for a long-base diode (validate.py, section 26).
 ## Templates
-`Transient: Si PiN rectifier vs frequency` (a 600 V, 10 mm² PiN diode on a ±100 V sine through 10 Ω) and `Transient: Si PiN reverse recovery (t_rr)` (10 A forward, then the source ramps to −300 V: about −50 A/µs). `semiagent.py transient` runs the same from the command line.
-Not modelled: self-heating (the run is isothermal), a circuit beyond one source with a series R and L, more than one driven terminal.
+`Transient: Si PiN rectifier vs frequency` (a 600 V, 10 mm² PiN diode on a ±100 V sine through 10 Ω), `Transient: Si PiN reverse recovery (t_rr)` (10 A forward, then the source ramps to −300 V: about −50 A/µs) and `Transient: Si PiN half-wave rectifier with capacitor` (the same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles: about 79 V with 0.9 V of ripple after ~15 cycles, where plain cycling needs ~85; each turn-off's Q_rr is drawn back out of the capacitor). `semiagent.py transient` runs the same from the command line (`--C`, `--Rload`, `--stabilize`).
+Not modelled: self-heating (the run is isothermal), a circuit beyond one source with a series R and L and a load capacitor (with its resistor), more than one driven terminal.
 """),
 ("Agent toolkit", """
 # Agent toolkit: design, check, run and judge devices from the command line
@@ -7187,6 +7442,10 @@ class App(tk.Tk):
         self.tr_delay=tk.DoubleVar(value=0.); self.tr_width=tk.DoubleVar(value=0.); self.tr_pts=tk.StringVar(value="")
         self.tr_circ=tk.StringVar(value=dict(TR_CIRCUITS)["RL"]); self.tr_R=tk.DoubleVar(value=1.); self.tr_L=tk.DoubleVar(value=0.)
         self.tr_periods=tk.DoubleVar(value=3.); self.tr_tend=tk.DoubleVar(value=0.); self.tr_rtol=tk.DoubleVar(value=1e-3)
+        self.tr_C=tk.DoubleVar(value=0.); self.tr_Rp=tk.DoubleVar(value=0.)      # load capacitor in series, R across it
+        self.tr_ss=tk.BooleanVar(value=False); self.tr_ss_tol=tk.DoubleVar(value=1e-3)   # stabilized cycles
+        self.tr_ss_max=tk.IntVar(value=100); self.tr_ss_out=tk.IntVar(value=1)
+        self.tr_onlyss=tk.BooleanVar(value=False)       # Transient tab: only the stabilized cycles
         self.trd=None                                  # the last transient (run_transient_dev dict + display state)
         # structure view
         self.sec_plane=tk.StringVar(value="XY"); self.sec_pos=tk.DoubleVar(value=0.)
@@ -9221,18 +9480,40 @@ class App(tk.Tk):
         self.tr_lL=self._L(fm,"L (H)",8,2); self.tr_eL=self._E(fm,self.tr_L,8,3,11)
         Tip(self.tr_eR,"Series resistance of the die (Power device: active area below; 0 mm² = per simulated cell)",self.F["small"])
         Tip(self.tr_eL,"Series inductance: sets di/dt at turn-off (an inductive switching test)",self.F["small"])
-        self._L(fm,"Periods",9,0); e=self._E(fm,self.tr_periods,9,1,11)
-        Tip(e,"How long to run, in periods of a periodic source",self.F["small"])
-        self._L(fm,"or end (s)",9,2); e=self._E(fm,self.tr_tend,9,3,11)
-        Tip(e,"End time in seconds (0 = the periods; a step or a single pulse needs one)",self.F["small"])
-        self._L(fm,"Accuracy",10,0); e=self._E(fm,self.tr_rtol,10,1,11)
+        self.tr_lC=self._L(fm,"Load C (F)",9,0); self.tr_eC=self._E(fm,self.tr_C,9,1,11)
+        self.tr_lRp=self._L(fm,"R across C (Ω)",9,2); self.tr_eRp=self._E(fm,self.tr_Rp,9,3,11)
+        Tip(self.tr_eC,"A capacitor in series with the terminal (0 = none), discharged at the start: with a\n"
+                       "diode it is a rectifier's smoothing capacitor - the first cycles charge it",self.F["small"])
+        Tip(self.tr_eRp,"The load across the capacitor (Ω, die; 0 = none: a series capacitor alone)",self.F["small"])
+        self._L(fm,"Periods",10,0); self.tr_ePer=self._E(fm,self.tr_periods,10,1,11)
+        Tip(self.tr_ePer,"How long to run, in periods of a periodic source",self.F["small"])
+        self._L(fm,"or end (s)",10,2); self.tr_eEnd=self._E(fm,self.tr_tend,10,3,11)
+        Tip(self.tr_eEnd,"End time in seconds (0 = the periods; a step or a single pulse needs one)",self.F["small"])
+        self._L(fm,"Accuracy",11,0); e=self._E(fm,self.tr_rtol,11,1,11)
         Tip(e,"Relative error per step (local truncation error, 1e-3 is a good default;\n"
               "1e-4 for precise waveforms - more steps)",self.F["small"])
+        cb=tk.Checkbutton(fm,text="Stabilized cycles",variable=self.tr_ss,command=self._tr_kind_changed,bg=C["panel"],
+                          fg=C["text"],selectcolor=C["field"],activebackground=C["panel"],activeforeground=C["text"],
+                          font=self.F["ui"],anchor="w")
+        cb.grid(row=12,column=0,columnspan=2,sticky="w",padx=2,pady=1)
+        Tip(cb,"Run cycle after cycle until a cycle repeats the one before (the start-up is over: a\n"
+               "capacitor charged, the stored charge built up), then record the stabilized cycles -\n"
+               "the numbers, the slider and the maps come from them. Periodic sources only.",self.F["small"])
+        self.tr_lTol=self._L(fm,"Tolerance",12,2); self.tr_eTol=self._E(fm,self.tr_ss_tol,12,3,11)
+        Tip(self.tr_eTol,"How alike two cycles must be: the change of the state from one cycle end to the next\n"
+                         "(the currents, voltages and stored charges, relative to their peaks over the cycle) -\n"
+                         "and the distance to the periodic state that change implies",
+            self.F["small"])
+        self.tr_lMax=self._L(fm,"At most (cycles)",13,0); self.tr_eMax=self._E(fm,self.tr_ss_max,13,1,11)
+        self.tr_lOut=self._L(fm,"Record (cycles)",13,2); self.tr_eOut=self._E(fm,self.tr_ss_out,13,3,11)
+        Tip(self.tr_eOut,"Stabilized cycles recorded after the search (the slider and the numbers use them)",self.F["small"])
         self.tr_info=tk.Label(box,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w",justify="left")
         self.tr_info.pack(fill=tk.X,padx=8)
-        self._hint(box,"One terminal (a net) follows the source through the series R and L; every other contact stays "
+        self._hint(box,"One terminal (a net) follows the source through the series R and L (and a load capacitor, "
+                       "discharged at the start); every other contact stays "
                        "at its Contacts-page voltage. The run starts from the DC operating point at the source's value "
-                       "at t = 0. Currents and R, L are die values when Power device → Active area is set "
+                       "at t = 0. Stabilized cycles: the run goes on until the start-up is over, then records the "
+                       "repeating cycles. Currents and R, L are die values when Power device → Active area is set "
                        "(the cell scaled up), else per simulated cell. A current source drives the terminal with "
                        "the waveform in amperes. Results: the Transient tab - the time slider there puts any "
                        "moment into the other tabs.")
@@ -9248,15 +9529,25 @@ class App(tk.Tk):
         u="A" if ck=="I" else "V"
         lo,hi=("Before (%s)","After (%s)") if k=="step" else (("Value (%s)",)*2 if k=="dc" else ("Low (%s)","High (%s)"))
         self._tr_rowsw["v0"][0].configure(text=lo%u); self._tr_rowsw["v1"][0].configure(text=hi%u)
-        for w in (self.tr_lR,self.tr_eR,self.tr_lL,self.tr_eL):
+        for w in (self.tr_lR,self.tr_eR,self.tr_lL,self.tr_eL,self.tr_lC,self.tr_eC,self.tr_lRp,self.tr_eRp):
             if ck=="RL": w.grid()
             else: w.grid_remove()
+        ss=bool(self.tr_ss.get())
+        for w in (self.tr_lTol,self.tr_eTol,self.tr_lMax,self.tr_eMax,self.tr_lOut,self.tr_eOut):
+            if ss: w.grid()
+            else: w.grid_remove()
+        for e in (self.tr_ePer,self.tr_eEnd):
+            try: e.configure(state="disabled" if ss else "normal")
+            except Exception: pass
         self._tr_note()
     def _tr_note(self):
         try:
             s=self._tr_settings(strict=False); n=self._tr_cells()
-            T=wave_period(s["wave"]); te=tr_end_time(s)
-            txt=f"Runs {fmt_time(te)}"+(f" = {te/T:.3g} periods of {fmt_time(T)}" if T else "")
+            T=wave_period(s["wave"]); te=tr_end_time(s); st=tr_steady(s)
+            if st: txt=(f"Runs until the cycles repeat (at most {int(st['max'])} of {fmt_time(T)}), "
+                        f"then records {int(st['out'])}")
+            elif (s.get("steady") or {}).get("on"): txt="Stabilized cycles need a periodic source"
+            else: txt=f"Runs {fmt_time(te)}"+(f" = {te/T:.3g} periods of {fmt_time(T)}" if T else "")
             txt+=f" · die = {n:.3g} cells" if n!=1. else " · values per simulated cell (no active area)"
             fast=tr_newton_fits(self._fnum(self.Nx,2),self._fnum(self.Ny,2),self._fnum(self.Nz,2),self.mesh_type.get()=="tri")
             txt+=(" · coupled Newton (fast)" if fast else " · Gummel loop: a 2-D/3-D mesh - expect minutes")
@@ -9299,9 +9590,14 @@ class App(tk.Tk):
                duty=f(self.tr_duty,"duty",0.)/100.,tr=f(self.tr_rise,"rise",0.),tf=f(self.tr_fall,"fall",0.),
                td=f(self.tr_delay,"delay",0.),tw=f(self.tr_width,"width",0.),pts=pts)
         s=tr_settings(dict(tgt=self._gmap.get(self.tr_tgt.get()),wave=w,
-                           circ=dict(kind=ck,R=f(self.tr_R,"R",0.),L=f(self.tr_L,"L",0.)),
+                           circ=dict(kind=ck,R=f(self.tr_R,"R",0.),L=f(self.tr_L,"L",0.),
+                                     C=f(self.tr_C,"load C",0.),Rp=f(self.tr_Rp,"R across C",0.)),
                            periods=f(self.tr_periods,"periods",0.),t_end=f(self.tr_tend,"end time",0.),
-                           rtol=f(self.tr_rtol,"accuracy",0.)))
+                           rtol=f(self.tr_rtol,"accuracy",0.),
+                           steady=dict(on=bool(self.tr_ss.get()),tol=f(self.tr_ss_tol,"cycle tolerance",0.),
+                                       max=int(f(self.tr_ss_max,"at most (cycles)",0.)),
+                                       out=int(f(self.tr_ss_out,"record (cycles)",0.)),
+                                       acc=bool(getattr(self,"_tr_acc",True)))))   # (device files only: acc)
         return s
     def _tr_apply(self,s):
         """Put a transient settings dict into the form."""
@@ -9313,6 +9609,11 @@ class App(tk.Tk):
             v.set(float(w.get(k,0.) or 0.)*sc)
         self.tr_pts.set("; ".join(f"{a:g},{b:g}" for a,b in (w.get("pts") or [])))
         self.tr_R.set(float(c.get("R",0.) or 0.)); self.tr_L.set(float(c.get("L",0.) or 0.))
+        self.tr_C.set(float(c.get("C",0.) or 0.)); self.tr_Rp.set(float(c.get("Rp",0.) or 0.))
+        st=s.get("steady") or {}
+        self.tr_ss.set(bool(st.get("on"))); self.tr_ss_tol.set(float(st.get("tol",1e-3) or 1e-3))
+        self._tr_acc=bool(st.get("acc",True))
+        self.tr_ss_max.set(int(st.get("max",100) or 100)); self.tr_ss_out.set(int(st.get("out",1) or 1))
         self.tr_periods.set(float(s.get("periods",3.) or 0.)); self.tr_tend.set(float(s.get("t_end",0.) or 0.))
         self.tr_rtol.set(float(s.get("rtol",1e-3)))
         rev={k:d for d,k in self._gmap.items()}
@@ -9390,6 +9691,12 @@ class App(tk.Tk):
         b=self._btn(cf,"GIF…",self._tr_gif,bg=C["border"]); b.pack(side=tk.LEFT,padx=4)
         Tip(b,"Save the run as an animated GIF: the waveforms with a moving cursor and the\n"
               "electron and hole densities along the device at each moment.",self.F["small"])
+        cb=tk.Checkbutton(cf,text="only the stabilized cycles",variable=self.tr_onlyss,command=self._plot_tr,
+                          bg=C["panel"],fg=C["text"],selectcolor=C["field"],activebackground=C["panel"],
+                          activeforeground=C["text"],font=self.F["ui"])
+        cb.pack(side=tk.LEFT,padx=4)
+        Tip(cb,"With stabilized cycles: plot only the recorded cycles (else the whole run, the\n"
+               "start-up included, with the stabilized part shaded)",self.F["small"])
         self._panels_menu(cf,"tt",self._plot_tr)
         self.ftr,self.cvtr=self._mfig(self.tt,fs=(13,6))
     def _tr_slider_range(self):
@@ -9483,6 +9790,14 @@ class App(tk.Tk):
             Vs=np.asarray(R["Vs"]); mt=R.get("metrics") or {}
             ck=((R.get("s") or {}).get("circ") or {}).get("kind","RL")
             if ck=="I": Vs=Vs*m
+        Vo=np.asarray(R["Vo"]) if (R is not None and R.get("Vo") is not None and len(R["Vo"])==len(t)
+                                   and float(((R.get("s") or {}).get("circ") or {}).get("C",0.) or 0.)>0) else None
+        tss=mt.get("t_ss") if (mt and not live) else None
+        sel=None
+        if tss is not None and self.tr_onlyss.get() and len(t):
+            sel=t>=tss-1e-12*max(t[-1],1e-30)
+            t,I,V,Vs=t[sel],I[sel],V[sel],Vs[sel]
+            if Vo is not None: Vo=Vo[sel]
         vis=self._vis("tt")
         if not live and not (R.get("snaps")): vis=[k for k in vis if k!="prof"]
         if not vis: self._no_panels(fig,cv); return
@@ -9508,6 +9823,14 @@ class App(tk.Tk):
                 else:
                     ax.plot(tt,Vs,color=TCOLS[2],lw=1.,ls="--",label="source")
                     ax.plot(tt,V,color=TCOLS[0],lw=1.4,label="terminal")
+                    if Vo is not None:
+                        ax.plot(tt,Vo,color=TCOLS[4%len(TCOLS)],lw=1.6,label="load (across C)")
+                        jt=[x for x in (((R.get("stats") or {}).get("steady") or {}).get("jump_t") or [])
+                            if len(t) and t[0]<=x<t[-1]]
+                        if jt:                                   # the search's extrapolations of the load voltage
+                            ix=np.minimum(np.searchsorted(t,jt,side="right"),len(t)-1)
+                            ax.plot(np.asarray(jt)/tf,Vo[ix],ls="none",marker="v",ms=6,color=TCOLS[4%len(TCOLS)],
+                                    mec=C["text"],mew=0.6,label="extrapolated (search)")
                     ax.set_ylabel("V (V)")
                 ax.legend(loc="best",fontsize=8,framealpha=0.5); ax.set_title("Voltages",fontsize=10,color=C["text"])
             elif key=="cur":
@@ -9521,6 +9844,7 @@ class App(tk.Tk):
             elif key=="charge":
                 if R is not None and len(t):
                     qn=(np.asarray(R["Qn"])-np.nanmin(R["Qn"]))*m*1e6; qp=(np.asarray(R["Qp"])-np.nanmin(R["Qp"]))*m*1e6
+                    if sel is not None: qn,qp=qn[sel],qp[sel]
                     ax.plot(tt,qn,color=TCOLS[0],lw=1.2,label="electrons"); ax.plot(tt,qp,color=TCOLS[3],lw=1.2,label="holes")
                     ax.legend(loc="best",fontsize=8,framealpha=0.5)
                 ax.set_ylabel("stored charge (µC)" if m!=1. else "stored charge (µC, cell)")
@@ -9539,8 +9863,14 @@ class App(tk.Tk):
                 continue
             ax.set_xlabel(f"t ({tu})")
             if cur is not None: ax.axvline(cur,color=C["yellow"],lw=1.0,alpha=0.8)
+            if tss is not None and sel is None and len(tt):
+                ax.axvspan(tss/tf,tt[-1],color=C["green"],alpha=0.08,lw=0)     # the stabilized cycles
         title=f"{(d or {}).get('tname',self.tname)} - transient"
-        if mt and not live: title+="   "+tr_summary(mt,short=True)
+        if mt and not live:
+            sm=tr_summary(mt,short=True,cycles=True)
+            fits=len(title)+3+len(sm)<=fig.get_figwidth()*72./6.2      # (~6 pt a character at 10 pt)
+            title+=("   " if fits else "\n")+sm
+            if not fits: gs.update(top=0.85)
         fig.suptitle(title,fontsize=10,color=C["text"])
         cv.draw_idle()
     def _tr_gif(self):
@@ -10281,6 +10611,7 @@ class App(tk.Tk):
             el=time.time()-job.t0
             if job.kind=="transient":
                 frac=min(max(getattr(job,"frac",0.),0.),1.); txt=f"step {job.k} · Newton {job.ev}" if job.k else "starting"
+                if getattr(job,"cyc",None): txt+=f" · cycle {job.cyc} (change {getattr(job,'dcyc',0.):.1e})"
             elif job.kind=="sweep":
                 frac=(job.k+min(max(t,0.),1.))/max(job.N,1)
                 ex=getattr(job,"extra",0)
@@ -14237,6 +14568,9 @@ class App(tk.Tk):
         I=np.asarray(tr["I"],float); tg=[c for c in tr.get("tgt") or [0] if I.ndim==2 and c<I.shape[1]] or [0]
         I=I[:,tg].sum(axis=1)*float(tr.get("m",1.)) if I.ndim==2 else I
         T=wave_period((tr.get("s") or {}).get("wave") or {})
+        tss=m.get("t_ss")
+        if tss is not None and len(t):              # stabilized cycles: only those (the start-up is in the cell's file)
+            k=t>=float(tss)-1e-12*float(t[-1]); t,I=t[k]-float(tss),I[k]
         if T: tu,tf="periods",T                    # periodic: t / T - cells of other frequencies line up
         else:
             span=float(t[-1]-t[0]) if len(t) else 1.; tu,tf="s",1.
@@ -14246,7 +14580,8 @@ class App(tk.Tk):
         ax.plot(t/tf,I,color=col,lw=1.2,label=label); ax.axhline(0,color=C["sub"],lw=0.5)
         if label is None and "IRM" in m: ax.axhline(m["IRM"],color=C["red"],ls=":",lw=0.9)
         if label is None:
-            if xlabel: ax.set_xlabel("t / T (periods)" if tu=="periods" else f"t ({tu})",fontsize=7.5,labelpad=1)
+            if xlabel: ax.set_xlabel(("t / T (periods)"+(", stabilized" if tss is not None else "")) if tu=="periods"
+                                     else f"t ({tu})",fontsize=7.5,labelpad=1)
             ax.set_ylabel("I (A)" if float(tr.get("m",1.))!=1. else "I (A per cell)",fontsize=7.5,labelpad=1)
             ax.tick_params(labelsize=7); ax.grid(True,lw=0.3,ls="--")
         return tu

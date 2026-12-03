@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.7 (2026-12-01) - transient (time-domain) simulation; agent toolkit; physics check before a run
+## 0.2.7 (2026-12-03) - transient (time-domain) simulation, stabilized cycles; agent toolkit; physics check before a run
 
 - Transient simulation: Sweep page → `Transient` solves a device in time.
   One terminal (a contact or a net) follows a source - sine, square wave,
@@ -29,13 +29,46 @@
   τ = 1 µs, ±100 V sine through 10 Ω: at 100 kHz η = 0.895, I_RM −3.2 A)
   and `Transient: Si PiN reverse recovery (t_rr)` (10 A, then −52 A/µs to
   −300 V: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC, softness 1.8).
+- A load capacitor in the transient circuit: `Load C` in series with the
+  driven terminal and `R across C` (its load), both die values; it starts
+  discharged and is integrated with the device (the same BDF companion
+  model, inside the coupled Newton system or the Gummel path's circuit
+  iteration). The Transient tab draws its voltage; the numbers gain V_load,
+  the ripple and the power into the load.
+- Stabilized cycles (Sweep page → Transient, a periodic source): the run
+  goes on cycle after cycle until a cycle repeats the one before - the state
+  at the cycle end (every contact's current and charge, the terminal and
+  load voltages, the stored electron and hole charge, exact at the cycle
+  ends where the steps land) changes by less than `Tolerance`, and so does
+  the distance to the periodic state estimated from how fast the changes
+  shrink - or `At most` cycles have run; then `Record` cycles are kept and
+  the numbers, the time slider and the maps come from them. A load
+  capacitor's slow charge-up (R·C of its load, often hundreds of periods)
+  is extrapolated to its limit from its voltage at the cycle ends (Aitken,
+  when three changes share one ratio) and verified by the following
+  cycles. The Transient tab shades the stabilized cycles, marks the
+  extrapolations (▼) and has `only the stabilized cycles`; Compare devices
+  keeps only the stabilized period of such a cell. New template
+  `Transient: Si PiN half-wave rectifier with capacitor` (±100 V, 100 kHz,
+  5 Ω into 5 µF ∥ 200 Ω): stable after 15 cycles where plain cycling needs
+  84 - V_load 78.9 V, ripple 0.92 V, part of it each turn-off's Q_rr drawn
+  back out of the capacitor. `semiagent.py transient --C --Rload
+  --stabilize --cycle-tol --max-cycles --record-cycles --no-accel`; `assess`
+  judges the stabilization, the ripple against (I_load·T + Q_rr)/C, the
+  load's share of the power and a load voltage still drifting.
+  validate.py section 26: R_s + C ∥ R_p on a resistor reaches the exact
+  phasor solution (amplitude 2e-5, phase 5e-4°), a slow mode found by the
+  extrapolation against plain cycling and the exact mean (7 cycles against
+  46), the load on the Gummel path against the Newton path, the PiN
+  rectifier into 1 µF by both searches (V_load within 1.1e-4).
 - Compare devices runs cells in Transient mode (maps at moments of the last
   period, I(t) over it, columns η, I_RM, t_rr, Q_rr), `Fill a row / column`
   varies the source frequency and the lifetime τ0, and a new example comes
   computed: `PiN rectifier: frequency × lifetime` - at 1 kHz all rectify, at
-  1 MHz η falls to 0.78 / 0.27 / 0.10 for τ = 100 ns / 1 µs / 10 µs: the
+  1 MHz η falls to 0.78 / 0.27 / 0.09 for τ = 100 ns / 1 µs / 10 µs: the
   diode cannot block while the plasma stored in the forward half-wave is
-  swept out. Help topic `Transient`.
+  swept out. Each cell runs to its stabilized cycle (at 1 MHz with
+  τ = 10 µs the plasma builds up over 6 periods). Help topic `Transient`.
 - The short-channel grid is one of the Compare devices examples (Analysis →
   Short-channel effects opens it there): the comparison views - maps of any
   quantity on one colour scale, the transfer curves, all nine in one plot -

@@ -107,7 +107,7 @@ The program models: drift-diffusion, Boltzmann statistics, SRH/Auger/radiative, 
 narrowing, Masetti/Caughey-Thomas mobility with velocity saturation, MLDA, Lombardi,
 gate and metal-contact tunnelling, impact ionisation (local), incomplete ionisation (SiC),
 traps/defects, doping profiles, GaN polarisation sheets, transients (one driven terminal,
-source + series R, L). Not modelled: small-signal AC, band-to-band tunnelling (no Zener/GIDL), optical generation (cells and photodiodes are dark),
+source + series R, L, a load capacitor with its resistor; stabilized cycles). Not modelled: small-signal AC, band-to-band tunnelling (no Zener/GIDL), optical generation (cells and photodiodes are dark),
 self-heating, Fermi-Dirac statistics, ballistic transport, field plates.
 
 ## Time domain (switching, reverse recovery, sinusoids, pulses)
@@ -126,6 +126,14 @@ keep transient devices 1-D when the physics allows. `assess` checks Q_rr against
 plasma, I_RM against di/dt·t_a, Kingston's storage time for an abrupt switch, and the half
 period against the lifetime. A frequency × lifetime grid: `grid dev.json --vary
 "transient.wave.f=1e3,1e5,1e6" --vary2 "solver.tau0=1e-7,1e-6,1e-5" --run`.
+For the steady periodic response (after a capacitor has charged, stored charge has built up)
+add `--stabilize`: it runs until a cycle repeats the one before (`--cycle-tol`, 1e-3, not
+below `--rtol`; `--max-cycles` 100) and reports that cycle - check `stable` in the metrics
+before quoting numbers. `--C 5e-6 --Rload 200` puts a smoothing capacitor with its load in
+series with the terminal (die values; it starts discharged; its slow charge-up is
+extrapolated and verified, `--no-accel` to cycle plainly): V_load, ripple, P_load; `assess`
+checks the ripple against (I_load·T + Q_rr)/C. Template: `Transient: Si PiN half-wave
+rectifier with capacitor`.
 
 `waveform` (`--terminal Anode --shape sine --amplitude 0.7 --freq 50`) is the older
 **quasi-static** sketch: a steady-state solve per time point, I(t) = I_DC(V(t)) + dQ/dt,

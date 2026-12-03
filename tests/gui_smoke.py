@@ -375,6 +375,27 @@ try:
         app.run_mode.set("sweep"); app._run_mode_changed(); pump(0.3)
     step("transient: reverse recovery, slider into every tab, GIF, results file; a rectifier at 1 MHz", transient)
 
+    def transient_steady():              # stabilized cycles with a smoothing capacitor: the search, the views, the file
+        app._load("Transient: Si PiN half-wave rectifier with capacitor"); pump(0.4)
+        assert app.tr_ss.get() and app.tr_C.get() == 5e-6 and app.tr_Rp.get() == 200., (app.tr_ss.get(), app.tr_C.get())
+        app._sweep(); wait()
+        m = app.trd["R"]["metrics"]
+        assert m.get("stable") and m.get("cycles", 99) <= 30 and 75. < m.get("Vo", 0) < 82. \
+            and 0.5 < m.get("ripple", 0) < 1.5, M.tr_summary(m)
+        app.nb.select(app.tt); pump(0.3)
+        app.tr_onlyss.set(True); app._plot_tr(); pump(0.3)
+        for v in (0, 59): app.tr_scale.set(v); pump(0.3)
+        p = os.path.join(TMP, "steady.npz")
+        M.filedialog.asksaveasfilename = lambda *a, **k: p; app._save_results(); pump(0.3)
+        app._load("PN Diode"); pump(0.3)
+        app._load_results(p); wait()
+        sd = app.trd["R"]["stats"].get("steady") or {}
+        assert sd.get("converged") and sd.get("jumps", 0) >= 1 and app.tr_ss.get() and app.tr_C.get() == 5e-6, sd
+        app.tr_onlyss.set(False); app._plot_tr(); pump(0.2)
+        app.run_mode.set("sweep"); app._run_mode_changed(); pump(0.3)
+    step("transient: stabilized cycles of a rectifier with a smoothing capacitor, only those shown, results file",
+         transient_steady)
+
     def transient_cmp():                 # the PiN rectifier example: bundled time-domain cells, views
         app._cmp_win(); pump(0.4)
         app._cmp_example(os.path.join(M.CMP_EXAMPLES, "pin_rectifier_frequency_lifetime.json")); pump(0.5)

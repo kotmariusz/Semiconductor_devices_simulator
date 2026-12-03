@@ -772,7 +772,8 @@ time and a long run can be stopped and continued, or left running overnight.
 - **Time-domain cells** - a device whose Sweep page is in Transient mode is
   run in time (see *Transient*): its maps are moments of the last period of
   the source, Curves shows I(t) over that period (t/T, so different
-  frequencies line up), and the table has η, I_RM, t_rr and Q_rr.
+  frequencies line up), and the table has η, I_RM, t_rr and Q_rr. With
+  Stabilized cycles on, the cell keeps only the stabilized period.
 
 The table shows only the columns some cell fills.
 
@@ -782,7 +783,7 @@ The table shows only the columns some cell fills.
 |---|---|
 | One p⁺n diode (1 µm p⁺, 4 µm drift) in Si, 4H-SiC and GaN, N_D = 1e16 and 1e17 cm⁻³ | BV 53 / 931 / 1022 V and 14 / 304 / 333 V; peak field 0.40 / 2.7 / 2.95 MV/cm at 1e16 |
 | Si VDMOS with a 2e15, 5e15 and 1.5e16 cm⁻³ drift region and a 600 V superjunction MOSFET: blocking (gate 0 V) and on-state (gate 10 V) | BV 156 / 86 / 44 / 762 V; R_on,sp 70 / 2.9 / 0.76 / 17 mΩ·cm² (at 2e15 the p-bodies pinch the JFET neck) |
-| A 600 V Si PiN rectifier (10 mm², ±100 V sine through 10 Ω) at 1 kHz, 100 kHz and 1 MHz with lifetimes of 100 ns, 1 µs and 10 µs | η = 1.000 / 1.000 / 0.999 at 1 kHz, 0.995 / 0.895 / 0.688 at 100 kHz, 0.777 / 0.269 / 0.098 at 1 MHz - the diode stops rectifying once the half period nears the lifetime |
+| A 600 V Si PiN rectifier (10 mm², ±100 V sine through 10 Ω) at 1 kHz, 100 kHz and 1 MHz with lifetimes of 100 ns, 1 µs and 10 µs, each run to its stabilized cycle | η = 1.000 / 1.000 / 0.999 at 1 kHz, 0.995 / 0.893 / 0.687 at 100 kHz, 0.776 / 0.270 / 0.094 at 1 MHz - the diode stops rectifying once the half period nears the lifetime; stable after 3 cycles, 6 at 1 MHz with τ = 10 µs (the plasma builds up over several periods: after 3 periods η was still 0.098) |
 | The short-channel grid (above) | planar, FinFET, GAA at 100, 30, 12 nm |
 
 IGBT forward blocking does not converge yet: the n⁻ base floats between two
@@ -804,10 +805,39 @@ result in the Transient tab.
 - **Circuit**: a voltage source with a series R and L (R limits the forward
   current and sets di/dt at turn-off; L gives the inductive turn-off of a
   double-pulse test), a voltage source directly on the terminal, or a
-  current source (the waveform in amperes). With Power device → **Active
-  area** the cell is scaled to the die: currents, R and L are die values.
-- **Run length**: periods of a periodic source or an end time. **Accuracy**:
-  the local error allowed per step (1e-3; 1e-4 for precise waveforms).
+  current source (the waveform in amperes). A **load capacitor** (Load C) in
+  series with the terminal, with a resistor across it (R across C; 0 =
+  none): a rectifier's smoothing capacitor and its load. It starts
+  discharged. With Power device → **Active area** the cell is scaled to the
+  die: currents, R, L, C and the load resistor are die values.
+- **Run length**: periods of a periodic source, an end time, or
+  **Stabilized cycles** (below). **Accuracy**: the local error allowed per
+  step (1e-3; 1e-4 for precise waveforms).
+
+**Stabilized cycles.** A circuit switched on needs a few cycles - or many -
+before each cycle repeats the one before: a capacitor charges, stored charge
+builds up. With a periodic source, *Stabilized cycles* runs cycle after cycle
+until that start-up is over, then records the chosen number of cycles
+(*Record*); the numbers, the time slider and the maps come from those. A
+cycle counts as repeated when the state at its end - every contact's current
+and charge, the terminal and load voltages, the charge stored in the device -
+differs from the state at its start by less than the *Tolerance* (each
+relative to its peak, or swing, over the cycle), and so does the distance to
+the periodic state estimated from how fast those changes shrink, so a slow
+approach is not mistaken for the end. The cycle ends are exact solution
+points (the steps land there), so the comparison does not depend on where the
+steps fall in between. *At most* caps the cycles; the summary says *NOT
+stable* if they run out. A load capacitor's charge-up can take hundreds of
+periods (R·C of its load): when its voltage at the cycle ends approaches the
+limit geometrically (three changes, one ratio), the search jumps it there
+(Aitken's extrapolation) and the following cycles verify the jump - the ▼
+marks on the load curve. What comes before the shaded stabilized cycles is
+then the search, not the physical start-up (switch the option off and run
+the periods to watch that); *only the stabilized cycles* in the Transient tab
+hides it. Keep the tolerance at or above the accuracy: two cycles never
+repeat closer than the step control's own noise.
+
+![Stabilized cycles: a PiN half-wave rectifier charging 5 µF ∥ 200 Ω](screenshots/transient_stabilized_cycles.png)
 
 **How it is solved.** The drift-diffusion equations with the time
 derivatives of both carrier densities and the displacement current at the
@@ -831,12 +861,16 @@ numbers: the reverse recovery of the last turn-off - I_RM, t_rr (IEC 60747-2:
 from the zero crossing to where the line through 90 % and 25 % of I_RM
 reaches zero), Q_rr (until the current is back within 10 % of I_RM), the
 softness t_b/t_a - and, for a periodic source over the last period, the
-rectification η = (Q_f − Q_r)/(Q_f + Q_r) and the mean power.
+rectification η = (Q_f − Q_r)/(Q_f + Q_r) and the mean power; with a load
+capacitor its mean voltage V_load, the ripple (peak to peak) and the power
+into the load resistor; with stabilized cycles, after how many cycles the run
+was stable.
 
 | Template | Result |
 |---|---|
 | `Transient: Si PiN reverse recovery (t_rr)` - 600 V PiN, 10 mm², τ = 1 µs; 10 A, then the source ramps to −300 V (−52 A/µs) | I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC, softness 1.8 |
 | `Transient: Si PiN rectifier vs frequency` - the same diode on a ±100 V sine through 10 Ω | 100 kHz: η = 0.895, I_RM −3.2 A, 4.5 W; change the frequency or τ0 (Solver page) |
+| `Transient: Si PiN half-wave rectifier with capacitor` - the same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | stable after 15 cycles (3 jumps of the capacitor's voltage; plain cycling: 84): V_load 78.9 V, ripple 0.92 V, 31 W into the load, 1.85 W in the diode; each turn-off's Q_rr (1.39 µC) is drawn back out of the capacitor |
 
 **Why a rectifier stops rectifying.** While the PiN diode conducts, its n⁻
 region fills with an electron-hole plasma of about lifetime × current. When
@@ -967,7 +1001,7 @@ example of driving the core without the interface. The references are in
 | 23 | Doping profiles: Gaussian node values (both meshes), junction depth, dose, mask edge (peak/2, lateral junction), sheet resistance, the profile-free path, the diffused IRLZ44N-like cell | node values 2e-16; junctions within 0.1 nm; dose −0.37 %; R_sh +0.5 %; V_GS(th) 1.32 V (datasheet 1.0-2.0) |
 | 24 | Results files and the short-channel grid: a template's device file builds the same mesh (tensor and prism), save → open → the solution (potential, current, sweep bit for bit), a differing mesh refused; five grid cells (planar 100/30, FinFET 30/12, GAA 12 nm) | resolve moves ψ by 7e-12 V in 2 Gummel iterations; verdicts as expected; DIBL planar/FinFET at 30 nm ×15, FinFET/GAA at 12 nm ×3.3 |
 | 25 | Comparison grid and the bundled results: the 18 bundled short-channel cells (verdicts, light copies, fine vs normal mesh), Fill (doping along a row, Si → GaN), comparison files, a Si p⁺n diode's BV vs Baliga, the same diode in GaN, saved cells, stale results, light copies, theme colours | all 18 verdicts; SS fine/normal +0.1 %; BV 52.7 V vs 53.4 V (−1.4 %), E_max 0.40 MV/cm; GaN/Si BV ×19 |
-| 26 | Transient: a constant source keeps the DC state; Kirchhoff on each contact's own flux with the displacement current; the charge through the anode during a reverse ramp against the hole charge the junction gives up; observed order of accuracy with fixed steps; Kingston's storage time of a long-base p⁺n diode (τ = 100 µs, I_R/I_F = 0.3, 1, 3); the PiN rectifier's η against frequency; the reverse-recovery template | DC 2e-8; Kirchhoff ≤ 3e-6 of the peak (median 1e-10); charge 1e-4; order 0.99 (backward Euler), 2.01 (BDF2); Kingston +1.1 / +0.9 / +2.7 %; η 1.000 / 0.895 / 0.270 at 1 kHz / 100 kHz / 1 MHz |
+| 26 | Transient: a constant source keeps the DC state; Kirchhoff on each contact's own flux with the displacement current; the charge through the anode during a reverse ramp against the hole charge the junction gives up; observed order of accuracy with fixed steps; Kingston's storage time of a long-base p⁺n diode (τ = 100 µs, I_R/I_F = 0.3, 1, 3); the PiN rectifier's η against frequency; the reverse-recovery template; stabilized cycles with a load capacitor: R_s + C ∥ R_p on a resistor (a Si bar, v_sat off) against the exact phasor solution, a slow mode (τ = 5 periods) found by the extrapolated search against plain cycling and the exact mean, the load on the Gummel path against the Newton path, the PiN rectifier into 1 µF ∥ 200 Ω by both searches | DC 2e-8; Kirchhoff ≤ 3e-6 of the peak (median 1e-10); charge 1e-4; order 0.99 (backward Euler), 2.01 (BDF2); Kingston +1.1 / +0.9 / +2.7 %; η 1.000 / 0.895 / 0.270 at 1 kHz / 100 kHz / 1 MHz; phasor amplitude 2e-5, phase 5e-4°; mean V_C 1e-6 (7 cycles against 46), plain cycling's distance 8.6e-5 (tolerance 1e-4); Gummel = Newton to 6e-8; rectifier V_load 1.1e-4, ripple 9e-4 (11 cycles against 22) |
 
 ## Device templates
 
@@ -1014,6 +1048,7 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | RW: Thyristor 800 V (BT151) | 4-layer pnpn; latching near V_G ≈ 0.65 V | V_AK 2 V | Gate 0…1 V |
 | **Transient: Si PiN reverse recovery (t_rr)** | 600 V PiN diode (10 mm², τ = 1 µs), Sweep page in Transient mode: 10 A, then the source ramps to −300 V through 1.9 Ω | Source 20 V | Transient: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC - see *Transient* |
 | **Transient: Si PiN rectifier vs frequency** | The same diode on a ±100 V sine through 10 Ω | - | Transient (3 periods of 100 kHz): η = 0.895 |
+| **Transient: Si PiN half-wave rectifier with capacitor** | The same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | - | Stable after 15 cycles: V_load 78.9 V, ripple 0.92 V |
 
 For the blocking state of a power switch, set its gate to 0 V and sweep the
 drain or collector to the rated voltage. The field distribution and E_max are

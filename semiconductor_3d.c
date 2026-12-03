@@ -377,6 +377,8 @@ typedef struct {
     double tr_Qn[NC_MAX], tr_Cab[NC_MAX];  /* electrode charge of the present state, its coupling (F) */
     double tr_Ic[NC_MAX], tr_Id[NC_MAX];   /* conduction and displacement current of the last solve (A) */
     double tr_Sfl;                 /* density floor of the error norm (m^-3) */
+    double tr_Cl, tr_Rl;           /* transient load: C (F) in series with the driven terminal, Rp (ohm) across it */
+    double tr_Vo[3], tr_Vo_new;    /* the load's voltage at the held levels and at the last solve (V) */
 } Dev;
 
 static Dev gdev;
@@ -5435,7 +5437,9 @@ static void tr_push(Dev *d, double t){
         d->tr_t[a]=d->tr_t[a-1]; d->tr_h[a]=d->tr_h[a-1];
         memcpy(d->tr_V[a],d->tr_V[a-1],sizeof(d->tr_V[a])); memcpy(d->tr_Q[a],d->tr_Q[a-1],sizeof(d->tr_Q[a]));
         memcpy(d->tr_I[a],d->tr_I[a-1],sizeof(d->tr_I[a]));
+        d->tr_Vo[a]=d->tr_Vo[a-1];
     }
+    d->tr_Vo[0]=d->tr_Vo_new;
     const double *src[5]={d->phi,d->phi_n,d->phi_p,d->n,d->p};
     for(int b=0;b<5;b++) memcpy(d->tr_x[0][b],src[b],N*sizeof(double));
     d->tr_h[0] = d->tr_nh>0 ? t-d->tr_t[1] : 0.;
@@ -6000,6 +6004,7 @@ int api3_tr_begin(void){
     for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI){ double D=fabs(d->Nd[k]-d->Na[k]); if(D>nm) nm=D; }
     d->tr_Sfl=1e-6*nm+1e6;
     for(int c=0;c<d->n_cons;c++) d->cons[c].V=d->cons[c].Vprev;   /* the voltages of the present state */
+    d->tr_Vo[0]=d->tr_Vo[1]=d->tr_Vo[2]=d->tr_Vo_new=0.;           /* a load capacitor starts discharged */
     tr_push(d,0.);
     return 1;
 }
@@ -6035,15 +6040,23 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
     if(ord==1){ a0=1.; a1=-1.; a2=0.; }
     else { double w=dt/d->tr_h[0]; a0=(1.+2.*w)/(1.+w); a1=-(1.+w); a2=w*w/(1.+w); }
     /* the driven terminal: mode 1 held at Veff = p1; 2 series R = p1, L = p2
-       to a source p3 (G V + I = S, the inductor by the same BDF formula);
-       3 current source p1 (A into the device) */
-    double Veff=0., Gc=0., Sc=0.; int circ=0;
+       to a source p3 (G V + I = S, the inductor by the same BDF formula),
+       with the load (api3_tr_load) in series: C, Rp across it - its voltage
+       Vo = Zl I + Vh by the same formula; 3 current source p1 (A into the
+       device) */
+    double Veff=0., Gc=0., Sc=0., Zl=0., Vh=0.; int circ=0;
+    d->tr_Vo_new=0.;
     if(mode==2){
-        double R=fmax(p1,0.), Lh=fmax(p2,0.), Rt=R+Lh*a0/dt;
+        double R=fmax(p1,0.), Lh=fmax(p2,0.);
+        if(d->tr_Cl>0.){
+            double y=d->tr_Cl*a0/dt+(d->tr_Rl>0.?1./d->tr_Rl:0.);
+            Zl=1./y; Vh=-Zl*d->tr_Cl*(a1*d->tr_Vo[0]+(a2!=0.?a2*d->tr_Vo[1]:0.))/dt;
+        }
+        double Rt=R+Lh*a0/dt+Zl;
         if(Rt>0.){
             double Ih=0.;
             for(int c=0;c<nc;c++) if((drv>>c)&1u) Ih+=a1*d->tr_I[0][c]+(a2!=0.?a2*d->tr_I[1][c]:0.);
-            Gc=1./Rt; Sc=Gc*(p3-Lh*Ih/dt); circ=1;
+            Gc=1./Rt; Sc=Gc*(p3-Lh*Ih/dt-Vh); circ=1;
         } else { mode=1; p1=p3; }
     } else if(mode==3){ Gc=0.; Sc=p1; circ=1; }
     if(mode==1) Veff=p1;
@@ -6119,7 +6132,26 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
         out[3]=tot; out[4]=ord; out[5]=res; out[6]=newton;
         for(int c=0;c<nc;c++) if((drv>>c)&1u){ out[7]=Va[c]; break; }
     }
+    if(ok && circ && Zl>0.){                     /* the load's voltage: the circuit's own current, I = S - G V */
+        double Vd=0.; for(int c=0;c<nc;c++) if((drv>>c)&1u){ Vd=Va[c]; break; }
+        d->tr_Vo_new=Zl*(Sc-Gc*Vd)+Vh;
+    }
     return ok;
+}
+/* The transient load: a capacitor C (F) in series with the driven terminal
+   of mode 2, with Rp (ohm, 0 = none) across it - a rectifier's smoothing
+   capacitor and its load.  C <= 0: none.  Per simulated cell; it starts
+   discharged at api3_tr_begin. */
+void api3_tr_load(double C, double Rp){
+    Dev *d=&gdev; d->tr_Cl = C>0. ? C : 0.; d->tr_Rl = Rp>0. ? Rp : 0.;
+}
+/* the load's voltage at the last solved level (V; 0 without a load) */
+double api3_tr_vout(void){ return gdev.tr_Vo_new; }
+/* Set the load's voltage at every held level (a jump of the capacitor's
+   charge: the stabilized-cycles search extrapolates it; restart the
+   integration after it) */
+void api3_tr_setvo(double V){
+    Dev *d=&gdev; d->tr_Vo[0]=d->tr_Vo[1]=d->tr_Vo[2]=d->tr_Vo_new=V;
 }
 int api3_tr_step(double dt, int order, int guess, double vscale, double *out){
     return tr_solve(dt,order,guess,vscale,0u,0,0.,0.,0.,out);
@@ -6151,7 +6183,7 @@ int api3_tr_restore(void){
 void api3_tr_end(void){
     Dev *d=&gdev;
     int was=d->tr_on;
-    d->tr_on=0; d->tr_nh=0; d->e_n=0;
+    d->tr_on=0; d->tr_nh=0; d->e_n=0; d->tr_Cl=d->tr_Rl=0.;
     if(d->allocated && d->have_solution){
         double Va[NC_MAX]; for(int c=0;c<d->n_cons;c++) Va[c]=d->cons[c].Vprev;
         set_vrange(d,Va);

@@ -15,6 +15,7 @@ design, check, run and judge devices without the window.
     python3 semiagent.py grid pn.json --vary "regs[1].doping=1e15,1e16,1e17" -o cmp.json --run
     python3 semiagent.py transient "PiN reverse recovery" --assess   # time domain: t_rr, Q_rr, I_RM
     python3 semiagent.py transient "PiN rectifier" --freq 1e6 --tau 1e-7  # rectification vs frequency
+    python3 semiagent.py transient "PiN rectifier" --C 5e-6 --Rload 200 --stabilize --assess  # smoothing capacitor
     python3 semiagent.py waveform pn.json --terminal Anode --shape sine --amplitude 0.7 --freq 50
 
 Every command takes --json (machine-readable output for an agent).  Device
@@ -2618,7 +2619,9 @@ def assess(spec):
         _assess_transient(R, P, d, t, models)
         R.add("info", "next.reality", "These are simulations checked against textbook theory, not measurements: the "
               "models' parameters are literature values (docs/SOURCES.md); the run is isothermal (no self-heating) "
-              "and the circuit is one source with a series R and L.")
+              "and the circuit is one source with a series R and L"
+              + (" and a load capacitor." if float(((P["transient"].get("settings") or {}).get("circ") or {}).get("C", 0.)
+                                                or 0.) > 0 else "."))
         return R
     VT = KQ * T
     chk = check_device(d)
@@ -3586,7 +3589,8 @@ def _parse_pwl(txt):
 
 def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=None, duty=None, rise=None, fall=None,
                        delay=None, width=None, pwl=None, circuit=None, R=None, L=None, periods=None, t_end=None,
-                       rtol=None):
+                       rtol=None, C=None, Rload=None, stabilize=None, cycle_tol=None, max_cycles=None,
+                       record_cycles=None, accel=None):
     """The device's transient block (Sweep page → Transient; main.tr_settings
     fills what it lacks) with the given overrides: (settings, [changes])."""
     s = M.tr_settings(d.get("transient")); ch = []
@@ -3619,8 +3623,16 @@ def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=N
         put("circ", "kind", c, "circuit")
     put("circ", "R", None if R is None else float(R), "R (Ω, die)")
     put("circ", "L", None if L is None else float(L), "L (H, die)")
-    if R is not None or L is not None:
+    put("circ", "C", None if C is None else float(C), "load C (F, die)")
+    put("circ", "Rp", None if Rload is None else float(Rload), "R across the load C (Ω, die)")
+    if R is not None or L is not None or C is not None:
         put("circ", "kind", "RL" if circuit is None else s["circ"]["kind"], "circuit")
+    if stabilize is not None:
+        put("steady", "on", bool(stabilize), "stabilized cycles")
+    put("steady", "tol", None if cycle_tol is None else float(cycle_tol), "cycle tolerance")
+    put("steady", "max", None if max_cycles is None else int(max_cycles), "at most (cycles)")
+    put("steady", "out", None if record_cycles is None else int(record_cycles), "recorded stabilized cycles")
+    put("steady", "acc", None if accel is None else bool(accel), "extrapolate the load voltage")
     if t_end is not None:
         put(None, "t_end", float(t_end), "end time (s)")
     if periods is not None:
@@ -3709,18 +3721,21 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
         res_path = None; log(f"results file not written: {e}")
     with open(os.path.join(out, "transient.csv"), "w", encoding="utf-8") as f:
         die = "die" if m != 1. else "cell"
+        Vo = np.asarray(R.get("Vo", np.zeros(len(tt))), float)
         cols = ["t (s)", "V_source", f"V {s['tgt']} (V)", f"I {s['tgt']} (A, {die})"] \
-            + [f"I {k} (A, {die})" for k, _ in groups] + [f"Q_electrons (C, {die})", f"Q_holes (C, {die})", "BDF order"]
+            + [f"I {k} (A, {die})" for k, _ in groups] + [f"Q_electrons (C, {die})", f"Q_holes (C, {die})", "V_load (V)",
+                                                          "BDF order"]
         f.write(",".join(f'"{c}"' for c in cols) + "\n")
         Ia = np.asarray(R["I"], float) * m
         for i in range(len(tt)):
             row = [tt[i], Vs[i], V[i], I[i]] + [float(sum(Ia[i, c] for c in idx)) for _, idx in groups] \
-                + [Qn[i], Qp[i], int(R["order"][i])]
+                + [Qn[i], Qp[i], Vo[i], int(R["order"][i])]
             f.write(",".join(f"{float(v):.9g}" for v in row) + "\n")
     P = dict(device=d.get("name"), source=src, out=os.path.abspath(out), kind="transient", temperature_K=T,
              models=models_text(models), changes=changes, seconds=dt, die_cells=m,
-             transient=dict(settings=s, text=M.tr_source_text(s), t_end=te, metrics=met,
-                            stats={k: v for k, v in st.items() if isinstance(v, (int, float, bool, str))},
+             transient=dict(settings=s, text=M.tr_source_text(s), t_end=float(tt[-1]) if len(tt) else te, metrics=met,
+                            stats=dict({k: v for k, v in st.items() if isinstance(v, (int, float, bool, str))},
+                                       **({"steady": M._jsonable(st["steady"])} if isinstance(st.get("steady"), dict) else {})),
                             path=("coupled Newton" if fast else "Gummel loop"),
                             lifetime=None if tau_d is None else dict(tau_n=tau_d[0], tau_p=tau_d[1], region=tau_d[2],
                                                                      material=tau_d[3], doping=tau_d[4])),
@@ -3729,7 +3744,8 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
     if plot:
         try:
             pp = os.path.join(out, "transient.png")
-            _plot_transient(pp, tt, Vs, V, I, Qn, Qp, met, s, d.get("name"), m)
+            _plot_transient(pp, tt, Vs, V, I, Qn, Qp, met, s, d.get("name"), m, Vo=np.asarray(R.get("Vo", []), float),
+                            jumps=(st.get("steady") or {}).get("jump_t") if isinstance(st.get("steady"), dict) else None)
             P["files"]["plot"] = os.path.abspath(pp)
         except Exception as e:
             P["plot_error"] = str(e)
@@ -3750,13 +3766,22 @@ def transient_text(P):
                                                                                if m.get("didt") else ""))
     if m.get("no_recovery"):
         out.append("  no reverse recovery to time: the reverse current stays below 0.5 % of the forward peak")
+    if m.get("steady"):
+        sd = st.get("steady") or {}
+        no = int(sd.get("out", 1) or 1)
+        out.append(f"  stabilized after {m.get('cycles')} cycles" + (f" ({sd.get('jumps')} extrapolations of the load voltage)"
+                                                                    if sd.get("jumps") else "")
+                   + ("; the numbers are of the cycle recorded after it" if no == 1 else
+                      f"; the numbers are of the last of {no} cycles recorded after it") if m.get("stable") else
+                   f"  ⚠ NOT stabilized after {m.get('cycles')} cycles (change {m.get('dcyc') or 0:.1e} per cycle): the numbers are "
+                   "of a cycle still changing - raise --max-cycles")
     for c in P.get("changes") or []:
         out.append(f"  set {c}")
     out.append(f"  files in {P['out']}")
     return "\n".join(out)
 
 
-def _plot_transient(path, tt, Vs, V, I, Qn, Qp, met, s, title, m):
+def _plot_transient(path, tt, Vs, V, I, Qn, Qp, met, s, title, m, Vo=None, jumps=None):
     import matplotlib
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -3780,6 +3805,15 @@ def _plot_transient(path, tt, Vs, V, I, Qn, Qp, met, s, title, m):
         else:
             axv.plot(tt * sc, Vs, color=PLOT_COLORS[2], lw=1.2, ls="--", label=lab)
             axv.plot(tt * sc, V, color=PLOT_COLORS[0], lw=1.8, label=f"V({s['tgt']})")
+            if Vo is not None and len(Vo) == len(tt) and float(s["circ"].get("C", 0.) or 0.) > 0:
+                axv.plot(tt * sc, Vo, color=PLOT_COLORS[3], lw=1.6, label="load (across C)")
+                if jumps:                                # the search's extrapolations of the load voltage
+                    ix = np.minimum(np.searchsorted(tt, jumps, side="right"), len(tt) - 1)
+                    axv.plot(np.asarray(jumps) * sc, Vo[ix], ls="none", marker="v", ms=6, color=PLOT_COLORS[3],
+                             mec="black", mew=0.6, label="extrapolated (search)")
+        if met.get("t_ss") is not None:
+            for ax in (axv, axi, axq):
+                ax.axvspan(met["t_ss"] * sc, tt[-1] * sc, color=PLOT_COLORS[1], alpha=0.07, lw=0)
         axv.set_ylabel("V (V)", fontsize=9); axv.legend(fontsize=7, frameon=False)
         axv.set_title("voltages", loc="left", fontsize=10)
         axi.plot(tt * sc, I, color=PLOT_COLORS[1], lw=1.8)
@@ -3822,6 +3856,76 @@ def kingston_ts(IF, IR, tau):
     return tau * _erfinv(IF / (IF + IR)) ** 2
 
 
+def _assess_steady(R, m, st, s):
+    """assess(): the stabilized cycles of a transient (--stabilize)."""
+    if not m.get("steady"):
+        return
+    sd = st.get("steady") or {}; ss = s.get("steady") or {}
+    tol = float(ss.get("tol", 1e-3) or 1e-3); rt = float(s.get("rtol", 1e-3) or 1e-3)
+    jumps = int(sd.get("jumps") or 0); d, est = m.get("dcyc") or 0., m.get("est")
+    R.facts.update(stabilized_after_cycles=m.get("cycles"), cycle_change=d, cycle_tolerance=tol)
+    if m.get("stable"):
+        R.add("ok", "run.steady", f"Stabilized after {m.get('cycles')} cycles: the state at the end of the last cycle "
+              f"differs from its start by {d:.1e} (relative to the peaks over the cycle)" + (f", and the distance to the periodic state, estimated from how fast the "
+                                             f"changes shrink, is {est:.1e}" if est is not None else "")
+              + f" - within {tol:g}."
+              + (f"  The load capacitor's voltage was extrapolated {jumps} time(s) (Aitken, from its geometric approach "
+                 "at the cycle ends); the cycles after each jump confirmed it." if jumps else "")
+              + ("  The numbers are of the cycle" if int(sd.get("out", 1) or 1) == 1 else
+                 f"  The numbers are of the last of the {sd.get('out')} cycles")
+              + f" recorded from t = {M.fmt_time(m.get('t_ss') or 0.)}.")
+    else:
+        fix = "More cycles (--max-cycles)"
+        if tol < rt:
+            fix += (f"; the cycle tolerance {tol:g} is below the step accuracy {rt:g} - two cycles never repeat closer "
+                    "than the step control's own noise: --cycle-tol at least the --rtol, or a smaller --rtol")
+        R.add("warn", "run.steady", f"Not stabilized after {m.get('cycles')} cycles: the state at the end of the last "
+              f"cycle differs from its start by {d:.1e} (relative to the peaks)" + (f", the estimated distance to the periodic state {est:.1e}" if est is not None
+                                            else "") + f" (tolerance {tol:g}): the numbers are of a cycle still changing.",
+              fix + ".")
+
+
+def _assess_load(R, m, s):
+    """assess(): a load capacitor (and its resistor) in the transient's circuit."""
+    c = s.get("circ") or {}; w = s.get("wave") or {}
+    Cd = float(c.get("C", 0.) or 0.); Rpd = float(c.get("Rp", 0.) or 0.)
+    if not (Cd > 0 and m.get("Vo") is not None):
+        return
+    T = M.wave_period(w); Vo, rip = m["Vo"], m.get("ripple", 0.)
+    R.facts.update(load_voltage=Vo, load_ripple=rip)
+    vpk = max(abs(float(w.get("v0", 0.))), abs(float(w.get("v1", 0.))))
+    if vpk > 0 and c.get("kind") != "I":
+        R.add("info", "physics.load_peak", f"The load capacitor charges to {m.get('Vo_max', Vo):.4g} V at its peak (mean "
+              f"{Vo:.4g} V) from a source peak of {vpk:.4g} V: the difference is the device's forward drop and the series "
+              "R during the short charging pulses.")
+    if Rpd > 0 and T and Vo:
+        Il = abs(Vo) / Rpd; est = Il * T / Cd; qr = abs(m.get("Qrr") or 0.) / Cd
+        r = rip / (est + qr) if est + qr > 0 else float("nan")
+        R.add("ok" if 0.4 <= r <= 1.1 else "info", "physics.ripple", f"Ripple {rip:.3g} V peak to peak at a load current "
+              f"of {Il:.3g} A against I_load/(f·C) = {est:.3g} V" + (f" + Q_rr/C = {qr:.3g} V (the reverse-recovery "
+                                                                     "charge drawn back out of the capacitor)" if qr else "")
+              + f" (ratio {r:.2f}): between the charging pulses the capacitor alone feeds the load, for most of each "
+              "period - the longer the device conducts, the smaller the ratio."
+              + ("" if r <= 1.1 else "  More than the estimate: the capacitor is not charged every period - the device "
+                 "does not conduct in each cycle, or the run is not periodic yet."))
+        if m.get("Pload") is not None:
+            P = m.get("P")
+            R.add("info", "physics.load_power", f"Power into the load resistor {m['Pload']:.4g} W"
+                  + (f", in the device {P:.4g} W: {m['Pload'] / (m['Pload'] + P) * 100:.1f} % of the two goes to the "
+                     "load (the series R not counted)" if P is not None and P > 0 else "") + ".")
+    dr = m.get("drift")
+    if dr is not None and m.get("steady") and m.get("stable") and abs(dr) > 10 * float((s.get("steady") or {}).get("tol", 1e-3) or 1e-3):
+        R.add("warn", "physics.load_drift", f"The load voltage still changes by {dr * 100:.2g} % over the last cycle: "
+              "not yet periodic.", "A tighter --cycle-tol.")
+    elif dr is not None and not m.get("steady") and T and abs(dr) > 1e-2:
+        R.add("info", "physics.load_drift", f"The load voltage changes by {dr * 100:.2g} % over the last period: the "
+              "capacitor is still charging - " + (f"it discharges into the load with R_load·C = {M.fmt_time(Rpd * Cd)} = "
+                                                  f"{Rpd * Cd / T:.3g} periods" if Rpd > 0 else "with no load resistor it "
+                                                  "only charges")
+              + "; the waveforms are of the start-up.", "--stabilize: run until the cycles repeat and take the numbers "
+              "from those.")
+
+
 def _assess_transient(R, P, d, t, models):
     """assess() for a transient run (semiagent.py transient)."""
     tr = P["transient"]; m = tr.get("metrics") or {}; st = tr.get("stats") or {}; s = tr.get("settings") or {}
@@ -3835,6 +3939,8 @@ def _assess_transient(R, P, d, t, models):
         R.add("error", "run.transient", "The run stopped before its end time (step failures or the step limit): the "
               "numbers below cover only the part computed.", "A looser accuracy (--rtol 1e-2) or a finer mesh; "
               "semiagent.py diagnose for the DC start.")
+    _assess_steady(R, m, st, s)
+    _assess_load(R, m, s)
     lt = tr.get("lifetime")
     if not lt:
         return
@@ -3849,9 +3955,12 @@ def _assess_transient(R, P, d, t, models):
         ton = m.get("ton")
         if QsF and ton is not None and ton < 3 * tauHL:
             R.add("info", "physics.storage", f"Stored plasma before the turn-off {QsF * 1e6:.3g} µC at I_F = {IF:.3g} A, "
-                  f"after {M.fmt_time(ton)} of forward conduction - shorter than τ_HL = {M.fmt_time(tauHL)}: the plasma "
-                  "has no time to reach its steady state (τ_HL·I_F); it is built from the charge that flowed in since the "
-                  "switch-on.")
+                  f"after {M.fmt_time(ton)} of forward conduction - "
+                  + ("shorter than" if ton < 0.8 * tauHL else ("about" if ton < 1.25 * tauHL else
+                                                                f"only {ton / tauHL:.1f} ×"))
+                  + f" τ_HL = {M.fmt_time(tauHL)}: "
+                  "the plasma has no time to reach its steady state (τ_HL·I_F); it is built from the charge that flowed in "
+                  "since the switch-on.")
         elif QsF:                                        # the plasma the run itself stored, steady state
             te = QsF / IF
             if te < 0.7 * tauHL:
@@ -4120,7 +4229,20 @@ def main(argv=None):
     s.add_argument("--pwl", help="'t,v; t,v; ...' (s, V)")
     s.add_argument("--circuit", help="RL (source + series R, L; default), V (no R), I (current source)")
     s.add_argument("--R", type=float, help="series resistance (Ω, die)"); s.add_argument("--L", type=float, help="series inductance (H, die)")
+    s.add_argument("--C", type=float, help="load capacitor in series with the terminal (F, die; starts discharged; "
+                                           "0 = none) - a smoothing capacitor")
+    s.add_argument("--Rload", type=float, help="resistance across the load capacitor (Ω, die; 0 = none)")
     s.add_argument("--periods", type=float); s.add_argument("--t-end", type=float, dest="t_end")
+    s.add_argument("--stabilize", action="store_true", default=None,
+                   help="periodic source: run cycle after cycle until each repeats the one before, then record the "
+                        "stabilized cycles (the numbers, plot and files are of those)")
+    s.add_argument("--cycle-tol", type=float, dest="cycle_tol",
+                   help="stabilized: the largest change between two cycles, relative to the peaks (default 1e-3)")
+    s.add_argument("--max-cycles", type=int, dest="max_cycles", help="stabilized: at most this many cycles (default 100)")
+    s.add_argument("--record-cycles", type=int, dest="record_cycles",
+                   help="stabilized: cycles recorded after it is stable (default 1)")
+    s.add_argument("--no-accel", action="store_false", dest="accel", default=None,
+                   help="stabilized: plain cycling - no extrapolation of the load capacitor's voltage")
     s.add_argument("--rtol", type=float, help="local error per step (default 1e-3)")
     s.add_argument("--tau", type=float, help="SRH lifetime of every semiconductor (s; solver.tau0)")
     s.add_argument("--area", type=float, help="die area (mm²): currents, R and L are die values")
@@ -4221,7 +4343,9 @@ def main(argv=None):
             P = transient(args.device, args.out, args.threads, plot=not args.no_plot, log=say, tau=args.tau, area=args.area,
                           terminal=args.terminal, shape=args.shape, low=args.low, high=args.high, freq=args.freq,
                           duty=args.duty, rise=args.rise, fall=args.fall, delay=args.delay, width=args.width, pwl=args.pwl,
-                          circuit=args.circuit, R=args.R, L=args.L, periods=args.periods, t_end=args.t_end, rtol=args.rtol)
+                          circuit=args.circuit, R=args.R, L=args.L, periods=args.periods, t_end=args.t_end, rtol=args.rtol,
+                          C=args.C, Rload=args.Rload, stabilize=args.stabilize, cycle_tol=args.cycle_tol,
+                          max_cycles=args.max_cycles, record_cycles=args.record_cycles, accel=args.accel)
             txt = transient_text(P)
             if args.assess:
                 Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n\n" + Ra.text(show_ok=True)

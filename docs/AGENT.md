@@ -41,7 +41,7 @@ without solving).
 | `diagnose DEVICE [--sweep] [--budget S]` | why it does not converge; a remedy that works | - |
 | `grid DEVICE --vary PATH=v1,v2 [--vary2 …] [--auto-bv] -o FILE [--run]` | a comparison grid; `--auto-bv` makes every cell a breakdown sweep (reverse, to 1.15 × its own estimated BV, avalanche on) | comparison `.json` (+ `_results/`) |
 | `grid-run FILE [--force]` | solve a grid's missing cells (overnight runs) | `_results/cell_*.npz` |
-| `transient DEVICE [--shape … --freq … --R … --L … --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
+| `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
 | `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
 
 `DEVICE` is a device file (`.json`), a results file (`.npz`), a run folder or a template
@@ -110,23 +110,37 @@ C_ox. It ends with the mesh-confidence advice.
 `transient` block of a device file; the `Transient: …` templates have them) or a source
 given on the command line: `--terminal`, `--shape sine|square|pulse|step|triangle|dc|pwl`,
 `--low/--high` (V; A for a current source), `--freq`, `--duty`, `--rise/--fall/--delay/--width`,
-`--pwl "t,v; t,v"`, `--circuit RL|V|I`, `--R`/`--L` (die values), `--periods` or `--t-end`,
-`--rtol` (local error per step, 1e-3), and two device edits: `--tau` (SRH lifetime of every
-semiconductor, s) and `--area` (die area, mm²). The core integrates the drift-diffusion
+`--pwl "t,v; t,v"`, `--circuit RL|V|I`, `--R`/`--L` (die values), a load capacitor in series
+with the terminal `--C` (F, die; starts discharged) with `--Rload` across it (Ω, die),
+`--periods` or `--t-end`, `--rtol` (local error per step, 1e-3), and two device edits: `--tau`
+(SRH lifetime of every semiconductor, s) and `--area` (die area, mm²).
+
+`--stabilize` (a periodic source) runs cycle after cycle until a cycle repeats the one before -
+the state at the cycle end (every contact's current and charge, the terminal and load
+voltages, the stored electron and hole charge) changes by less than `--cycle-tol` (1e-3,
+relative to each quantity's peak or swing over the cycle), and so does the distance to the
+periodic state estimated from how fast those changes shrink - or `--max-cycles` (100) have run;
+then it records `--record-cycles` (1) more, and the numbers, plot and files are of those. A load
+capacitor's slow charge-up is extrapolated to its limit (Aitken, from its voltage at the cycle
+ends) and the next cycles verify it; `--no-accel` cycles plainly. Keep `--cycle-tol` ≥ `--rtol`. The core integrates the drift-diffusion
 equations in time (BDF1/BDF2 with error-controlled steps, the displacement current at the
 contacts, the circuit in the same Newton system for quasi-1-D devices; a 2-D/3-D mesh takes
 minutes). It writes `results.npz` (File → Open results: the Transient tab and its time
 slider), `transient.csv` (t, source, terminal voltage and currents, stored electron and hole
 charge), `transient.png` and `params.json` with the numbers: I_RM, t_rr (IEC 60747-2),
 Q_rr, softness, I_F and di/dt at the turn-off, the stored plasma then; for a periodic source
-η = (Q_f − Q_r)/(Q_f + Q_r) and the mean power over the last period.
+η = (Q_f − Q_r)/(Q_f + Q_r) and the mean power over the last period; with a load capacitor
+V_load, the ripple, the power into the load (the csv gains `V_load`); stabilized: after how many
+cycles, the last change and the distance estimate (`params.json` → `transient.stats.steady`).
 
 `assess RUN_DIR` (or `transient … --assess`) judges a transient: Q_rr against the plasma the
 run itself stored at the zero crossing, the stored plasma against charge control (τ_HL·I_F;
 emitter recombination when it is much less), I_RM against di/dt·t_a (a di/dt-controlled
 recovery), Kingston's storage time for an abrupt switch-off, the softness, the half period
 against the lifetime for a rectifier (with the remedies: a shorter lifetime, a Schottky
-diode), and the t_rr classes of real diodes. `derive` edits the transient settings with
+diode), the t_rr classes of real diodes; stabilized cycles (stable or not, and what to change),
+the ripple against the capacitor's charge balance (I_load·T + Q_rr)/C, the load's share of
+the power, and a load voltage still drifting (the start-up: `--stabilize`). `derive` edits the transient settings with
 paths such as `transient.wave.f=1e6`, `transient.circ.R=5`; `grid DEVICE --vary
 "transient.wave.f=1e3,1e5,1e6" --vary2 "solver.tau0=1e-7,1e-6,1e-5"` makes the frequency ×
 lifetime grid of the Compare devices example.
