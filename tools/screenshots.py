@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""Regenerate the screenshots of the README and the manual (docs/screenshots).
+
+Starts the program, sets up each view as the README shows it, runs what has to
+be solved and grabs the window.  It needs a display; on Linux without one:
+
+    xvfb-run -a -s "-screen 0 1720x1050x24" python3 tools/screenshots.py
+
+    python3 tools/screenshots.py                      # every shot
+    python3 tools/screenshots.py cmos_transfer jfet_current
+    python3 tools/screenshots.py --list
+    python3 tools/screenshots.py --out /tmp/shots    # somewhere else
+
+A fresh settings file is used (dark theme, default panels), so the pictures do
+not depend on how the program was left, and every shot starts from the same
+state (no pinned sweeps, 300 K, the dark theme).  Some shots solve 3-D
+devices or run sweeps: all of them take about ten minutes on two cores (the
+LDO sweep alone two).  The transient pictures and the GIFs are made elsewhere
+(the Transient tab's and the Current tab's GIF export; docs/anim for the
+physics page); they show plots only.
+"""
+import argparse
+import os
+import sys
+import tempfile
+import time
+import traceback
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+_TMP = tempfile.mkdtemp(prefix="semisim_shots_")
+os.environ["HOME"] = _TMP                                   # a fresh settings file
+os.environ["SEMISIM_SETTINGS"] = os.path.join(_TMP, "settings.json")
+
+import main as M                                             # noqa: E402
+
+SHOTS = {}
+
+
+def shot(name, size=(1600, 900), window="main"):
+    """Register a shot: f(app) sets the view up; the window is grabbed after."""
+    def deco(f):
+        SHOTS[name] = (f, size, window)
+        return f
+    return deco
+
+
+class Runner:
+    def __init__(self):
+        self.errors = []
+        M.messagebox.showerror = lambda *a, **k: self.errors.append(("error",) + a)
+        M.messagebox.showwarning = lambda *a, **k: self.errors.append(("warning",) + a)
+        M.messagebox.showinfo = lambda *a, **k: None
+        M.messagebox.askyesno = lambda *a, **k: True
+        M.messagebox.askokcancel = lambda *a, **k: True
+        self.app = M.App()
+        self.app.report_callback_exception = lambda e, v, tb: self.errors.append(
+            "".join(traceback.format_exception(e, v, tb)))
+
+    def pump(self, t=0.3):
+        end = time.time() + t
+        while time.time() < end:
+            self.app.update()
+            time.sleep(0.02)
+
+    def wait(self, tmax=3600):
+        t0 = time.time()
+        while self.app.busy and time.time() - t0 < tmax:
+            self.pump(0.3)
+        self.pump(0.6)
+
+    def load(self, name):
+        self.app._load(name)
+        self.pump(0.5)
+
+    def grab(self, widget, path, size):
+        """Grab size (w, h) of the screen from the window's top left corner -
+        for the main window that is the screen's corner (its geometry is +0+0),
+        so the menu bar above the window's own area is in the picture."""
+        widget.update_idletasks()
+        self.pump(0.8)
+        if widget is self.app:
+            x, y = 0, 0
+        else:
+            x, y = widget.winfo_rootx(), widget.winfo_rooty()
+        w, h = size
+        try:
+            from PIL import ImageGrab
+            img = ImageGrab.grab(bbox=(x, y, x + w, y + h))
+        except Exception:                                    # no ImageGrab back end: ImageMagick
+            import subprocess
+            raw = path + ".full.png"
+            subprocess.run(["import", "-window", "root", raw], check=True)
+            from PIL import Image
+            img = Image.open(raw).crop((x, y, x + w, y + h))
+            os.remove(raw)
+        img.convert("RGB").save(path, optimize=True)
+
+
+def nearest(vals, v):
+    """Index of the value in vals nearest to v."""
+    return min(range(len(vals)), key=lambda i: abs(float(vals[i]) - v))
+
+
+def coords(app):
+    """The solved mesh's node coordinates (nm) along x, y and z."""
+    s = app.sol
+    return [list(map(float, s[k])) for k in ("x", "y", "z")]
+
+
+# ── the shots ────────────────────────────────────────────────────────────────
+@shot("finfet_structure")
+def _finfet(r):
+    a = r.app
+    r.load("FinFET (tapered, rounded fin)")
+    a.sec_plane.set("YZ"); a.sec_mesh.set(True); a.sec_3d.set(True)
+    a._sec_range(45.0); a._ddev()
+    a.nb.select(a.td)
+
+
+@shot("gaa_slicer")
+def _gaa(r):
+    a = r.app
+    r.load("GAA nanowire FET (round)")
+    a._run(); r.wait()
+    a.nb.select(a.ts); r.pump(0.5)
+    a.sl_axis.set("Z"); a.sl_qty.set("log10(n)")
+    a.sl_pos.set(nearest(coords(a)[2], 10.7)); a._upd_slice()
+
+
+@shot("jfet_current")
+def _jfet(r):
+    a = r.app
+    r.load("n-JFET")
+    a._run(); r.wait()
+    a.nb.select(a.tc); r.pump(0.5)
+    x, y, z = coords(a)
+    a.cur_axis.set("X"); a.cur_n2d.set(40); a.cur_n3d.set(14)
+    a.cur_p1.set(nearest(y, 0.)); a.cur_p2.set(nearest(z, 133.3))
+    a._upd_curr_plot()
+
+
+@shot("cmos_transfer")
+def _cmos(r):
+    a = r.app
+    r.load("CMOS Inverter (0.25um)")
+    a._sweep(); r.wait()
+    a.nb.select(a.ti)
+
+
+@shot("defects_structure")
+def _defects(r):
+    a = r.app
+    r.load("Defects: leaky p-n junction (particle, void, dislocation)")
+    a.dnb.select(3); r.pump(0.3)
+    kids = a.dtree.get_children()
+    if kids:
+        a.dtree.selection_set(kids[0]); a.dtree.focus(kids[0]); a._loaddef()
+    a.sec_plane.set("XY"); a.sec_mesh.set(True); a.sec_3d.set(True)
+    a._sec_range(None); a._ddev()
+    a.nb.select(a.td)
+
+
+@shot("comb_bjt_structure")
+def _comb(r):
+    a = r.app
+    r.load("RW: Si PNP power BJT 250V (MJ21193)")
+    a.sec_plane.set("XZ"); a.sec_mesh.set(True); a.sec_3d.set(True)
+    a._sec_range(1000.0); a._ddev()
+    a.nb.select(a.td)
+
+
+@shot("ldo_dropout")
+def _ldo(r):
+    a = r.app
+    r.load("RW: Si lateral PNP LDO 1A (LM2940)")
+    a._sweep(); r.wait()
+    a.nb.select(a.ti)
+
+
+@shot("kirk_ab_iv")
+def _kirk(r):
+    a = r.app
+    r.load("BJT effects: Kirk effect (f_T vs I_C)")
+    a._ab_win(); r.pump(0.5)
+    for slot, lab in (("A", "collector 1e16 (early Kirk)"), ("B", "collector 1e17 (late Kirk)")):
+        a.ab_var.set(lab); a._ab_variant(slot); r.pump(0.3)
+    a._ab_run(); r.wait()
+    try:
+        a._ab_top.destroy()
+    except Exception:
+        pass
+    a.nb.select(a.ti); a._plot_iv()
+
+
+@shot("crowding_current")
+def _crowding(r):
+    a = r.app
+    r.load("BJT effects: emitter current crowding")
+    a._run(); r.wait()
+    a.nb.select(a.tc); r.pump(0.5)
+    x, y, z = coords(a)
+    a.cur_axis.set("X"); a.cur_n2d.set(22); a.cur_n3d.set(8)
+    a.cur_p1.set(nearest(y, 0.)); a.cur_p2.set(nearest(z, 1000.))
+    a._prof_choices()
+    vals = [v for v in a.cb_prof["values"] if v.startswith("Emitter")]
+    if vals:
+        a.cur_prof.set(vals[0]); a._prof_pick()
+    else:
+        a._upd_curr_plot()
+
+
+@shot("current_structure")
+def _fin_current(r):
+    a = r.app
+    r.load("FinFET (bulk tri-gate)")
+    a._run(); r.wait()
+    a.nb.select(a.tc); r.pump(0.5)
+    x, y, z = coords(a)
+    a.cur_axis.set("X"); a.cur_n2d.set(22); a.cur_n3d.set(8)
+    a.cur_p1.set(nearest(y, 7.4)); a.cur_p2.set(nearest(z, 20.7))
+    a.cur_bg.set("|J| + structure"); a.cur_st3.set(True); a.cur_sa.set(0.22)
+    a._upd_curr_plot()
+
+
+@shot("param_table")
+def _ptable(r):
+    a = r.app
+    r.load("NMOS")
+    gate = next(d for d, k in a._gmap.items() if "Gate" in d)  # the transfer curve I_D(V_G)
+    a.iv_tgt.set(gate); a.ivS.set(0.0); a.ivE.set(1.5); a.ivN.set(16)
+    for T in (300., 350., 400.):
+        a.T.set(T); a._sweep(); r.wait()
+        if T < 400.:
+            a._pin_sweep(); a.pins[-1]["name"] = f"{T:.0f} K"
+    if a._drawer_on:
+        a._toggle_drawer()
+    a.nb.select(a.ti); a._plot_iv(); r.pump(0.5)
+    a._ptab_win(); r.pump(0.5)
+    a.ptab_ref.set("300 K"); a.ptab_mode.set("Values and differences"); a._ptab_fill()
+    x0, y0 = a.winfo_rootx(), a.winfo_rooty()
+    a._ptab_top.geometry(f"1060x445+{x0 + 520}+{y0 + 455}")
+    r.pump(0.8)
+
+
+@shot("compare_mosfet_doping", size=(1600, 1000), window="cmp")
+def _cmp_mos(r):
+    a = r.app
+    a._cmp_win(); r.pump(0.5)
+    a._cmp_top.geometry("1600x1000+0+0"); r.pump(0.3)
+    a._cmp_example(os.path.join(M.CMP_EXAMPLES, "si_mosfets_doping.json")); r.pump(1.0)
+    a.cmp_view.set("maps"); a.cmp_qty.set("electric field |E|"); a.cmp_same.set(True); a.cmp_eq.set(True)
+    a._cmp_view_changed(); r.pump(1.0)
+
+
+@shot("short_channel_grid", size=(1720, 1000), window="cmp")
+def _cmp_sce(r):
+    a = r.app
+    a._cmp_win(); r.pump(0.5)
+    a._cmp_top.geometry("1720x1000+0+0"); r.pump(0.3)
+    a._cmp_example(os.path.join(M.CMP_EXAMPLES, "short_channel_planar_finfet_gaa.json")); r.pump(1.5)
+    a.cmp_view.set("depletion"); a._cmp_view_changed(); r.pump(1.5)
+
+
+@shot("light_theme", size=(1500, 900))
+def _light(r):
+    a = r.app
+    a._set_theme("Light"); r.pump(0.8)
+    r.load("PN Diode")
+    a._run(); r.wait()
+    a.nb.select(a.tb); r.pump(0.5)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("names", nargs="*", help="shots to make (default: all)")
+    ap.add_argument("--out", default=os.path.join(ROOT, "docs", "screenshots"))
+    ap.add_argument("--list", action="store_true")
+    a = ap.parse_args(argv)
+    if a.list:
+        print("\n".join(SHOTS))
+        return 0
+    names = a.names or list(SHOTS)
+    bad = [n for n in names if n not in SHOTS]
+    if bad:
+        print("unknown:", ", ".join(bad), "- see --list")
+        return 2
+    os.makedirs(a.out, exist_ok=True)
+    r = Runner()
+    fails = 0
+    for n in names:
+        f, size, window = SHOTS[n]
+        t0 = time.time()
+        r.errors.clear()
+        try:
+            r.app.geometry(f"{size[0]}x{size[1]}+0+0"); r.pump(0.6)
+            r.app.dnb.select(0)                                  # the drawer on its Device page
+            f(r)
+            r.pump(1.0)
+            w = r.app._cmp_top if window == "cmp" else r.app
+            r.grab(w, os.path.join(a.out, n + ".png"), size)
+            print(f"{n}: {time.time() - t0:.0f} s" + (f"  (messages: {r.errors[:2]})" if r.errors else ""), flush=True)
+        except Exception:
+            fails += 1
+            print(f"{n}: FAILED\n{traceback.format_exc()}", flush=True)
+        finally:
+            for t in ("_cmp_top", "_ptab_top", "_ab_top", "_pin_top"):
+                top = getattr(r.app, t, None)
+                try:
+                    if top is not None and top.winfo_exists():
+                        top.destroy()
+                except Exception:
+                    pass
+            if not r.app._drawer_on:
+                r.app._toggle_drawer()
+            if M.THEME_NOW[0] != "Dark":
+                r.app._set_theme("Dark")
+            if r.app.pins:                                       # no pinned sweeps carried into the next shot
+                r.app.pins = []
+                r.app._pins_fill()
+            r.app.T.set(300.0)                                   # nor a temperature
+            r.pump(0.3)
+    r.app.destroy()
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use SemiSim 3D in your work, please cite it as below."
 title: "SemiSim 3D: a 3-D drift-diffusion semiconductor device simulator"
 type: software
-version: "0.2.6"
-date-released: "2026-11-29"
+version: "0.2.7"
+date-released: "2026-12-03"
 authors:
   - family-names: "Kot"
     given-names: "Mariusz"
@@ -13,18 +13,22 @@ abstract: >-
   A 3-D drift-diffusion simulator for semiconductor devices with a Python/Tk
   interface and a C (OpenMP) core: box method on graded rectangular or
   triangular-prism meshes, Scharfetter-Gummel fluxes, impact ionisation,
-  65 device templates, implanted and diffused doping profiles, a 4H-SiC
+  68 device templates, implanted and diffused doping profiles, a 4H-SiC
   MOSFET channel model with incomplete ionisation and c-axis anisotropy,
   current-flow animation, R_DS(on) and quasi-static capacitance extraction,
-  side-by-side comparison of designs, comparison grids of user-made device
-  variants (doping, material, device type) with field maps and breakdown and
+  comparison grids of device variants with field maps and breakdown and
   on-resistance tables, a short-channel-effects comparison of planar, FinFET
-  and gate-all-around transistors, results files, dark and light themes and a
-  validation suite of 315 checks against closed-form theory.
+  and gate-all-around transistors, transient (time-domain) simulation with
+  BDF time stepping, an external R-L circuit and a load capacitor (reverse
+  recovery, rectification, stabilized periodic cycles), a command-line agent
+  toolkit that designs, checks and runs devices, results files, and a
+  validation suite of 344 checks against closed-form theory.
 keywords:
   - semiconductor device simulation
   - drift-diffusion
   - TCAD
   - finite volume method
+  - Scharfetter-Gummel
+  - transient simulation
   - Python
   - OpenMP

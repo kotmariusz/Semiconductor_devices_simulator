@@ -6,7 +6,7 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 67 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 68 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect and avalanche breakdown), MOSFETs, FinFETs, a CMOS inverter,
@@ -14,8 +14,9 @@ JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
 photodiodes. New in 0.2.7: transient (time-domain) simulation - a source
 (sine, square, pulse, step, piecewise linear) drives one terminal through a
 series R and L, and the device is solved in time: reverse recovery of a power
-diode (I_RM, t_rr, Q_rr), switching, and the frequency at which a PiN
-rectifier stops rectifying because its stored charge cannot leave in time; an
+diode (I_RM, t_rr, Q_rr), switching, the frequency at which a PiN rectifier
+stops rectifying because its stored charge cannot leave in time, and a
+rectifier charging a smoothing capacitor run to its periodic state; an
 agent toolkit (`semiagent.py`) that designs, checks, runs and judges devices
 from the command line, with a physics check before every run. In 0.2.6: a
 short-channel-effects grid (planar, FinFET and gate-all-around at three gate
@@ -76,6 +77,23 @@ extrapolated (▼) and verified, so it is stable after 15 cycles instead of ~85 
 | ![A/B compare: Gummel plots, gain and f_T of an NPN with a 1e16 and a 1e17 collector (Kirk effect)](docs/screenshots/kirk_ab_iv.png) | ![Emitter current crowding: current density map and the current under a 20 um emitter](docs/screenshots/crowding_current.png) |
 | ![Current arrows through a FinFET with the device structure drawn see-through around them](docs/screenshots/current_structure.png) | ![Parameter table: V_th, SS and I_on/I_off of an NMOS at 300, 350 and 400 K with their differences](docs/screenshots/param_table.png) |
 | ![Quasi-static capacitances C_iss, C_oss and C_rss of the 55 V VDMOS cell against the drain voltage](docs/screenshots/vdmos_cv.png) | ![The light theme (Options → Theme): band diagram of a p-n diode](docs/screenshots/light_theme.png) |
+
+The screenshots are made by `tools/screenshots.py` (it drives the program
+and grabs its window), so they show the current version.
+
+## How it works
+
+SemiSim 3D solves the drift-diffusion equations - Poisson's equation for the
+potential and the continuity equations of electrons and holes - on a 3-D
+mesh by the box method, with Scharfetter-Gummel fluxes along the mesh edges,
+a Gummel iteration accelerated by Anderson mixing, multigrid-preconditioned
+Krylov solvers, and BDF time stepping for transients.
+[docs/PHYSICS.md](docs/PHYSICS.md) goes through it step by step with the
+equations and animations, and shows how `validate.py` checks each part.
+
+| The current along a mesh edge (Scharfetter-Gummel) | A p-n junction from reverse to forward bias, solved by the core |
+|---|---|
+| ![The density between two mesh nodes for a growing potential drop: linear interpolation against the exponential Scharfetter-Gummel profile](docs/anim/sg_flux.gif) | ![A Si p-n junction from -2 V to +0.75 V: band diagram with the quasi-Fermi levels, carrier densities and the current, every frame a solve of the core](docs/anim/pn_bias.gif) |
 
 ## Install
 
@@ -146,11 +164,12 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 332
+- The physics is checked against textbook theory (`validate.py`, 344
   checks), not yet against measurements of real devices.
 - Results can be wrong; band-to-band tunnelling, light and self-heating are
-  not modelled, transients have one driven terminal (a source with R and L)
-  and are fast only for quasi-1-D devices, avalanche breakdown is a local-field model,
+  not modelled, transients have one driven terminal (a source with R and L,
+  optionally a load capacitor) and are fast only for quasi-1-D devices,
+  avalanche breakdown is a local-field model,
   f_T and the capacitances are quasi-static estimates, and the SiC MOSFET
   channel model is checked against typical NO-annealed devices, not fitted
   to a process ([Limitations](docs/MANUAL.md#limitations)). Check anything important
@@ -167,10 +186,12 @@ Problems and ideas:
 ## Documentation
 
 - [docs/MANUAL.md](docs/MANUAL.md) - user manual (also Help, F1)
+- [docs/PHYSICS.md](docs/PHYSICS.md) - how it works: the equations, the numerics and the checks, with animations
 - [docs/SOURCES.md](docs/SOURCES.md) - all sources: models, parameters, devices, tests, software
 - [docs/AGENT.md](docs/AGENT.md) - the agent toolkit (`semiagent.py`) and the Claude agent and skill
 - [CHANGELOG.md](CHANGELOG.md) - versions
 - [CITATION.cff](CITATION.cff) - how to cite SemiSim 3D
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) - the licences of the runtime libraries in the Windows core and of the packages the program uses
 
 ## Licence
 
@@ -179,7 +200,9 @@ as the copyright and licence notice stay with it. No warranty.
 
 Part numbers and company names in the device templates only identify the
 parts the templates are modelled on; they belong to their owners, who are not
-connected with this project.
+connected with this project. The ready-made Windows core in the release zip
+contains runtime libraries of the MinGW-w64 compiler under their own
+permissive licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## How it was made
 

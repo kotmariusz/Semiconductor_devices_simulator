@@ -5771,6 +5771,24 @@ def cmp_peaks(s):
     G=np.nan_to_num(np.asarray(s.get("Gii",np.zeros_like(phi)),float))
     gm=float(np.log10(G[semi].max())) if (semi.any() and G[semi].max()>0) else None
     return float(E.flat[i]),[float(x[kx]),float(y[ky]),float(z[kz])],gm
+def auto_out(tkey,fkey,cand,gate,gI,vapp=None,groups=None):
+    """The terminal a sweep observes when it is left at 'auto': the swept
+    terminal itself, unless it is a gate or a terminal floats; otherwise the
+    non-gate terminal with the largest current.  Terminals whose currents are
+    equal (to 0.1 %: a MOSFET's source and drain, an inverter's supplies) go
+    to the one farther from 0 V - the drain - not to round-off."""
+    big=lambda k: float(np.nanmax(np.abs(gI[k]))) if len(gI[k]) else 0.
+    if fkey: pool=[k for k in cand if k!=tkey] or cand or [tkey]
+    elif tkey in gI and not gate[tkey]: return tkey
+    else: pool=cand or [tkey]
+    top=max(big(k) for k in pool)
+    near=[k for k in pool if big(k)>=(1.-1e-3)*top]
+    vb={}
+    if vapp is not None and groups:
+        for k,idx in groups:
+            try: vb[k]=abs(float(np.mean([vapp[c] for c in idx])))
+            except (IndexError,TypeError,ValueError): pass
+    return max(near,key=lambda k:(vb.get(k,0.),big(k)))
 def cmp_metrics(R,info):
     """The numbers of one cell's sweep (the I-V tab's rules): the observed
     terminal, BV (impact ionisation on), V_th / SS / I_on / I_off of a
@@ -5785,11 +5803,8 @@ def cmp_metrics(R,info):
     gA={k:float(sum(A[c] for c in idx)) if A else 0. for k,idx in groups}
     tkey,fkey,okey=info.get("tkey"),info.get("fkey"),info.get("okey")
     cand=[k for k,_ in groups if not gate[k] and k!=fkey]
-    big=lambda k: float(np.nanmax(np.abs(gI[k]))) if len(gI[k]) else 0.
     if okey in (None,"auto") or okey not in gI:
-        if fkey: okey=max([k for k in cand if k!=tkey] or cand or [tkey],key=big)
-        elif tkey in gI and not gate[tkey]: okey=tkey
-        else: okey=max(cand or [tkey],key=big)
+        okey=auto_out(tkey,fkey,cand,gate,gI,vapp or None,groups)
     m["okey"]=okey
     Io=gI[okey]; Fo=gF[okey]; good=cv&(np.abs(Io)>=Fo); a=np.abs(Io)
     if cv.any():
@@ -6771,7 +6786,7 @@ Typical workflow for a new design: load the closest template, change regions and
 ("Status and terms", f"""
 # Status and terms
 SemiSim 3D {VERSION} is an early public version - a test version: it is still being tested, so read its results with care.
-- The physics is checked against textbook theory (`validate.py`, 332 checks), not yet against measurements of real devices.
+- The physics is checked against textbook theory (`validate.py`, 344 checks), not yet against measurements of real devices. How the simulator works - the equations, the numerics, the checks - is explained with animations in `docs/PHYSICS.md`.
 - Results can be wrong, and some effects are not modelled at all (see Limitations). Check anything important against measurements, the literature or an established simulator.
 - The `RW:` templates are modelled on the device class and ratings of real parts, not on their real dies; currents are per simulated cell.
 - macOS support, native Windows support (new in 0.2.5), the WSL2 full-screen workaround and the light theme (new in 0.2.6) are new and have been tried on few computers so far.
@@ -6779,7 +6794,7 @@ SemiSim 3D {VERSION} is an early public version - a test version: it is still be
 - Problems and suggestions: https://github.com/kotmariusz/Semiconductor_devices_simulator/issues - say what you did, attach the saved device (File → Save device) and the output of `python3 semibuild.py --check` (Windows: `py semibuild.py --check`, and the log file %LOCALAPPDATA%\\SemiSim3D\\semisim.log).
 ## Licence
 SemiSim 3D is released under the MIT License (the LICENSE file in the SemiSim 3D folder): free to use, copy, change and share, for any purpose, as long as the copyright and licence notice stay with it. There is no warranty of any kind: whoever uses it is responsible for how they use its results.
-Part numbers and company names in the `RW:` templates only identify the parts the templates are modelled on; they belong to their owners, who are not connected with this project.
+Part numbers and company names in the `RW:` templates only identify the parts the templates are modelled on; they belong to their owners, who are not connected with this project. The ready-made Windows core (release zip) contains runtime libraries of the MinGW-w64 compiler under their own permissive licences: THIRD_PARTY_NOTICES.md in the SemiSim 3D folder.
 ## Sources
 The models, the material and defect parameters, the device structures and the test references come from the literature listed under Sources (also `docs/SOURCES.md`).
 """),
@@ -10772,7 +10787,7 @@ class App(tk.Tk):
         job=Job("sweep",Np); job.nthreads=self._nthreads()
         self._live=[]; self._live_meta=dict(cons=cons,groups=groups,tkey=tkey,fkey=fkey if flt else None,
                                             okey=okey,bv=bv,Vs=Vs,Ve=Ve,wl=self.tmeta.get("wl"),models=models,T=T,
-                                            cap=cap,L=(t["Lx"],t["Ly"],t["Lz"]),power=self._power())
+                                            cap=cap,L=(t["Lx"],t["Ly"],t["Lz"]),power=self._power(),vapp=vapp)
         self.sv.set(f"Sweeping {tkey}: {Vs:g} → {Ve:g} V, {Np} points"+(f", {fkey} floating" if flt else "")+"…")
         self._log(f"Sweep {self.tname}: {tkey} {Vs:g}→{Ve:g} V ({Np} pts)"+(f", floating {fkey}" if flt else ""))
         refine=bool(self.iv_refine.get()); reuse=bool(self.reuse_sol.get())
@@ -12611,7 +12626,8 @@ class App(tk.Tk):
                    Qn=np.array([r.get("Qn",np.nan) for r in recs],float)[o],
                    Qp=np.array([r.get("Qp",np.nan) for r in recs],float)[o])
             return dict(R=R,A=None,cons=m["cons"],groups=m["groups"],tkey=m["tkey"],fkey=m["fkey"],
-                        okey=m["okey"],bv=m["bv"],wl=m.get("wl"),models=m.get("models"),tname=self.tname)
+                        okey=m["okey"],bv=m["bv"],wl=m.get("wl"),models=m.get("models"),tname=self.tname,
+                        vapp=m.get("vapp"))
         return self.ivd
 
     def _iv_prep(self,d):
@@ -12627,12 +12643,9 @@ class App(tk.Tk):
         gA={k:(float(sum(A[c] for c in idx)) if A is not None else 0.) for k,idx in groups}
         tkey,fkey=d["tkey"],d["fkey"]
         cand=[k for k,_ in groups if not gate[k] and k!=fkey]
-        big=lambda k:float(np.nanmax(np.abs(gI[k]))) if len(gI[k]) else 0.
         okey=d.get("okey")
         if okey in (None,"auto") or okey not in gI:
-            if fkey: okey=max([k for k in cand if k!=tkey] or cand or [tkey],key=big)
-            elif tkey in gI and not gate[tkey]: okey=tkey
-            else: okey=max(cand or [tkey],key=big)
+            okey=auto_out(tkey,fkey,cand,gate,gI,d.get("vapp"),groups)
         # a floating terminal makes a transfer curve (inverter output) - unless
         # the swept terminal's own current is observed (an open-base transistor)
         return dict(V=V,cv=cv,gI=gI,gF=gF,gA=gA,gate=gate,tkey=tkey,fkey=fkey,okey=okey,cand=cand,

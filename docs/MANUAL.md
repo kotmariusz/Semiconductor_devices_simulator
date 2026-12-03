@@ -1,9 +1,10 @@
-# SemiSim 3D 0.2 — user manual
+# SemiSim 3D 0.2.7 — user manual
 
 The long form of the program's Help (F1). Short version: [README](../README.md);
-every reference: [SOURCES](SOURCES.md).
+the physics and the numerics, illustrated: [PHYSICS](PHYSICS.md); every
+reference: [SOURCES](SOURCES.md).
 
-**Status.** 0.2 is an early public version and it is still being tested. The
+**Status.** 0.2.7 is an early public version and it is still being tested. The
 physics is checked against textbook theory (see Validation), not yet against
 measurements of real devices; the effects under Limitations are not modelled.
 Check important results independently. Free to use, copy, change and share
@@ -18,7 +19,7 @@ solution), or triangular prisms (`semimesh.py`) that follow round and sloped
 interfaces. The core (`semiconductor_3d.c`, OpenMP) returns bands, quasi-Fermi
 levels, fields, currents, mobilities, recombination and trapped charge; the
 interface (`main.py`, Python/Tk) builds the device, runs bias points and sweeps
-and draws the results. The 67 templates range from textbook diodes to FinFETs,
+and draws the results. The 68 templates range from textbook diodes to FinFETs,
 a CMOS inverter, SiC/GaN power devices, comb-emitter power BJTs and parts
 modelled on real components (device class only - not their real dies).
 
@@ -968,8 +969,8 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 265 checks against closed-form theory (about 15 min
-on two cores); `--templates` adds section 9: all 332 checks in about 24 min.
+`python3 validate.py` runs 276 checks against closed-form theory (about 15 min
+on two cores); `--templates` adds section 9: all 344 checks in about 25 min.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -984,7 +985,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 67 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 68 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1001,7 +1002,7 @@ example of driving the core without the interface. The references are in
 | 23 | Doping profiles: Gaussian node values (both meshes), junction depth, dose, mask edge (peak/2, lateral junction), sheet resistance, the profile-free path, the diffused IRLZ44N-like cell | node values 2e-16; junctions within 0.1 nm; dose −0.37 %; R_sh +0.5 %; V_GS(th) 1.32 V (datasheet 1.0-2.0) |
 | 24 | Results files and the short-channel grid: a template's device file builds the same mesh (tensor and prism), save → open → the solution (potential, current, sweep bit for bit), a differing mesh refused; five grid cells (planar 100/30, FinFET 30/12, GAA 12 nm) | resolve moves ψ by 7e-12 V in 2 Gummel iterations; verdicts as expected; DIBL planar/FinFET at 30 nm ×15, FinFET/GAA at 12 nm ×3.3 |
 | 25 | Comparison grid and the bundled results: the 18 bundled short-channel cells (verdicts, light copies, fine vs normal mesh), Fill (doping along a row, Si → GaN), comparison files, a Si p⁺n diode's BV vs Baliga, the same diode in GaN, saved cells, stale results, light copies, theme colours | all 18 verdicts; SS fine/normal +0.1 %; BV 52.7 V vs 53.4 V (−1.4 %), E_max 0.40 MV/cm; GaN/Si BV ×19 |
-| 26 | Transient: a constant source keeps the DC state; Kirchhoff on each contact's own flux with the displacement current; the charge through the anode during a reverse ramp against the hole charge the junction gives up; observed order of accuracy with fixed steps; Kingston's storage time of a long-base p⁺n diode (τ = 100 µs, I_R/I_F = 0.3, 1, 3); the PiN rectifier's η against frequency; the reverse-recovery template; stabilized cycles with a load capacitor: R_s + C ∥ R_p on a resistor (a Si bar, v_sat off) against the exact phasor solution, a slow mode (τ = 5 periods) found by the extrapolated search against plain cycling and the exact mean, the load on the Gummel path against the Newton path, the PiN rectifier into 1 µF ∥ 200 Ω by both searches | DC 2e-8; Kirchhoff ≤ 3e-6 of the peak (median 1e-10); charge 1e-4; order 0.99 (backward Euler), 2.01 (BDF2); Kingston +1.1 / +0.9 / +2.7 %; η 1.000 / 0.895 / 0.270 at 1 kHz / 100 kHz / 1 MHz; phasor amplitude 2e-5, phase 5e-4°; mean V_C 1e-6 (7 cycles against 46), plain cycling's distance 8.6e-5 (tolerance 1e-4); Gummel = Newton to 6e-8; rectifier V_load 1.1e-4, ripple 9e-4 (11 cycles against 22) |
+| 26 | Transient: a constant source keeps the DC state; Kirchhoff on each contact's own flux with the displacement current; the charge through the anode during a reverse ramp against the hole charge the junction gives up; observed order of accuracy with fixed steps; Kingston's storage time of a long-base p⁺n diode (τ = 100 µs, I_R/I_F = 0.3, 1, 3); the PiN rectifier's η against frequency; the reverse-recovery template; stabilized cycles with a load capacitor: R_s + C ∥ R_p on a resistor (a Si bar, v_sat off) against the exact phasor solution, a slow mode (τ = 5 periods) found by the extrapolated search against plain cycling and the exact mean, the load on the Gummel path against the Newton path, the PiN rectifier into 1 µF ∥ 200 Ω by both searches; six moments of the reverse recovery put back into the core (the time slider) against their stored hole charge | DC 2e-8; Kirchhoff ≤ 3e-6 of the peak (median 1e-10); charge 1e-4; order 0.99 (backward Euler), 2.01 (BDF2); Kingston +1.1 / +0.9 / +2.7 %; η 1.000 / 0.895 / 0.270 at 1 kHz / 100 kHz / 1 MHz; phasor amplitude 2e-5, phase 5e-4°; mean V_C 1e-6 (7 cycles against 46), plain cycling's distance 8.6e-5 (tolerance 1e-4); Gummel = Newton to 6e-8; rectifier V_load 4e-5, ripple 3e-4 (12 cycles against 22); time slider 6e-14 |
 
 ## Device templates
 
@@ -1061,6 +1062,10 @@ described in [BJT effects, breakdown and comparing designs](#bjt-effects-breakdo
 
 ## How the core works
 
+The equations, the box method, the Scharfetter-Gummel flux, the solvers and
+the time stepping, with pictures and animations: [PHYSICS.md](PHYSICS.md).
+In short:
+
 * **Meshes.** Every equation is assembled with the box method: 7-point
   stencils on the rectangular mesh, a general CSR graph (edge lengths, dual
   face areas, node volumes) on a prism mesh. The same Scharfetter-Gummel,
@@ -1116,6 +1121,27 @@ described in [BJT effects, breakdown and comparing designs](#bjt-effects-breakdo
   balance; Chynoweth α with the optical-phonon temperature factor.
 * **Stored charge.** `api3_carrier_sums` returns Σn dV and Σp dV; every sweep
   point records them (the quasi-static f_T).
+* **Transient.** The time derivatives of the carrier densities by BDF1/BDF2
+  on variable steps (a storage term in every box but the contact nodes'),
+  Poisson at every instant, and a terminal current made of the conduction
+  current and the displacement current dQ/dt of the electrode's charge
+  (Gauss's law, the same BDF formula, so Kirchhoff holds at every step).
+  The step follows the local truncation error (Milne's device, `rtol`);
+  BDF1 for the steps after a corner of the input. A time level is one
+  nonlinear solve: Newton on all of (ψ, n, p) with a banded LU on
+  quasi-1-D and small 2-D meshes - the driven terminal's circuit (series
+  R-L, a current source, a load C ∥ R_p) one more unknown - and elsewhere the
+  Gummel loop with the storage terms (the circuit by a secant on the
+  terminal's voltage). Traps and dopant ionisation are quasi-static. A
+  moment put back from the time slider or a results file keeps its own
+  quasi-Fermi potentials, also where a stored plasma's lie outside the
+  terminals' voltages.
+* **Stabilized cycles.** Cycle after cycle until the state at a cycle's end
+  (currents and charges of the contacts, terminal and load voltages, the
+  stored electron and hole charge) repeats the one at its start, and so does
+  the estimated distance d ρ/(1−ρ) to the periodic state; a load capacitor's
+  voltage at the cycle ends is extrapolated to its limit (Aitken's Δ²) when
+  its changes shrink geometrically, and the cycles after the jump verify it.
 * **Maximum principle, floating regions, mobility, recombination, MLDA,
   Lombardi, gate tunnelling, stop/progress, terminal currents:**
   quasi-Fermi potentials clamped to the span of the terminal voltages, a

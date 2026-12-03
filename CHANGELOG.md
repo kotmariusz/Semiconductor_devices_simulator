@@ -60,7 +60,18 @@
   phasor solution (amplitude 2e-5, phase 5e-4°), a slow mode found by the
   extrapolation against plain cycling and the exact mean (7 cycles against
   46), the load on the Gummel path against the Newton path, the PiN
-  rectifier into 1 µF by both searches (V_load within 1.1e-4).
+  rectifier into 1 µF by both searches (V_load within 4e-5).
+- Moments put back into the core - the time slider's `Show in all tabs`, a
+  transient's results file, the maps of a transient cell in Compare devices
+  - were clamped to the span of the terminals' voltages at that moment. A
+  plasma stored in the forward half-wave keeps quasi-Fermi potentials
+  outside that span after the terminals reverse, so its holes were cut away:
+  during a reverse recovery Bands and the 3D Slicer showed the n⁻ region
+  nearly empty where it still held a few 10¹⁶ cm⁻³ (the Transient tab's own
+  plot was right). A restored state now keeps its own quasi-Fermi range;
+  validate.py section 26 checks that six moments of the recovery put back
+  keep their stored hole charge (to 6e-14). The bundled `PiN rectifier:
+  frequency × lifetime` results were computed again.
 - Compare devices runs cells in Transient mode (maps at moments of the last
   period, I(t) over it, columns η, I_RM, t_rr, Q_rr), `Fill a row / column`
   varies the source frequency and the lifetime τ0, and a new example comes
@@ -78,7 +89,7 @@
   wraps.
 - The `PN Diode` template starts at 0.6 V forward (current flows when it
   opens).
-- validate.py section 26 (15 checks, 20 s): a constant source keeps the DC
+- validate.py section 26 (26 checks with those below, 1.5 min): a constant source keeps the DC
   state (to 2e-8), Kirchhoff on each contact's own flux with the
   displacement current, the charge through the anode during a reverse ramp
   equals the hole charge the junction gives up (1e-4), observed order of
@@ -110,7 +121,7 @@
   integral with the core's coefficients) against those voltages and the
   impact-ionisation switch, MOS V_FB, V_th, oxide field and natural length,
   metal contacts that would rectify, floating regions, mesh lines across each
-  depletion layer, the sweep's range and steps. On the 67 templates it finds
+  depletion layer, the sweep's range and steps. On the 68 templates it finds
   no errors.
 - `assess` compares a run with theory for that device: diode ideality and J₀
   (Shockley, short/long diode with the core's lifetimes and band-gap
@@ -137,6 +148,32 @@
   against frequency) and the command line. The GUI smoke test runs the
   short-channel grid in Compare devices, a transient (slider, every tab,
   GIF, results file) and the rectifier example.
+- I-V tab, parameter table and comparison cells: with the observed terminal
+  left on `auto`, a transfer curve was shown on the source or the drain by
+  round-off (their currents are equal and opposite, so a pinned sweep could
+  come out negative); equal currents now go to the terminal farther from
+  0 V - the drain.
+- docs/PHYSICS.md: how the simulator works - the drift-diffusion equations
+  and the models in them, the box method, the Scharfetter-Gummel flux, the
+  Gummel map with Anderson acceleration and the linear solvers, continuation,
+  BDF time stepping with the circuit and stabilized cycles, the numbers
+  taken from a solution, the checks and where each part is in the code -
+  with five animations (`docs/anim/`: three Manim schematics, and a p-n
+  junction from reverse to forward bias and a PiN diode's reverse recovery
+  computed by the core; `docs/anim/make_gifs.py` makes them again). The
+  README has a `How it works` section; the manual's `How the core works`
+  covers the transient and links the page.
+- Screenshots: the README's window pictures were from 0.2 to 0.2.6 (no
+  Transient tab, older menus) - all fourteen made again with this version by
+  `tools/screenshots.py`, which drives the program under a virtual or real
+  display and grabs its window (`--list`, one name or all).
+- THIRD_PARTY_NOTICES.md: the licences of the MinGW-w64 runtime libraries
+  linked into the ready-made Windows core (zip), of the Python packages the
+  program uses and of the tools behind the documentation's pictures; the
+  README's licence section points to it. Sources: Aitken's Δ² and Skelboe's
+  extrapolation of periodic steady states (stabilized cycles), the
+  capacitor-input rectifier (Mohan, Undeland and Robbins), Pillow, MinGW-w64,
+  Manim. CITATION.cff and the manual's title brought to 0.2.7.
 
 ## 0.2.6 (2026-11-29) - short-channel effects grid; comparison grids of your own; results files; themes and plot colours
 

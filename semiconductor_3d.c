@@ -5095,7 +5095,18 @@ int api3_set_state(const double *phi, const double *phin, const double *phip){
     memcpy(d->phi,phi,N*sizeof(double)); memcpy(d->phi_n,phin,N*sizeof(double));
     memcpy(d->phi_p,phip,N*sizeof(double));
     for(int c=0;c<d->n_cons;c++){ Va[c]=d->cons[c].V; d->cons[c].Vprev=Va[c]; }
-    set_vrange(d,Va); apply_bc(d,Va); clamp_qf(d); rebuild_np(d); mob0_init(d); upd_mob(d);
+    set_vrange(d,Va);
+    /* a state put back is taken as it is: a moment of a transient can hold
+       quasi-Fermi potentials outside the terminals' span (a forward plasma
+       still stored after the terminals reversed), so the clamp's range
+       covers the state's own (a DC state lies inside the span anyway) */
+    for(size_t k=0;k<N;k++){
+        if(d->kind[k]!=K_SEMI) continue;
+        double a=fmin(phin[k],phip[k]), b=fmax(phin[k],phip[k]);
+        if(a==a && a<d->vlo) d->vlo=a;
+        if(b==b && b>d->vhi) d->vhi=b;
+    }
+    apply_bc(d,Va); clamp_qf(d); rebuild_np(d); mob0_init(d); upd_mob(d);
     d->have_solution=1; d->e_n=0;
     /* currents and display fields of the state, as at the end of a solve
        (a state read back from a results file shows without solving) */

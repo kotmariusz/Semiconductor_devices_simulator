@@ -1913,6 +1913,18 @@ def s26_transient():
     check(26, "reverse-recovery template: t_rr (ns)", mt.get("trr", 0.) * 1e9, 450., 800., "range")
     check(26, "reverse-recovery template: Q_rr within the plasma stored at the zero crossing",
           mt.get("Qrr", 1.) / mt.get("Qs0", 1e-30), 0.2, 1.0, "range")
+    # the time slider: a moment put back into the core after the run keeps its plasma - also where its quasi-Fermi
+    # levels lie outside the terminals' span (the anode already negative, the stored holes still forward-biased)
+    tt = np.asarray(R["t"]); Qp = np.asarray(R["Qp"]); VV = np.asarray(R["V"])
+    kk = [k for k, (ts, st) in enumerate(R["snaps"]) if st is not None and np.interp(ts, tt, VV[:, 0]) < -1.]
+    worst = 0.
+    for k in kk[:6]:
+        ts, st = R["snaps"][k]; i = int(np.argmin(np.abs(tt - ts)))
+        for c, V in enumerate(VV[i]):
+            M.api_setV(c, float(V))
+        M.set_state(st); worst = max(worst, abs(M.carrier_charge()[1] / Qp[i] - 1.))
+    check(26, "time slider: a moment of the recovery put back keeps its stored hole charge (worst of 6)", worst, 0.,
+          1e-9, "abs", f"({len(kk)} moments with the anode below -1 V)")
     # 3. a reverse ramp charges the junction capacitance: the charge through the anode (integrated as the
     #    steps are: BDF1 / variable-step BDF2) is the hole charge the depletion edge gives up
     t = M._tr_pin(1e-6); M.setup_device(t); M.api_resolve()
