@@ -60,11 +60,13 @@ ONLY = os.environ.get("SEMISIM_SMOKE_ONLY", "")             # run only the steps
 
 
 def step(name, fn):
-    if ONLY and ONLY.lower() not in name.lower():
+    if ONLY and not any(o.strip().lower() in name.lower() for o in ONLY.split("|")):
         return
-    t0 = time.time()
+    t0 = time.time(); n0 = len(ERRORS)
     fn()
     print(f"  ok  {name} ({time.time() - t0:.1f} s)", flush=True)
+    for e in ERRORS[n0:]:                    # (where an error dialog or a callback exception came from)
+        print(f"  !!  during this step: {str(e)[:300]}", flush=True)
 
 
 try:

@@ -41,7 +41,7 @@ without solving).
 | `diagnose DEVICE [--sweep] [--budget S] [--method M]` | why it does not converge; a remedy that works | - |
 | `grid DEVICE --vary PATH=v1,v2 [--vary2 …] [--auto-bv] -o FILE [--run]` | a comparison grid; `--auto-bv` makes every cell a breakdown sweep (reverse, to 1.15 × its own estimated BV, avalanche on) | comparison `.json` (+ `_results/`) |
 | `grid-run FILE [--force] [--method M]` | solve a grid's missing cells (overnight runs) | `_results/cell_*.npz` |
-| `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
+| `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --netlist FILE --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles, the device in a circuit netlist | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
 | `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
 
 `DEVICE` is a device file (`.json`), a results file (`.npz`), a run folder or a template
@@ -151,6 +151,33 @@ the power, and a load voltage still drifting (the start-up: `--stabilize`). `der
 paths such as `transient.wave.f=1e6`, `transient.circ.R=5`; `grid DEVICE --vary
 "transient.wave.f=1e3,1e5,1e6" --vary2 "solver.tau0=1e-7,1e-6,1e-5"` makes the frequency ×
 lifetime grid of the Compare devices example.
+
+**A circuit: `--netlist FILE`.** The device's terminals in a SPICE-like circuit (die values,
+node 0 ground): `R`, `C`/`L` (`ic=`), `V`/`I` sources (`pulse(v0 v1 td tr tf pw [per])`,
+`sin(off ampl f [td])`, `step(v0 v1 td [ramp])`, `pwl(t v …)`, a constant), `D` (compact
+diode: `is= n= cj= tt=`), `S` (switch: `ctrl=wave ron= roff=`), `E`/`F` (controlled
+sources), `M` (DC motor: `r= l= e=`, or `k= j= b= tl= w0=` for the speed), and the line
+`device Anode=sw Cathode=dc` (terminal names or nets of the device). Up to four circuit nodes
+carry device terminals (nodes held by ideal sources do not count); the coupled Newton must fit
+the mesh. `--terminal` picks the terminal whose current the numbers (I_RM, t_rr, Q_rr) and the
+plot use (default: the first in the device line); `--t-end` or `--periods` (of the netlist's
+periodic sources) sets the length; no `--stabilize`. The csv gains every node voltage `V(node)`
+and element current `I(name)`; `params.json` → `transient.metrics` the energy of every element
+over the run (`E_name`, J, negative = delivered), the energy balance `Ebal` (Tellegen: ~0),
+with a periodic source the mean power `P_name` and every inductor's `Imean_L`/`ripple_L` over
+the last period, and the device's recovery energy `Erec`. Templates: `Circuit: double-pulse
+test, PiN as the DUT`, `Circuit: PWM motor drive, PiN freewheeling`. Write a netlist file for
+the double-pulse test of a diode:
+
+```
+Vdc   dc 0   400
+Lload dc sw  100u
+Ls    sw s1  100n
+S1    s1 0   ctrl=pwl(0 0 0.1u 0 1.1u 1 2.6u 1 3.6u 0 5u 0 6u 1 6.5u 1 7.5u 0)
+Rs    sw sn  10
+Cs    sn dc  4.7n
+device Anode=sw Cathode=dc
+```
 
 ## Time-varying inputs, quasi-static (`waveform`)
 

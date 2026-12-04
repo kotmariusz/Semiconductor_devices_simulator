@@ -1,10 +1,10 @@
-# SemiSim 3D 0.2.8 — user manual
+# SemiSim 3D 0.2.9 — user manual
 
 The long form of the program's Help (F1). Short version: [README](../README.md);
 the physics and the numerics, illustrated: [PHYSICS](PHYSICS.md); every
 reference: [SOURCES](SOURCES.md).
 
-**Status.** 0.2.8 is an early public version and it is still being tested. The
+**Status.** 0.2.9 is an early public version and it is still being tested. The
 physics is checked against textbook theory (see Validation), not yet against
 measurements of real devices; the effects under Limitations are not modelled.
 Check important results independently. Free to use, copy, change and share
@@ -19,7 +19,7 @@ solution), or triangular prisms (`semimesh.py`) that follow round and sloped
 interfaces. The core (`semiconductor_3d.c`, OpenMP) returns bands, quasi-Fermi
 levels, fields, currents, mobilities, recombination and trapped charge; the
 interface (`main.py`, Python/Tk) builds the device, runs bias points and sweeps
-and draws the results. The 68 templates range from textbook diodes to FinFETs,
+and draws the results. The 82 templates range from textbook diodes to FinFETs,
 a CMOS inverter, SiC/GaN power devices, comb-emitter power BJTs and parts
 modelled on real components (device class only - not their real dies).
 
@@ -925,8 +925,64 @@ observed order of accuracy 1 (backward Euler) and 2 (BDF2), and Kingston's
 storage time of a long-base diode, erf √(t_s/τ) = I_F/(I_F + I_R), within 3 %
 for I_R/I_F = 0.3, 1 and 3.
 
-Not modelled: self-heating (the run is isothermal), a circuit beyond one
-source with a series R and L, more than one driven terminal.
+Not modelled: self-heating (the run is isothermal). Several terminals in a
+real circuit: the circuit netlist (next section).
+
+## Circuit netlist: the device in a circuit, several terminals
+
+Sweep page → Transient → Circuit **circuit netlist (several terminals)**
+puts the device into a circuit written as a SPICE-like netlist (Presets ▾:
+a double-pulse test, a PWM motor drive, a motor with its speed, the series
+R-L circuit, a rectifier with an RC load; `semiagent.py transient DEVICE
+--netlist FILE`). All values are die values; node 0 is ground; numbers take
+SPICE suffixes (100n, 4.7k, 2.2u); `*` and `;` start comments.
+
+| Line | Element |
+|---|---|
+| `Rname a b value` · `Cname a b value [ic=V]` · `Lname a b value [ic=A]` | resistor, capacitor, inductor (ic: start value) |
+| `Vname + - value\|wave` · `Iname + - value\|wave` | voltage, current source (A from + through it to -); waves `pulse(v0 v1 td tr tf pw [per])`, `sin(off ampl f [td])`, `step(v0 v1 td [ramp])`, `pwl(t1 v1 ...)` |
+| `Dname a k [is= n= cj= tt=]` | compact diode (Shockley, junction capacitance, diffusion charge) |
+| `Sname a b ctrl=wave [ron= roff=]` | switch: closed at 1, open at 0; its resistance moves logarithmically in between |
+| `Ename + - c+ c- gain` · `Fname + - Vname gain` | voltage-controlled voltage source, current-controlled current source |
+| `Mname + - r= l= e=` or `r= l= k= j= [b= tl= w0=]` | DC motor: armature R, L and a constant back-EMF, or the EMF k·ω with J dω/dt = k·i − b·ω − T_load (speed: node M.w) |
+| `device Terminal=node ...` | where the device's terminals sit (others keep their Contacts-page voltage) |
+
+**How it is solved.** Every circuit node with device terminals is a port (up
+to four). At every time level the circuit - L and C by the device's own BDF
+formula, diodes linearised - is reduced to its Norton equivalent at the
+ports, G·V + I = S, and the core solves the port voltages together with the
+device in its coupled Newton (one more column of the bordered system per
+port); a node held by ideal voltage sources simply holds its terminals.
+Diodes are iterated (each pass a device solve from the last). The step
+control watches the device and the circuit's own states. The run starts
+from the circuit's operating point at t = 0, or from initial conditions
+(ic=, i0=, w0=).
+
+**Results.** The Transient tab plots the node voltages, the device's
+current and the inductor and switch currents; the numbers include the
+energy of every element over the run (E_name, negative = delivered), with a
+periodic source the mean power of every element and the inductors' mean
+current and ripple over the last period, the energy balance (Tellegen) and
+the device's recovery energy.
+
+![Double-pulse test](screenshots/circuit_double_pulse.png)
+
+| Template | Result |
+|---|---|
+| `Circuit: double-pulse test, PiN as the DUT` - 400 V, 100 µH load, the PiN freewheeling, a switch with 1 µs ramps, 100 nH stray, RC snubber | ~9.5 A at the second turn-on: I_RM −42.7 A at 184 A/µs, t_rr 197 ns, Q_rr 4.3 µC (91 % of the stored plasma), E_rec 0.63 mJ |
+| `Circuit: PWM motor drive, PiN freewheeling` - 48 V, 20 kHz, 50 % into R 0.5 Ω, L 200 µH, EMF 20 V | motor current 7.2 A mean, 3.0 A ripple; 5.1 W in the diode, 2.3 W in the switch (its turn-on into the diode's recovery) |
+
+Validation (section 29): the netlist reproduces the built-in series-R
+circuit to 1e-9; the resistance split between anode and cathode (two ports)
+and a resistor across the device (coupled ports) give the same current as
+their one-port equivalents (to 1e-6); the energy balance holds to 1e-10 in
+smooth runs; the motor's ripple and mean current follow the buck-converter
+formulas (3 %), the mechanical model's steady speed (k·i = b·ω + T_load,
+1e-3), the double pulse's di/dt = V/L.
+
+Limits: at most four device nodes (not counting held ones); the coupled
+Newton must fit the mesh (quasi-1-D and 2-D devices); no stabilized cycles
+for netlists yet; one simulated device per circuit.
 
 ## Agent toolkit: design, check, run and judge devices without the window
 
@@ -1004,8 +1060,8 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 276 checks against closed-form theory (about 15 min
-on two cores); `--templates` adds section 9: all 344 checks in about 25 min.
+`python3 validate.py` runs 312 checks against closed-form theory (about 17 min
+on two cores); `--templates` adds section 9: all 394 checks in about 20 min.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -1020,7 +1076,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 68 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 82 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1038,6 +1094,9 @@ example of driving the core without the interface. The references are in
 | 24 | Results files and the short-channel grid: a template's device file builds the same mesh (tensor and prism), save → open → the solution (potential, current, sweep bit for bit), a differing mesh refused; five grid cells (planar 100/30, FinFET 30/12, GAA 12 nm) | resolve moves ψ by 7e-12 V in 2 Gummel iterations; verdicts as expected; DIBL planar/FinFET at 30 nm ×15, FinFET/GAA at 12 nm ×3.3 |
 | 25 | Comparison grid and the bundled results: the 18 bundled short-channel cells (verdicts, light copies, fine vs normal mesh), Fill (doping along a row, Si → GaN), comparison files, a Si p⁺n diode's BV vs Baliga, the same diode in GaN, saved cells, stale results, light copies, theme colours | all 18 verdicts; SS fine/normal +0.1 %; BV 52.7 V vs 53.4 V (−1.4 %), E_max 0.40 MV/cm; GaN/Si BV ×19 |
 | 26 | Transient: a constant source keeps the DC state; Kirchhoff on each contact's own flux with the displacement current; the charge through the anode during a reverse ramp against the hole charge the junction gives up; observed order of accuracy with fixed steps; Kingston's storage time of a long-base p⁺n diode (τ = 100 µs, I_R/I_F = 0.3, 1, 3); the PiN rectifier's η against frequency; the reverse-recovery template; stabilized cycles with a load capacitor: R_s + C ∥ R_p on a resistor (a Si bar, v_sat off) against the exact phasor solution, a slow mode (τ = 5 periods) found by the extrapolated search against plain cycling and the exact mean, the load on the Gummel path against the Newton path, the PiN rectifier into 1 µF ∥ 200 Ω by both searches; six moments of the reverse recovery put back into the core (the time slider) against their stored hole charge | DC 2e-8; Kirchhoff ≤ 3e-6 of the peak (median 1e-10); charge 1e-4; order 0.99 (backward Euler), 2.01 (BDF2); Kingston +1.1 / +0.9 / +2.7 %; η 1.000 / 0.895 / 0.270 at 1 kHz / 100 kHz / 1 MHz; phasor amplitude 2e-5, phase 5e-4°; mean V_C 1e-6 (7 cycles against 46), plain cycling's distance 8.6e-5 (tolerance 1e-4); Gummel = Newton to 6e-8; rectifier V_load 4e-5, ripple 3e-4 (12 cycles against 22); time slider 6e-14 |
+| 27 | Coupled Newton (ψ, n, p) with the own sparse direct solver: the banded, sparse and one-z-layer paths agree, Newton = the Gummel loop at tight tolerances, the Jacobian (mobility derivatives) against the residual change, an open-base transistor, a 2-D transient | currents within 1e-9 between paths, 1e-6 against Gummel |
+| 28 | BJT design grid: emitter crowding (one emitter / fingers / ballast), the Kirk effect against q·v_sat·N_C, V_A against the base doping and its price in β, f_T·BV_CEO against silicon's Johnson limit, the bundled results reproduced | centre/edge 0.014 < 0.17 < 0.69; f_T peak 6.3 < 11.5 < 13.6 GHz, light collector at 0.42 J_K; V_A ×7.5 for ×4 doping; 44 / 118 / 115 GHz·V (limit ~480); bundled cells exact |
+| 29 | Circuit netlists: the netlist = the built-in series-R circuit, two ports (R split) and coupled ports (R across the device) = their one-port equivalents, an inductor against the built-in L, energy balance (Tellegen), a PWM motor drive's mean current and ripple, a motor's steady speed (mechanical model), a double-pulse test | 1e-9; 2e-7; 7e-7; I_RM, Q_rr 0.1 %; balance 1e-10; mean −1…+2 %, ripple 0.2 %; speed 1e-11; di/dt exact, Q_rr 91 % of the stored plasma |
 
 ## Device templates
 
@@ -1085,6 +1144,9 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | **Transient: Si PiN reverse recovery (t_rr)** | 600 V PiN diode (10 mm², τ = 1 µs), Sweep page in Transient mode: 10 A, then the source ramps to −300 V through 1.9 Ω | Source 20 V | Transient: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC - see *Transient* |
 | **Transient: Si PiN rectifier vs frequency** | The same diode on a ±100 V sine through 10 Ω | - | Transient (3 periods of 100 kHz): η = 0.895 |
 | **Transient: Si PiN half-wave rectifier with capacitor** | The same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | - | Stable after 15 cycles: V_load 78.9 V, ripple 0.92 V |
+| **Circuit: double-pulse test, PiN as the DUT** | The same diode in a circuit netlist: 400 V, 100 µH load, a switch with 1 µs ramps, 100 nH stray, RC snubber | - | ~9.5 A at the second turn-on: I_RM −42.7 A at 184 A/µs, t_rr 197 ns, Q_rr 4.3 µC - see *Circuit netlist* |
+| **Circuit: PWM motor drive, PiN freewheeling** | The same diode freewheeling a DC motor (R 0.5 Ω, L 200 µH, EMF 20 V) switched from 48 V at 20 kHz | - | Motor current 7.2 A mean, 3.0 A ripple |
+| **BJT design: …** (12) | The devices of the BJT design grid (Analysis → BJT design): emitter crowding, Kirk effect, Early effect, breakdown vs speed - a plain design and two fixes each | V_CE 2 V | Gummel plot, output curve or open-base sweep - see *BJT design* |
 
 For the blocking state of a power switch, set its gate to 0 V and sweep the
 drain or collector to the rated voltage. The field distribution and E_max are
@@ -1273,8 +1335,8 @@ In short:
   remote-phonon scattering; Lombardi has Si parameters, and 4H-SiC
   electron parameters with Coulomb scattering (see below).
 * **Not modelled:** self-heating, field plates, small-signal AC. Transients
-  have one driven terminal (a source with a series R and L, or a current
-  source) and are isothermal; a large 3-D mesh or a prism mesh runs on the
+  are isothermal; a circuit netlist holds one simulated device on at most
+  four circuit nodes and has no stabilized cycles yet; a large 3-D mesh or a prism mesh runs on the
   Gummel loop (minutes to hours). Capacitances are quasi-static (low frequency): no
   high-frequency MOS C-V and no switching gate charge; with a channel on, the split of its charge between
   source and drain is approximate.

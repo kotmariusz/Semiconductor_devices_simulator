@@ -4514,6 +4514,8 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     # ---- start: the DC operating point at the source's value at t = 0
     api_trend(); api_trload(0.,0.)                 # (a load capacitor joins at t = 0, discharged)
     s0=wave_value(wave,0.)
+    if any(not abs(api_Vsol(c)-vapp[c])<=1e-9*max(1.,abs(vapp[c])) for c in range(nc) if c not in drv):
+        api_resolve()                              # (the state left by another run: the held contacts' DC point first)
     if kind=="V":
         for c in drv: api_setV(c,s0)
         api_resolve()
@@ -5185,6 +5187,12 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         return False,o,x
     # ---- the operating point at t = 0: a pseudo-transient with the sources held (doubling steps)
     api_trend()
+    held0,_=ports_at(0.); moved=False                      # the held contacts at their t = 0 voltages: DC there first
+    for c in range(nc):
+        v=held0[dev[c]] if (c in dev and dev[c] in held0) else (None if c in dev else vapp[c])
+        if v is not None:
+            api_setV(c,v); moved=moved or not abs(api_Vsol(c)-v)<=1e-9*max(1.,abs(v))
+    if moved: api_resolve()
     if not api_trbegin():
         api_resolve()
         if not api_trbegin(): raise RuntimeError("the transient cannot start: the DC solution at t = 0 did not converge")
@@ -5328,6 +5336,7 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
             if was_cut and _TR_PI: fac=min(fac,1.)
             h*=fac; e_prev=e_
     api_trend(); api_trports(0,None,None,None)
+    for c in range(nc): api_setV(c,vapp[c])               # (the Contacts-page voltages again for what follows)
     R={k:np.array(v,dtype=float) for k,v in rec.items()}
     R["snaps"]=snaps; R["nodes"]={k:np.array(v) for k,v in nodes.items()}
     R["branches"]={k:np.array(v) for k,v in branches.items()}
@@ -7606,7 +7615,7 @@ import queue, json, copy, textwrap
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
-VERSION="0.2.8"
+VERSION="0.2.9"
 # the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
 SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
@@ -14725,6 +14734,7 @@ class App(tk.Tk):
             if self.ivd is not None and len(self.ivd["R"]["V"]):
                 sweeps.append(dict(name="sweep",R=self.ivd["R"],info=self._ivd_info(self.ivd)))
             for pin in self.pins:
+                if len(pin["d"].get("cons") or [])!=len(self.cons): continue     # (pinned from another device)
                 sweeps.append(dict(name=pin["name"],R=pin["d"]["R"],
                                    info=dict(self._ivd_info(pin["d"]),pin=dict(color=pin["color"],show=pin["show"],
                                                                                 when=pin["when"]))))
@@ -14791,9 +14801,13 @@ class App(tk.Tk):
         self._sol_ctx=dict(vapp=st.get("vapp"),flt=st.get("flt") or [],Vx=st.get("Vx"),note=st.get("label"))
         self._fill_results(s,cons,st.get("vapp"),st.get("flt") or [],st.get("Vx"),note="from a results file")
         if s: self._new_solution_views()
-        main=[sw for sw in res["sweeps"] if "pin" not in sw["info"]]
+        def fits(sw):                    # (a sweep pinned from another device: its currents do not fit these contacts)
+            try: return np.asarray(sw["R"]["I"]).shape[1]==len(cons)
+            except Exception: return False
+        main=[sw for sw in res["sweeps"] if "pin" not in sw["info"] and fits(sw)]
         if main: self.ivd=self._ivd_from(main[0],cons); self.ivd["s"]=s
-        for sw in (x for x in res["sweeps"] if "pin" in x["info"]):
+        else: self.ivd=None
+        for sw in (x for x in res["sweeps"] if "pin" in x["info"] and fits(x)):
             pi=sw["info"]["pin"]; d=self._ivd_from(sw,cons)
             rec=self._pin_record(d,self._unique_pin_name(sw["name"]),color=pi.get("color"))
             rec["show"]=bool(pi.get("show",True)); rec["when"]=pi.get("when",rec["when"]); self.pins.append(rec)

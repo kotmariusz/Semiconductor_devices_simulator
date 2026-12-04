@@ -1,4 +1,4 @@
-# SemiSim 3D — semiconductor device simulator (v0.2.8)
+# SemiSim 3D — semiconductor device simulator (v0.2.9)
 
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
@@ -11,7 +11,13 @@ comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect and avalanche breakdown), MOSFETs, FinFETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes. New in 0.2.8: a coupled Newton solver with its own sparse
+photodiodes. New in 0.2.9: circuit netlists - the device as a multi-port in
+a SPICE-like circuit (R, L, C, sources, diodes, switches, controlled sources,
+a DC motor; up to four device nodes solved together with the device in the
+coupled Newton), with a double-pulse test and a PWM motor drive as
+templates; and a BJT design grid that shows how a bipolar transistor's
+designs fight emitter crowding, the Kirk effect, the Early effect and
+breakdown against speed. In 0.2.8: a coupled Newton solver with its own sparse
 direct solver for 2-D devices - DC sweeps of the 2-D power templates run
 5-25× faster than before and transients ~15× faster, with more accurate
 results (the Gummel loop stays as an option and as the fallback); the sweep
@@ -28,7 +34,7 @@ lengths), comparison grids you build yourself (up to 6 × 6 devices side by
 side as field maps, curves and a table), results files, a light theme and
 adjustable plot colours. Since 0.2.5 it runs natively on Windows.
 
-> **v0.2.8 is an early public version and still a test version.** Its results
+> **v0.2.9 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
@@ -68,6 +74,20 @@ extrapolated (▼) and verified, so it is stable after 15 cycles instead of ~85 
 0.92 V. The numbers and the maps come from the shaded stabilized cycle.
 
 ![Transient tab: stabilized cycles of a PiN half-wave rectifier with a smoothing capacitor, the load voltage with its extrapolations and the shaded stabilized cycle](docs/screenshots/transient_stabilized_cycles.png)
+
+**Circuits** (Sweep page → Transient → circuit netlist): the device as a multi-port in a SPICE-like
+circuit, solved together with it. A double-pulse test with the PiN as the freewheeling diode: the
+first pulse builds the load current, the second turns the switch on into the conducting diode -
+I_RM −42.7 A, t_rr 197 ns, Q_rr 4.3 µC.
+
+![Circuit netlist: double-pulse test of a PiN diode - node voltages, the device's and the circuit's currents](docs/screenshots/circuit_double_pulse.png)
+
+**BJT design** (Analysis → BJT design): four effects that limit a bipolar transistor, each with a plain
+design and two ways to fight it - emitter fingers and ballast against current crowding, a selectively
+implanted collector against the Kirk effect, a light collector against the Early effect, a stepped
+collector for breakdown against speed.
+
+![BJT design grid: emitter crowding, Kirk effect, Early effect and breakdown vs speed, three designs each](docs/screenshots/bjt_design_grid.png)
 
 | Electron flow in a 55 V VDMOS cell: the map, with equal-current flowlines | … and through the 3-D view |
 |---|---|
@@ -173,8 +193,8 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 - The physics is checked against textbook theory (`validate.py`, 344
   checks), not yet against measurements of real devices.
 - Results can be wrong; band-to-band tunnelling, light and self-heating are
-  not modelled, transients have one driven terminal (a source with R and L,
-  optionally a load capacitor) and are fast only for quasi-1-D devices,
+  not modelled, transients put the device into a circuit of at most four
+  device nodes (one simulated device) and are fast for 1-D and 2-D devices,
   avalanche breakdown is a local-field model,
   f_T and the capacitances are quasi-static estimates, and the SiC MOSFET
   channel model is checked against typical NO-annealed devices, not fitted

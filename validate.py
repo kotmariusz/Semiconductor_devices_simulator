@@ -2323,7 +2323,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

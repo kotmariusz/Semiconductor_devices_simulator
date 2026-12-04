@@ -106,8 +106,9 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
 The program models: drift-diffusion, Boltzmann statistics, SRH/Auger/radiative, band-gap
 narrowing, Masetti/Caughey-Thomas mobility with velocity saturation, MLDA, Lombardi,
 gate and metal-contact tunnelling, impact ionisation (local), incomplete ionisation (SiC),
-traps/defects, doping profiles, GaN polarisation sheets, transients (one driven terminal,
-source + series R, L, a load capacitor with its resistor; stabilized cycles). Not modelled: small-signal AC, band-to-band tunnelling (no Zener/GIDL), optical generation (cells and photodiodes are dark),
+traps/defects, doping profiles, GaN polarisation sheets, transients (one driven terminal:
+source + series R, L, a load capacitor with its resistor, stabilized cycles; or a circuit
+netlist with up to four device nodes: R, L, C, sources, diodes, switches, a DC motor). Not modelled: small-signal AC, band-to-band tunnelling (no Zener/GIDL), optical generation (cells and photodiodes are dark),
 self-heating, Fermi-Dirac statistics, ballistic transport, field plates.
 
 ## Time domain (switching, reverse recovery, sinusoids, pulses)
@@ -126,6 +127,18 @@ keep transient devices 1-D when the physics allows. `assess` checks Q_rr against
 plasma, I_RM against di/dt·t_a, Kingston's storage time for an abrupt switch, and the half
 period against the lifetime. A frequency × lifetime grid: `grid dev.json --vary
 "transient.wave.f=1e3,1e5,1e6" --vary2 "solver.tau0=1e-7,1e-6,1e-5" --run`.
+
+A device in a real circuit - a double-pulse test, a motor drive, a gate driver, a rectifier
+with its load: `transient dev.json --netlist circuit.cir [--t-end 8e-6 | --periods 10]
+[--terminal Anode]`. The netlist is SPICE-like, die values, node 0 ground: `R`, `C`/`L`
+(`ic=`), `V`/`I` (`pulse(v0 v1 td tr tf pw [per])`, `sin(off ampl f)`, `step`, `pwl`), `D`
+(`is= n= cj= tt=`), `S` (`ctrl=wave ron= roff=`: closed at 1), `E`/`F`, `M` (DC motor `r= l=
+e=`, or `k= j= b= tl= w0=` with its speed), and `device Anode=sw Cathode=dc`. params.json
+gains the energy of every element (`E_name`), the balance `Ebal` (~0), with a periodic source
+`P_name` and `Imean_L`/`ripple_L`, and `Erec`. Templates `Circuit: double-pulse test, PiN as
+the DUT`, `Circuit: PWM motor drive, PiN freewheeling`. Limits: the coupled Newton must fit
+(1-D, 2-D), at most four device nodes, no `--stabilize`. Ideal switches with fast ramps and a
+loop inductance give large overshoots - give them ramps (the switch's di/dt) or a snubber.
 For the steady periodic response (after a capacitor has charged, stored charge has built up)
 add `--stabilize`: it runs until a cycle repeats the one before (`--cycle-tol`, 1e-3, not
 below `--rtol`; `--max-cycles` 100) and reports that cycle - check `stable` in the metrics

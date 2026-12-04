@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.2.9 (2026-12-04) - circuit netlists (several terminals, a double-pulse test, a motor drive); the BJT design grid
+
+- Circuit netlists (Sweep page → Transient → Circuit `circuit netlist
+  (several terminals)`; device files: `transient.circ.kind = "net"` and
+  `transient.netlist`; `semiagent.py transient --netlist FILE`): the
+  device in a SPICE-like circuit of resistors, capacitors, inductors (with
+  initial conditions), voltage and current sources (pulse, sine, step,
+  PWL), a compact diode (Shockley, junction capacitance, diffusion charge),
+  time-controlled switches, controlled sources (E, F) and a DC motor
+  (armature R, L and a constant back-EMF, or the EMF from a mechanical
+  model with inertia, friction and load torque). Values are die values.
+  Every circuit node with device terminals on it is a port - up to four;
+  the circuit is reduced to its Norton equivalent at the ports at every
+  time level (its L and C by the device's own BDF formula) and the core
+  solves the port voltages together with the device in the coupled Newton
+  (new `api3_tr_ports`, tr_solve mode 4; the bordered system gets one
+  column per port). Nodes held by ideal sources hold their terminals.
+  Diodes are iterated outside the core; the step control also watches the
+  circuit's capacitor voltages, inductor currents and diode charges. The
+  run starts from the circuit's operating point (pseudo-transient) or from
+  initial conditions. Presets: a double-pulse test, a PWM motor drive, a
+  motor with its speed, the series R-L circuit, a rectifier with an RC load.
+- Results: every node voltage and element current (results files, CSV,
+  the Transient tab: node voltages, the device's current with the
+  inductor and switch currents), the energy absorbed by every element over
+  the run, the mean power and the inductor ripple over the last period,
+  the energy balance (Tellegen) and the device's recovery energy E_rec.
+- Templates: `Circuit: double-pulse test, PiN as the DUT` (400 V, ~10 A,
+  the PiN freewheeling a 100 µH load: I_RM, t_rr, Q_rr under the switch's
+  di/dt) and `Circuit: PWM motor drive, PiN freewheeling` (48 V, 20 kHz
+  into R-L-EMF).
+- Analysis → BJT design (also Compare devices → Examples): a 4×3 grid of
+  twelve new `BJT design: …` templates - emitter crowding (one wide
+  emitter / fingers / fingers with emitter ballast), the Kirk effect
+  (collector 1e16 / 1e17 / a selectively implanted collector), the Early
+  effect (light base / heavy base / light collector) and breakdown against
+  speed (thin heavy / thick light / stepped collector, f_T·BV_CEO), each
+  with its own measurement (`Characteristics`) and a map of the inside
+  (`Inside the devices`), the best of each row marked. The grid computed
+  for this release comes with the program (data/bjt_design, light copies).
+- Validation: section 28 (the BJT grid's trends against theory: the Kirk
+  current q·v_sat·N_C, V_A against the base doping, the Johnson limit; the
+  bundled results reproduced) and section 29 (circuits: the netlist equals
+  the built-in circuit to 1e-9, two ports and coupled ports equal their
+  one-port equivalents, the energy balance, a motor drive's ripple and
+  mean current, the steady speed of the mechanical model, a double-pulse
+  test).
+- `tests/gui_smoke.py`: `SEMISIM_SMOKE_ONLY=text` runs only the steps
+  whose name contains the text.
+
 ## 0.2.8 (2026-12-04) - coupled Newton for 2-D devices with the program's own sparse direct solver; parameter table under the plots; PI step control
 
 - New solver choice, Solver page → `Solver` (device files: `solver.method`;
