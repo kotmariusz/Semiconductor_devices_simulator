@@ -37,8 +37,15 @@ jobs:
         run: |
           sudo apt-get install -y gcc-mingw-w64-x86-64-posix
           python3 tests/test_platform.py
-      - name: Validation (selected sections)
-        run: python3 validate.py --only 2,4,6,7,8,11,12,14,15,17,18,19,20,21,22,23,24,25
+      # a push runs the quick battery (the first checks of every section);
+      # a release tag runs the selected sections in full
+      - name: Validation (quick on a push, selected sections on a tag)
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            python3 validate.py --only 2,4,6,7,8,11,12,14,15,17,18,19,20,21,22,23,24,25,26
+          else
+            python3 validate.py --quick
+          fi
       - name: Agent toolkit
         run: python3 tests/test_agent.py
       - name: GUI smoke test
@@ -59,8 +66,13 @@ jobs:
         run: .venv/bin/python semibuild.py --check
       - name: Platform test
         run: .venv/bin/python tests/test_platform.py
-      - name: Validation (selected sections)
-        run: .venv/bin/python validate.py --only 2,4,6,7,8,11,12,14,15,17,18,19,20,22,23,24,25
+      - name: Validation (quick on a push, selected sections on a tag)
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            .venv/bin/python validate.py --only 2,4,6,7,8,11,12,14,15,17,18,19,20,22,23,24,25,26
+          else
+            .venv/bin/python validate.py --quick
+          fi
       - name: Agent toolkit
         run: .venv/bin/python tests/test_agent.py
       - name: GUI smoke test
@@ -98,8 +110,14 @@ jobs:
         run: .venv\Scripts\python.exe semibuild.py --check
       - name: Platform test
         run: .venv\Scripts\python.exe tests\test_platform.py
-      - name: Validation (selected sections)
-        run: .venv\Scripts\python.exe validate.py --only 2,4,6,7,8,11,12,14,15,17,18,19,20,22,23,24,25
+      - name: Validation (quick on a push, selected sections on a tag)
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/*') {
+            .venv\Scripts\python.exe validate.py --only 2,4,6,7,8,11,12,14,15,17,18,19,20,22,23,24,25,26
+          } else {
+            .venv\Scripts\python.exe validate.py --quick
+          }
+          exit $LASTEXITCODE
       - name: Agent toolkit
         run: .venv\Scripts\python.exe tests\test_agent.py
       # pwsh fails a step only on its last command's exit code: check each one
@@ -131,7 +149,13 @@ jobs:
         with:
           name: SemiSim3D-windows-x64
           path: dist
-      - name: Create the release
+      # a tag pushed again (moved) finds its release: the zip is replaced
+      - name: Create the release (or update its zip)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/*.zip --repo "${GITHUB_REPOSITORY}" --generate-notes --title "SemiSim 3D ${GITHUB_REF_NAME}"
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/*.zip --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/*.zip --repo "${GITHUB_REPOSITORY}" --generate-notes --title "SemiSim 3D ${GITHUB_REF_NAME}"
+          fi

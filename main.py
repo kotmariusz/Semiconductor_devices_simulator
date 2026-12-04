@@ -3677,6 +3677,21 @@ def _apply_tau0(t, mids):
     for mid,ci in mids.items():
         if names.get(mid) in SEMIS: api_settau(ci,float(tau0),float(tau0))
 
+# The steady-state (DC) solver: 'auto' - the coupled Newton (psi, n, p) where a
+# direct solver fits the mesh (a quasi-1-D band, one z-layer of a device that
+# is the same along z, or a whole mesh within the size limits), the Gummel
+# loop where it fails at a short step and elsewhere; 'newton' - Newton alone
+# (a failure is reported); 'gummel' - the Gummel loop alone (as up to 0.2.7).
+# Transients follow: Newton unless 'gummel'.  The 8th element of a solver
+# tuple (a 7-tuple means 'auto').
+DC_METHODS=("auto","newton","gummel")
+def dc_method(solver):
+    m=str(solver[7]).lower() if len(solver)>7 else "auto"
+    return m if m in DC_METHODS else "auto"
+def _set_solver(solver):
+    api_solver(*[float(x) if i>2 else int(x) for i,x in enumerate(solver[:7])])
+    api_method(DC_METHODS.index(dc_method(solver)))
+
 def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., graded=True,
                  volt=None):
     """Load a device (template dict) into the C core. volt: {label: V} overrides.
@@ -3694,7 +3709,7 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
         if m not in mids: mids[m]=_addmat(m,T)
     xs,ys,zs=make_grid(t,graded)
     Nx,Ny,Nz=len(xs),len(ys),len(zs)
-    api_solver(*solver)
+    _set_solver(solver)
     ok=api_gridc(Nx,Ny,Nz,(D*Nx)(*xs),(D*Ny)(*ys),(D*Nz)(*zs))
     if not ok:
         N_total=Nx*Ny*Nz
@@ -3765,7 +3780,7 @@ def _setup_tri(t, solver, models, T, volt):
     xs,ys,zs=make_grid(t,True)
     tm=dict(t); tm["mesh_hints"]=defect_hints(t)
     pm=SM.PrismMesh(tm,(xs,ys,zs),prism_axis(t,t.get("prism")),INSULATORS,thin=t.get("tri_thin",True))
-    api_solver(*solver)
+    _set_solver(solver)
     N,E,rp,cj,h,ar,vol,pos=pm.graph()
     if not api_graph(N,E,_ip(rp),_ip(cj),_dp(h),_dp(ar),_dp(vol),_dp(pos)):
         raise MemoryError(f"Could not set up the prism mesh ({N:,} nodes, {E:,} edges).")
@@ -3912,6 +3927,11 @@ api_trstep  = _opt("api3_tr_step",I,D,I,I,D,DP,default=0)                   # dt
 api_trstep2 = _opt("api3_tr_step2",I,D,I,I,D,I,I,D,D,D,DP,default=0)       # ... + driven mask, mode, p1, p2, p3 (see core)
 api_trnewton= _opt("api3_tr_newton_ok",I,default=0)                         # 1: coupled Newton fits this mesh
 api_trmethod= _opt("api3_tr_method",V,I,D)                                  # 0 Newton where it fits, 1 Gummel; max flops
+# steady state: the coupled Newton (2-D devices too, own sparse direct solver) or the Gummel loop
+api_method  = _opt("api3_set_method",V,I)                                    # 0 auto (Newton, Gummel where it fails), 1 Newton, 2 Gummel
+api_getmeth = _opt("api3_get_method",I,default=2)
+api_dcused  = _opt("api3_get_dc_used",I,default=2)                           # last step: 1 Newton, 2 Gummel, 4 Gummel after Newton failed
+api_nwinfo  = _opt("api3_nw_info",I,DP,default=0)                            # out[9]: path, z-invariant, flops, bytes, tiny pivots, 4 timers
 api_tracc   = _opt("api3_tr_accept",I,D,default=0)                          # keep the level just solved (t)
 api_trback  = _opt("api3_tr_restore",I,default=0)                           # back to the newest held level
 api_trend   = _opt("api3_tr_end",V)
@@ -4073,7 +4093,7 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     for c in range(nc):
         if c not in tgt and c not in flt: api_setV(c,vapp[c])
     Vv=np.linspace(Vs,Ve,Np) if Np>1 else np.array([float(Vs)])
-    R=dict(V=[],I=[],F=[],conv=[],Vf=[],nev=[],t=[],Qn=[],Qp=[])
+    R=dict(V=[],I=[],F=[],conv=[],Vf=[],nev=[],t=[],Qn=[],Qp=[],dcm=[])
     if cap: R.update(K=[],capm=[],capr=[],capn=[])
     fixed=[vapp[c] for c in range(nc) if c not in flt and c not in tgt]
     span=max(fixed+[Vs,Ve])-min(fixed+[Vs,Ve]) or 1.
@@ -4090,7 +4110,8 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
             ok=bool(api_resolve()); ne=1; Vx=float("nan")
         Vr=api_Vsol(tgt[0]); Qn,Qp=carrier_charge()
         rec=dict(V=(Vr if Vr==Vr else Vt),I=[api_conI(c) for c in range(nc)],
-                 F=[api_conF(c) for c in range(nc)],conv=bool(ok),Vf=Vx,nev=ne,t=time.time(),Qn=Qn,Qp=Qp)
+                 F=[api_conF(c) for c in range(nc)],conv=bool(ok),Vf=Vx,nev=ne,t=time.time(),Qn=Qn,Qp=Qp,
+                 dcm=int(api_dcused()))
         if cap:
             n=len(cap["groups"]); r=None
             if ok and not (job is not None and job.stop):
@@ -4155,6 +4176,7 @@ TR_WAVES=[("sine","sine"),("square","square wave"),("pulse","pulse"),("step","st
 TR_CIRCUITS=[("RL","voltage source + series R, L"),("V","voltage source (no series R)"),("I","current source")]
 TR_MAX_SNAPS=60            # states kept for the time slider / GIF
 _TR_DEBUG=bool(os.environ.get("SEMISIM_TRDEBUG"))
+_TR_PI=os.environ.get("SEMISIM_STEPCTL","pi").lower()!="elementary"   # the PI step controller (else the elementary rule)
 
 def wave_period(w):
     """Period (s) of a periodic waveform, None otherwise."""
@@ -4455,13 +4477,14 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
                              t_ss=None,jumps=0)
         if td_>0: cyc={}                              # cycle 1 starts at the delay
     st_done=False; last_jump=0; dvalid=[]; cut=False; jumped=False
+    e_prev=None; was_cut=False                       # the PI step controller's memory
     while t<t_end*(1-1e-12) and stats["steps"]<max_steps:
         if job is not None and job.stop: break
         while bi<len(bps) and bps[bi]<=t*(1+1e-12)+1e-300: bi+=1
         tb=bps[bi] if bi<len(bps) else t_end
         tb_corner=bcorner[bi] if bi<len(bps) else True
         if restart:
-            api_trrest(); nh=1
+            api_trrest(); nh=1; e_prev=None
             hr=(tb-t)/50.
             if dt_first: hr=min(hr,float(dt_first))
             if jumped: hr=min(hr,dt_max/50.); jumped=False      # (after a jump of the load: a short first step)
@@ -4487,7 +4510,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
             h*=max(0.2,0.9*e**(-1./(p+1)))
             if h<dtmin: break
             continue
-        t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); hp=h; cut=False
+        t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); hp=h; was_cut=cut; cut=False
         Inow=sum(api_conI(c) for c in drv)
         gstate["Ih"]=[Inow,gstate["Ih"][0]]; gstate["Vd"]=o[7] if o[7] else gstate.get("Vd",0.)
         if Cl>0 and not newton: gstate["Vo"]=[gstate.get("Vo_new",0.),gstate["Vo"][0]]
@@ -4549,8 +4572,16 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
             job.k=stats["steps"]; job.ev=int(o[3])
             if not st_on: job.frac=t/t_end
             elif st_done: job.frac=0.9+0.1*min(max((t-stats["steady"]["t_ss"])/(st_out*T),0.),1.)
-        if e is None: h*=1.5
-        else: h*=min(2.,max(0.5,0.9*e**(-1./(p+1))))
+        if e is None: h*=1.5; e_prev=None
+        else:
+            # PI control (Gustafsson 1994): the last two error estimates set the
+            # next step, which damps the grow-reject cycles of the elementary rule;
+            # no growth right after a rejected or failed step
+            k_=p+1.; e_=max(e,1e-10)
+            fac=0.9*e_**(-1./k_) if (e_prev is None or not _TR_PI) else 0.9*e_**(-0.3/k_)*(e_prev/e_)**(0.4/k_)
+            fac=min(2.,max(0.5,fac))
+            if was_cut and _TR_PI: fac=min(fac,1.)
+            h*=fac; e_prev=e_
     api_trend()
     if st_on and not st_done:                       # stopped (or a step failed) during the search: how far it got
         stats["steady"]["cycles"]=max([q for q in cyc if q>0] or [0])
@@ -4660,13 +4691,19 @@ def tr_settings(d=None):
     return s
 
 TR_NEWTON_FLOPS=4e8        # the core's default (api3_tr_method): banded LU flops per factorisation
-def tr_newton_fits(Nx,Ny,Nz,prism=False):
-    """True when the core will solve this mesh's time levels by the coupled
-    Newton method (the band of the shortest two axes is small: a quasi-1-D
-    device), False when it uses the Gummel loop (slower, ~10x)."""
-    if prism: return False
+def tr_newton_fits(Nx,Ny,Nz,prism=False,method="auto"):
+    """Whether the core solves this mesh by the coupled Newton method (time
+    levels and DC steps), from the base node counts: 'band' - a quasi-1-D
+    device (banded LU), '2d' - when the device is the same along z (a 2-D
+    template extruded along z: one layer's sparse LU), 'sparse' - the whole
+    mesh fits the sparse LU, '' - the Gummel loop (a prism mesh, a large 3-D
+    mesh, or method 'gummel').  The core decides at run time (it checks z)."""
+    if prism or str(method).lower()=="gummel": return ""
     n=sorted([int(Nx),int(Ny),int(Nz)]); kl=3*n[0]*n[1]+2; nu=3.*n[0]*n[1]*n[2]
-    return 4.*nu*kl*kl<=TR_NEWTON_FLOPS and nu*(3.*kl+1.)<=6e7
+    if 4.*nu*kl*kl<=TR_NEWTON_FLOPS and nu*(3.*kl+1.)<=6e7: return "band"
+    if int(Nx)*int(Ny)*int(Nz)<=12000: return "sparse"
+    if int(Nz)<=8 and int(Nx)*int(Ny)<=120000: return "2d"
+    return ""
 
 def tr_cells(L,power=None):
     """How many simulated cells make the die: the active area (power['area'],
@@ -5365,7 +5402,7 @@ def device_from_json(d):
                 ("metal_te",M_TE),("metal_tunnel",M_SBT),("avalanche",M_II),("ionisation",M_INC)):
         if so.get(k,dflt[k]): models|=b
     solver=(int(so.get("max_p",2000)),int(so.get("max_c",1000)),int(so.get("max_g",500)),
-            float(so.get("tol_p",1e-8)),float(so.get("tol_c",1e-6)),1.,1.)
+            float(so.get("tol_p",1e-8)),float(so.get("tol_c",1e-6)),1.,1.,dc_method((0,)*7+(so.get("method","auto"),)))
     return t,solver,models,float(so.get("T",300.)),bool(d.get("graded",True))
 
 # ── the short-channel grid (Analysis → Short-channel effects; GUI-independent: validate.py runs cells) ──
@@ -7426,6 +7463,7 @@ class App(tk.Tk):
         self.T=tk.DoubleVar(value=300.); self.max_p=tk.IntVar(value=2000)
         self.max_c=tk.IntVar(value=1000); self.max_g=tk.IntVar(value=500)
         self.tol_p=tk.DoubleVar(value=1e-8); self.tol_c=tk.DoubleVar(value=1e-6)
+        self.dc_method=tk.StringVar(value="auto")     # steady-state solver (DC_METHODS)
         self.m_bgn=tk.BooleanVar(value=True); self.m_tau=tk.BooleanVar(value=True)
         self.m_vsat=tk.BooleanVar(value=True); self.reuse_sol=tk.BooleanVar(value=True)
         # nanoscale MOS physics (set by each template, see its "models" key)
@@ -7519,6 +7557,7 @@ class App(tk.Tk):
         self.cur_prof=tk.StringVar(value="(none)")
         self.pins=[]; self._pin_top=None; self._ab_top=None; self.ab={"A":None,"B":None}
         self._ptab_top=None; self.ptab_ref=tk.StringVar(value="")       # the parameter table (I-V tab ▸ Table…)
+        self._ptab_host=None; self._ptab_tv=None                         # where it is shown: "dock" (under the plots) or "window"
         self.ptab_mode=tk.StringVar(value="Values and differences"); self.ptab_all=tk.BooleanVar(value=False)
         self.ab_keep=tk.BooleanVar(value=True)
         # region form
@@ -9038,11 +9077,21 @@ class App(tk.Tk):
                       "off = isotropic, as before v0.2.5. Velocity saturation stays isotropic.")
         fr=self._sec(p,"Iterations & tolerances")
         fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
-        rows=[("Gummel iterations per bias step",self.max_g),("Gummel tolerance (V)",self.tol_p),
+        self._L(fm,"Solver",0,0); cb=self._CB(fm,self.dc_method,list(DC_METHODS),0,1,w=9)
+        cb.bind("<<ComboboxSelected>>",lambda e:self._tr_note(),add="+")
+        rows=[("Gummel iterations per bias step",self.max_g),("Tolerance (V)",self.tol_p),
               ("Terminal-current rel. tolerance",self.tol_c),("CG iterations (Poisson)",self.max_p),
               ("BiCGSTAB iterations (continuity)",self.max_c)]
         for k,(t,v) in enumerate(rows):
-            self._L(fm,t,k,0); self._E(fm,v,k,1,10)
+            self._L(fm,t,k+1,0); self._E(fm,v,k+1,1,10)
+        self._hint(fr,"Solver: 'auto' solves the three equations together by Newton's method (ψ, n, p; "
+                      "own sparse direct solver) where it fits the mesh - a quasi-1-D device, a 2-D device "
+                      "(one that is the same along z: one layer is solved), or a small 3-D mesh - and falls "
+                      "back to the Gummel loop where Newton fails at a short bias step; 3-10x faster on the 2-D "
+                      "power templates and, near the solution, converging quadratically, so its result is the "
+                      "more accurate one. 'newton': Newton only (a failure stops the sweep). 'gummel': the "
+                      "Gummel loop only (solves the equations one after the other; as in v0.2.7). Transients "
+                      "follow: Newton unless 'gummel'. Large 3-D meshes and prism meshes use the Gummel loop.")
         fr=self._sec(p,"Performance")
         fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
         self._L(fm,"CPU threads",0,0)
@@ -9052,9 +9101,10 @@ class App(tk.Tk):
         self._L(fm,f"of {self.ncpu}",0,2)
         ttk.Checkbutton(fm,text="Continue from the previous solution when only voltages changed",
                         variable=self.reuse_sol).grid(row=1,column=0,columnspan=3,sticky="w",padx=4,pady=2)
-        self._hint(fr,"Newton-Poisson (multigrid CG) + Scharfetter-Gummel continuity (multigrid BiCGSTAB), "
-                      "Anderson-accelerated Gummel map, adaptive bias continuation. Defaults suit every "
-                      "template; raise 'Gummel iterations' if a hard bias point stops early.")
+        self._hint(fr,"Gummel loop: Newton-Poisson (multigrid CG) + Scharfetter-Gummel continuity (multigrid "
+                      "BiCGSTAB), Anderson-accelerated; coupled Newton: nested-dissection multifrontal LU. Both "
+                      "with adaptive bias continuation. Defaults suit every template; raise 'Gummel iterations' "
+                      "if a hard bias point stops early.")
 
     def _page_sweep(self,p):
         fr=self._sec(p,"Sweep")
@@ -9451,14 +9501,19 @@ class App(tk.Tk):
         Tip(b,"Capture two designs - two templates, two variants of one, or one device before\n"
               "and after an edit - and run the same sweep on both: their curves come out side\n"
               "by side, each pinned, with the parameters of both.",self.F["small"])
-        b=self._btn(cf,"Table…",self._ptab_win,bg=C["border"]); b.pack(side=tk.LEFT,padx=4)
+        b=self._btn(cf,"Table…",self._ptab_show,bg=C["border"]); b.pack(side=tk.LEFT,padx=4)
         Tip(b,"The parameters of the last sweep and of every pinned sweep side by side - V_th, SS,\n"
               "I_on/I_off, n, V_A, BV, β, f_T, V_M … - with their differences from a reference\n"
-              "column; copy it into a spreadsheet or export it as CSV.",self.F["small"])
+              "column; copy it into a spreadsheet or export it as CSV. It opens under the plots\n"
+              "(drag the bar between them); ⇱ moves it into a window of its own.",self.F["small"])
         self.iv_pin_lbl=tk.Label(cf,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w")
         self.iv_pin_lbl.pack(side=tk.LEFT,padx=8)
         self._panels_menu(cf,"ti",self._replot_iv)
-        self.fiv,self.cviv=self._mfig(self.ti)
+        # the plots, and under them (when opened) the parameter table: nothing covers the curves
+        self.iv_pw=ttk.PanedWindow(self.ti,orient=tk.VERTICAL); self.iv_pw.pack(fill=tk.BOTH,expand=True)
+        figf=tk.Frame(self.iv_pw,bg=C["bg"]); self.iv_pw.add(figf,weight=3)
+        self._ptab_dock=tk.Frame(self.iv_pw,bg=C["panel"])
+        self.fiv,self.cviv=self._mfig(figf)
 
     # ─── TRANSIENT (Sweep page, Transient mode; Transient tab) ─────────
     _TR_ROWS={"sine":("v0","v1","f","td"),"square":("v0","v1","f","duty","tr","td"),
@@ -9564,8 +9619,11 @@ class App(tk.Tk):
             elif (s.get("steady") or {}).get("on"): txt="Stabilized cycles need a periodic source"
             else: txt=f"Runs {fmt_time(te)}"+(f" = {te/T:.3g} periods of {fmt_time(T)}" if T else "")
             txt+=f" · die = {n:.3g} cells" if n!=1. else " · values per simulated cell (no active area)"
-            fast=tr_newton_fits(self._fnum(self.Nx,2),self._fnum(self.Ny,2),self._fnum(self.Nz,2),self.mesh_type.get()=="tri")
-            txt+=(" · coupled Newton (fast)" if fast else " · Gummel loop: a 2-D/3-D mesh - expect minutes")
+            fast=tr_newton_fits(self._fnum(self.Nx,2),self._fnum(self.Ny,2),self._fnum(self.Nz,2),
+                                self.mesh_type.get()=="tri",self.dc_method.get())
+            txt+={"band":" · coupled Newton (fast)","sparse":" · coupled Newton (sparse LU)",
+                  "2d":" · coupled Newton on one z-layer if the device is the same along z, else the Gummel loop"}.get(
+                  fast," · Gummel loop - expect minutes")
             self.tr_info.configure(text=txt)
         except Exception: self.tr_info.configure(text="")
     def _tr_cells(self):
@@ -10431,7 +10489,8 @@ class App(tk.Tk):
         try:
             t=self._device_dict()
             solver=(int(self.max_p.get()),int(self.max_c.get()),int(self.max_g.get()),
-                    float(self.tol_p.get()),float(self.tol_c.get()),1.,1.)
+                    float(self.tol_p.get()),float(self.tol_c.get()),1.,1.,
+                    dc_method((0,)*7+(self.dc_method.get(),)))
             T=float(self.T.get())
         except Exception:
             raise ValueError("Domain, mesh and solver fields must be numbers (background lifetime: "
@@ -13280,20 +13339,58 @@ class App(tk.Tk):
             rows.append(("par",k,u,disp,raw,ent))
         return cols,names,ri,rows
 
+    _PTAB_HELP=("Parameters extracted from each sweep (as in the I-V tab's text), side by side. Differences are "
+                "taken against the reference column: voltages in mV or V, currents and frequencies as ratios "
+                "(×), gain and breakdown also in per cent. * = see the I-V tab's note (e.g. still rising at the "
+                "sweep end). Pin a sweep (I-V tab) to add a column.")
+    def _ptab_show(self):
+        """Table…: the parameter table where it was last (under the plots by default)."""
+        if self._ptab_host=="window": self._ptab_win()
+        else: self._ptab_docked()
+    def _ptab_clear(self):
+        """Take the table out of where it is shown now."""
+        if self._ptab_host=="dock":
+            for w in self._ptab_dock.winfo_children(): w.destroy()
+            try: self.iv_pw.forget(self._ptab_dock)
+            except tk.TclError: pass
+        top=self._ptab_top
+        if top is not None and top.winfo_exists(): top.destroy()
+        self._ptab_top=None; self._ptab_host=None; self._ptab_tv=None
+    def _ptab_docked(self):
+        """The table in the I-V tab, under the plots (a bar between them resizes)."""
+        if self._ptab_host=="dock" and self._ptab_tv is not None and self._ptab_tv.winfo_exists():
+            self._ptab_fill(); return
+        self._ptab_clear()
+        self.iv_pw.add(self._ptab_dock,weight=2); self._ptab_host="dock"
+        self._ptab_build(self._ptab_dock,docked=True)
+        try:                                            # the plots keep about 3/5 of the tab
+            self.update_idletasks(); self.iv_pw.sashpos(0,int(0.6*self.iv_pw.winfo_height()))
+        except tk.TclError: pass
+        self._ptab_fill()
     def _ptab_win(self):
         top=self._ptab_top
         if top is not None and top.winfo_exists():
             top.deiconify(); top.lift(); self._ptab_fill(); return
+        self._ptab_clear()
         top=tk.Toplevel(self); top.title("Sweep parameters - last sweep and pinned sweeps"); top.configure(bg=C["panel"])
-        top.transient(self); self._ptab_top=top
+        top.transient(self); self._ptab_top=top; self._ptab_host="window"
         try: top.geometry(f"1000x520+{self.winfo_rootx()+90}+{self.winfo_rooty()+90}")
         except Exception: pass
-        tk.Label(top,text="Parameters extracted from each sweep (as in the I-V tab's text), side by side. Differences are "
-                          "taken against the reference column: voltages in mV or V, currents and frequencies as ratios "
-                          "(×), gain and breakdown also in per cent. * = see the I-V tab's note (e.g. still rising at the "
-                          "sweep end). Pin a sweep (I-V tab) to add a column.",
-                 bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",anchor="w",wraplength=960
-                 ).pack(fill=tk.X,padx=10,pady=(8,2))
+        self._ptab_build(top,docked=False)
+        self._ptab_fill()
+    def _ptab_build(self,top,docked):
+        """The table's controls in `top` (the dock under the plots or a window)."""
+        if docked:
+            hf=tk.Frame(top,bg=C["panel"]); hf.pack(fill=tk.X,padx=8,pady=(4,0))
+            lb=tk.Label(hf,text="Sweep parameters",bg=C["panel"],fg=C["accent"],font=self.F["uib"],anchor="w")
+            lb.pack(side=tk.LEFT); Tip(lb,self._PTAB_HELP,self.F["small"])
+            b=self._btn(hf,"✕",self._ptab_clear,bg=C["border"]); b.pack(side=tk.RIGHT,padx=2)
+            Tip(b,"Close the table (Table… opens it again)",self.F["small"])
+            b=self._btn(hf,"⇱",self._ptab_win,bg=C["border"]); b.pack(side=tk.RIGHT,padx=2)
+            Tip(b,"Move the table into a window of its own",self.F["small"])
+        else:
+            tk.Label(top,text=self._PTAB_HELP,bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",
+                     anchor="w",wraplength=960).pack(fill=tk.X,padx=10,pady=(8,2))
         cf=tk.Frame(top,bg=C["panel"]); cf.pack(fill=tk.X,padx=8,pady=2)
         tk.Label(cf,text="Reference",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(2,2))
         self.ptab_rcb=ttk.Combobox(cf,textvariable=self.ptab_ref,values=[],state="readonly",width=28,font=self.F["ui"])
@@ -13304,26 +13401,27 @@ class App(tk.Tk):
         cb.pack(side=tk.LEFT,padx=2); cb.bind("<<ComboboxSelected>>",lambda e:self._ptab_fill())
         self._check(cf,"Hidden pins too",self.ptab_all,self._ptab_fill)
         lf=tk.Frame(top,bg=C["panel"]); lf.pack(fill=tk.BOTH,expand=True,padx=8,pady=2)
-        tv=ttk.Treeview(lf,columns=("u",),show="tree headings",height=16,selectmode="extended")
+        tv=ttk.Treeview(lf,columns=("u",),show="tree headings",height=6 if docked else 16,selectmode="extended")
         vs=ttk.Scrollbar(lf,orient="vertical",command=tv.yview); hs=ttk.Scrollbar(lf,orient="horizontal",command=tv.xview)
         tv.configure(yscrollcommand=vs.set,xscrollcommand=hs.set)
         tv.grid(row=0,column=0,sticky="nsew"); vs.grid(row=0,column=1,sticky="ns"); hs.grid(row=1,column=0,sticky="ew")
         lf.rowconfigure(0,weight=1); lf.columnconfigure(0,weight=1)
         tv.tag_configure("info",foreground=C["sub"]); tv.tag_configure("odd",background=C["oddrow"])
         self._ptab_tv=tv
-        bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=(4,8))
+        bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=(4,6 if docked else 8))
         self._btn(bf,"Copy (tab-separated)",self._ptab_copy).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Export CSV…",self._ptab_csv,bg=C["border"]).pack(side=tk.LEFT,padx=3)
         self._btn(bf,"Pins…",self._pins_win,bg=C["border"]).pack(side=tk.LEFT,padx=3)
         self.ptab_note=tk.Label(bf,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w")
         self.ptab_note.pack(side=tk.LEFT,padx=8,fill=tk.X,expand=True)
-        self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
-        self._ptab_fill()
+        if not docked:
+            self._btn(bf,"Close",self._ptab_clear,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
+            b=self._btn(bf,"Under the plots",self._ptab_docked,bg=C["border"]); b.pack(side=tk.RIGHT,padx=3)
+            Tip(b,"Put the table back in the I-V tab, under the plots",self.F["small"])
 
     def _ptab_fill(self):
-        top=getattr(self,"_ptab_top",None)
-        if top is None or not top.winfo_exists(): return
         tv=self._ptab_tv
+        if tv is None or not tv.winfo_exists(): return
         cols,names,ri,rows=self._ptab_rows()
         self.ptab_rcb.configure(values=names)
         if names and self.ptab_ref.get() not in names: self.ptab_ref.set(names[ri if ri>=0 else 0])
@@ -13374,7 +13472,7 @@ class App(tk.Tk):
         self.clipboard_clear(); self.clipboard_append(txt)
         self.ptab_note.config(text=f"Copied {len(t)-1} rows - paste into a spreadsheet")
     def _ptab_csv(self):
-        p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")],parent=self._ptab_top,
+        p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")],parent=self._ptab_top or self,
                                        initialfile="sweep_parameters.csv")
         if not p: return
         import csv
@@ -13455,7 +13553,7 @@ class App(tk.Tk):
                    power=dict(area=self._fnum(self.pw_area),rsp=self._fnum(self.pw_rsp),rpkg=self._fnum(self.pw_rpkg)),
                    run=self.run_mode.get(),transient=self._tr_settings(strict=False),
                    solver=dict(T=self.T.get(),max_p=self.max_p.get(),max_c=self.max_c.get(),max_g=self.max_g.get(),
-                               tol_p=self.tol_p.get(),tol_c=self.tol_c.get(),bgn=self.m_bgn.get(),
+                               tol_p=self.tol_p.get(),tol_c=self.tol_c.get(),method=self.dc_method.get(),bgn=self.m_bgn.get(),
                                tau=self.m_tau.get(),vsat=self.m_vsat.get(),qc=self.m_qc.get(),
                                lombardi=self.m_lb.get(),tunnel=self.m_tun.get(),
                                metal_te=self.m_te.get(),metal_tunnel=self.m_sbt.get(),
@@ -14727,6 +14825,7 @@ class App(tk.Tk):
                                          True if k in ("metal_te","metal_tunnel","ionisation") else v.get()))
         self.tau0.set(str(so.get("tau0","") or ""))
         self.caxis.set(caxis_of(so))
+        self.dc_method.set(dc_method((0,)*7+(so.get("method","auto"),)))
         self._refresh_groups(tgt=sw.get("tgt"),flt=sw.get("flt") or "(none)",out=sw.get("out") or "auto")
         trs=d.get("transient") or {}
         self._tr_apply(dict(trs,tgt=trs.get("tgt") or sw.get("tgt")))

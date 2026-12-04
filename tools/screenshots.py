@@ -223,7 +223,7 @@ def _fin_current(r):
     a._upd_curr_plot()
 
 
-@shot("param_table")
+@shot("param_table", size=(1600, 1000))
 def _ptable(r):
     a = r.app
     r.load("NMOS")
@@ -236,10 +236,9 @@ def _ptable(r):
     if a._drawer_on:
         a._toggle_drawer()
     a.nb.select(a.ti); a._plot_iv(); r.pump(0.5)
-    a._ptab_win(); r.pump(0.5)
+    a._ptab_docked(); r.pump(0.5)                         # the table under the plots
     a.ptab_ref.set("300 K"); a.ptab_mode.set("Values and differences"); a._ptab_fill()
-    x0, y0 = a.winfo_rootx(), a.winfo_rooty()
-    a._ptab_top.geometry(f"1060x445+{x0 + 520}+{y0 + 455}")
+    a.update_idletasks(); a.iv_pw.sashpos(0, int(0.56 * a.iv_pw.winfo_height()))
     r.pump(0.8)
 
 
@@ -304,7 +303,8 @@ def main(argv=None):
             fails += 1
             print(f"{n}: FAILED\n{traceback.format_exc()}", flush=True)
         finally:
-            for t in ("_cmp_top", "_ptab_top", "_ab_top", "_pin_top"):
+            r.app._ptab_clear()
+            for t in ("_cmp_top", "_ab_top", "_pin_top"):
                 top = getattr(r.app, t, None)
                 try:
                     if top is not None and top.winfo_exists():

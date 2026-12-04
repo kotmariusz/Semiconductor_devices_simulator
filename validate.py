@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-SemiSim 3D 0.2 - physics validation battery.
+SemiSim 3D - physics validation battery.
 
 Every section builds a device directly on the C core, solves it and compares
 the result with closed-form semiconductor theory.  Each check prints PASS or
 FAIL with the tolerance used; the script exits non-zero if anything fails.
 
     python3 validate.py                 # sections 1-8, 10-26 (about 15 minutes on 2 cores)
+    python3 validate.py --quick         # the first checks of every section (a few minutes)
     python3 validate.py --only 3,10     # selected sections
     python3 validate.py --templates     # + section 9: every GUI template solves
 
@@ -52,6 +53,14 @@ VT = KB * 300.0 / Q
 SOLV = (2000, 1000, 500, 1e-10, 1e-8, 1.0, 1.0)   # tight tolerances for validation
 
 RESULTS = []
+QUICK = 0            # --quick: a section stops after this many checks (QUICK_K overrides per section)
+QUICK_K = {4: 1}       # section 4: the 100 V point only
+_QCOUNT = {}
+
+
+class _QuickDone(BaseException):
+    """Ends a section early in --quick mode (not an Exception: a section's
+    'except Exception' must not take it for a failure; its 'finally' runs)."""
 
 
 def check(sec, name, value, ref, tol, mode="rel", info=""):
@@ -67,6 +76,10 @@ def check(sec, name, value, ref, tol, mode="rel", info=""):
         txt = f"{value:.6g} in [{ref:g}, {tol:g}]"
     RESULTS.append((sec, name, ok))
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}: {txt} {info}")
+    if QUICK:
+        _QCOUNT[sec] = _QCOUNT.get(sec, 0) + 1
+        if _QCOUNT[sec] >= QUICK_K.get(sec, QUICK):
+            raise _QuickDone()
     return ok
 
 
@@ -2080,12 +2093,23 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", default="", help="comma-separated section numbers")
     ap.add_argument("--templates", action="store_true", help="also run section 9 (all GUI templates)")
+    ap.add_argument("--quick", action="store_true",
+                    help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
+    QUICK = 2 if a.quick else 0
     sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26] + ([9] if a.templates else [])
-    T0 = time.time()
+    T0 = time.time(); times = []
     for s in sel:
-        t = time.time(); SECTIONS[s](); print(f"   ({time.time()-t:.1f} s)\n")
+        t = time.time()
+        try:
+            SECTIONS[s]()
+        except _QuickDone:
+            L.api3_set_predictor(1)                      # what a section may have switched off
+        times.append((s, time.time() - t)); print(f"   ({times[-1][1]:.1f} s)\n")
     nf = sum(1 for r in RESULTS if not r[2])
+    if len(times) > 1:
+        print("time per section: " + ", ".join(f"{s}: {dt:.0f} s" for s, dt in times))
     print(f"{len(RESULTS)-nf}/{len(RESULTS)} checks passed in {time.time()-T0:.0f} s"
+          + (" (--quick: the first checks of each section)" if QUICK else "")
           + ("" if nf == 0 else "  -- FAILED: " + "; ".join(f"{r[0]}:{r[1]}" for r in RESULTS if not r[2])))
     sys.exit(1 if nf else 0)

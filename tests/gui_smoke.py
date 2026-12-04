@@ -243,7 +243,12 @@ try:
         csv_path = os.path.join(TMP, "ptab.csv")
         M.filedialog.asksaveasfilename = lambda *a, **k: csv_path
         app._ptab_csv(); assert open(csv_path, encoding="utf-8").read().startswith("Parameter,Unit,")
-        app._ptab_top.destroy()
+        app._ptab_docked(); pump(0.3)                         # the table under the plots, not over them
+        assert app._ptab_host == "dock" and app._ptab_top is None and len(app._ptab_tv.get_children()) > 5
+        app._ptab_win(); pump(0.3); assert app._ptab_host == "window" and app._ptab_top.winfo_exists()
+        app._ptab_docked(); pump(0.3); assert app._ptab_host == "dock" and app._ptab_top is None
+        app._ptab_show(); pump(0.2); assert app._ptab_host == "dock"
+        app._ptab_clear(); assert app._ptab_host is None
     step("pinned sweeps, A/B compare of template variants, current under a contact, parameter table", compare)
 
     def bad_file():                      # a malformed device file: one error dialog, editor unchanged

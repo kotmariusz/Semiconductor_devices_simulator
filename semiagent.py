@@ -496,9 +496,16 @@ def save_device(d, path):
     return path
 
 
+# the steady-state solver of every run of this process (None: each device
+# file's solver.method; 'auto', 'newton' or 'gummel' - the --method option)
+SOLVER_METHOD = None
+
+
 def unpack(d):
     """(t, solver, models, T, graded) the solver gets from a device file (main.device_from_json)."""
     t, solver, models, T, graded = M.device_from_json(d)
+    if SOLVER_METHOD:
+        solver = tuple(solver[:7]) + (M.dc_method((0,) * 7 + (SOLVER_METHOD,)),)
     meta = d.get("meta") or {}
     if meta.get("wl") is not None:
         t["wl"] = meta.get("wl")
@@ -2123,7 +2130,7 @@ def _group_area(cons, idx, A):
     return float(sum(A[c] for c in idx)) * 1e4          # cm^2
 
 
-def bias_summary(t, s, A, ok, its, dt, vapp, flt, Vx):
+def bias_summary(t, s, A, ok, its, dt, vapp, flt, Vx, nwits=0):
     """Terminal table and fields of a solved bias point (pull() s)."""
     cons = t["cons"]; groups = M.con_groups(cons)
     rows = []
@@ -2137,9 +2144,18 @@ def bias_summary(t, s, A, ok, its, dt, vapp, flt, Vx):
                          floating=bool(flt and idx[0] in flt)))
     Em, Ep, gm = M.cmp_peaks(s)
     Eins, Epos = s.get("Eins", (float("nan"), None))
-    return dict(converged=bool(ok), gummel_iterations=int(its), seconds=dt, terminals=rows, Emax_MVcm=Em,
+    return dict(converged=bool(ok), gummel_iterations=int(its), newton_iterations=int(nwits), seconds=dt,
+                terminals=rows, Emax_MVcm=Em,
                 Emax_at_nm=Ep, Eins_MVcm=(Eins / 1e8 if Eins == Eins else None), Eins_at_nm=Epos,
                 Gii_max_log10=gm, nodes=int(s.get("nodes", 0)))
+
+
+def _its_text(bp):
+    """'12 Newton + 30 Gummel iterations' (what solved a bias point)."""
+    g, n = int(bp.get("gummel_iterations", 0) or 0), int(bp.get("newton_iterations", 0) or 0)
+    if n and g:
+        return f"{n} Newton + {g} Gummel iterations"
+    return f"{n} Newton iterations" if n else f"{g} Gummel iterations"
 
 
 def _forward_ideality(V, J, conv, T, floor=None):
@@ -2259,11 +2275,11 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
     A = [M.api_conA(c) for c in range(nc)]
     P = dict(device=name, source=src, family=(d.get("agent") or {}).get("family"), program=M.VERSION,
              toolkit=AGENT_VERSION, models=models_text(models), temperature_K=T, mesh=t.get("mesh", "rect"),
-             created=time.strftime("%Y-%m-%d %H:%M:%S"), out=os.path.abspath(out))
+             solver=M.dc_method(solver), created=time.strftime("%Y-%m-%d %H:%M:%S"), out=os.path.abspath(out))
     states = []
     if point:
         t0 = time.time(); M.api3_reset_iters() if hasattr(M, "api3_reset_iters") else None
-        it0 = M.api_stat(3)
+        it0 = M.api_stat(3); nw0 = M.api_stat(4)
         if amr and t.get("mesh") != "tri":
             ok, Vx, info_a = M.amr_run(t, cons, flt, None, vapp, solver, models, T, graded, passes=3)
             if info_a:
@@ -2273,7 +2289,8 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
         else:
             ok, Vx = M.run_point(cons, flt, None, vapp)
         s = M.pull()
-        bp = bias_summary(t, s, A, ok, M.api_stat(3) - it0 if it0 >= 0 else M.api_stat(3), time.time() - t0, vapp, flt, Vx)
+        bp = bias_summary(t, s, A, ok, M.api_stat(3) - it0 if it0 >= 0 else M.api_stat(3), time.time() - t0, vapp, flt, Vx,
+                          M.api_stat(4) - nw0 if nw0 >= 0 else 0)
         P["bias_point"] = bp
         log(f"bias point: {'converged' if ok else 'NOT converged'} in {bp['seconds']:.1f} s")
         st = M.get_state()
@@ -2487,11 +2504,11 @@ def _plot_panels(path, t, R, info, groups, met, title, panels, V, I, F, cv, okey
 
 def run_text(P):
     out = [f"Run of {P['device']} ({P.get('source')}) - SemiSim 3D {P['program']}, toolkit {P['toolkit']}",
-           f"models: {P['models']}, T = {P['temperature_K']:g} K, folder {P['out']}"]
+           f"models: {P['models']}, T = {P['temperature_K']:g} K, solver {P.get('solver', 'auto')}, folder {P['out']}"]
     bp = P.get("bias_point")
     if bp:
         out.append(f"\nBias point: {'converged' if bp['converged'] else 'NOT CONVERGED'} in {bp['seconds']:.1f} s "
-                   f"({bp['gummel_iterations']} Gummel iterations, {bp['nodes']:,} nodes)")
+                   f"({_its_text(bp)}, {bp['nodes']:,} nodes)")
         for r in bp["terminals"]:
             j = f", J = {r['J_A_cm2']:.4g} A/cm²" if r["J_A_cm2"] is not None else ""
             fl = "" if r["resolved"] else "  (below the resolution floor)"
@@ -2587,8 +2604,10 @@ def _load_run(spec):
             P.update(kind="transient", die_cells=ex.get("m", 1.),
                      transient=dict(settings=s, text=M.tr_source_text(s), t_end=ex.get("t_end") or M.tr_end_time(s),
                                     metrics=ex.get("metrics") or {}, stats=ex.get("stats") or {},
-                                    path="coupled Newton" if M.tr_newton_fits(t["Nx"], t["Ny"], t["Nz"], bool(t.get("prism")))
-                                    else "Gummel loop",
+                                    path=("coupled Newton" if (ex.get("stats") or {}).get("newton",
+                                          bool(M.tr_newton_fits(t["Nx"], t["Ny"], t["Nz"], bool(t.get("prism")),
+                                                                M.dc_method(solver))))
+                                          else "Gummel loop"),
                                     lifetime=None if tl is None else dict(tau_n=tl[0], tau_p=tl[1], region=tl[2],
                                                                           material=tl[3], doping=tl[4])))
             return P, d, None
@@ -2630,7 +2649,7 @@ def assess(spec):
     bp = P.get("bias_point")
     if bp:
         if bp["converged"]:
-            R.add("ok", "run.bias", f"Bias point converged ({bp['gummel_iterations']} Gummel iterations, {bp['seconds']:.1f} s).")
+            R.add("ok", "run.bias", f"Bias point converged ({_its_text(bp)}, {bp['seconds']:.1f} s).")
         else:
             R.add("error", "run.bias", "The bias point did NOT converge: its fields and currents are those of the last "
                   "converged state, not of the bias asked for.", "semiagent.py diagnose <device> finds out why.")
@@ -3695,9 +3714,9 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
     if threads:
         M.api_threads(int(threads))
     L = (t["Lx"], t["Ly"], t["Lz"]); te = M.tr_end_time(s)
-    fast = M.tr_newton_fits(t["Nx"], t["Ny"], t["Nz"], bool(t.get("prism")))
+    fast = M.tr_newton_fits(t["Nx"], t["Ny"], t["Nz"], bool(t.get("prism")), M.dc_method(solver))
     log(f"transient of {d.get('name')}: {M.tr_source_text(s)}, {M.fmt_time(te)}"
-        + ("" if fast else " - a 2-D/3-D mesh: the Gummel loop, expect minutes"))
+        + ("" if fast else " - the Gummel loop, expect minutes"))
     tic = time.time(); last = [tic]
 
     def on_step(k, rec):
@@ -4202,11 +4221,13 @@ def main(argv=None):
     s.add_argument("--cap", action="store_true"); s.add_argument("--threads", type=int)
     s.add_argument("--no-plot", action="store_true"); s.add_argument("--json", action="store_true")
     s.add_argument("--assess", action="store_true", help="assess the results afterwards")
+    s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
     s = sub.add_parser("assess", help="judge a run against theory and typical values")
     s.add_argument("run"); s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true")
     s = sub.add_parser("diagnose", help="why a device does not converge, and a fix")
     s.add_argument("device"); s.add_argument("--sweep", action="store_true"); s.add_argument("--budget", type=float, default=120.)
     s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
+    s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
     s = sub.add_parser("grid", help="a comparison grid (Analysis → Compare devices)")
     s.add_argument("device"); s.add_argument("--vary", required=True, metavar="PATH=v1,v2,..")
     s.add_argument("--vary2", metavar="PATH=v1,v2,.."); s.add_argument("--title"); s.add_argument("-o", "--out")
@@ -4216,6 +4237,7 @@ def main(argv=None):
     s = sub.add_parser("grid-run", help="solve the missing cells of a comparison grid")
     s.add_argument("file"); s.add_argument("--force", action="store_true"); s.add_argument("--threads", type=int)
     s.add_argument("--json", action="store_true")
+    s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: each cell's, normally auto)")
     s = sub.add_parser("transient", help="time-domain run (the core's transient solver): reverse recovery, "
                                          "switching, rectification vs frequency")
     s.add_argument("device")
@@ -4248,6 +4270,7 @@ def main(argv=None):
     s.add_argument("--area", type=float, help="die area (mm²): currents, R and L are die values")
     s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
     s.add_argument("--json", action="store_true"); s.add_argument("--assess", action="store_true")
+    s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
     s = sub.add_parser("waveform", help="EXPERIMENTAL quasi-static response to V(t) on one terminal")
     s.add_argument("device"); s.add_argument("--terminal", required=True)
     s.add_argument("--shape", default="sine", choices=["sine", "square", "pulse", "triangle", "pwl"])
@@ -4260,6 +4283,9 @@ def main(argv=None):
     args, extra = ap.parse_known_args(argv)
     if extra and args.cmd != "new":
         ap.error(f"unrecognised arguments: {' '.join(extra)}")
+    global SOLVER_METHOD
+    if getattr(args, "method", None):
+        SOLVER_METHOD = args.method
     say = (lambda *a: print(*a, file=sys.stderr, flush=True))
     try:
         if args.cmd == "info":
