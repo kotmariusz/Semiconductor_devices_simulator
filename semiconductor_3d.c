@@ -90,6 +90,7 @@ static inline double wtime(void){ return omp_get_wtime(); }
 #else
 #include <time.h>
 static inline double wtime(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return t.tv_sec+1e-9*t.tv_nsec; }
+static inline int omp_in_parallel(void){ return 0; }   /* single-threaded build (no OpenMP in the compiler) */
 #endif
 
 #define Q      1.602176634e-19

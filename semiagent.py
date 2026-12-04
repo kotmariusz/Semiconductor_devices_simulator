@@ -3469,7 +3469,7 @@ def waveform(spec, terminal, shape="sine", offset=0., amplitude=0.5, freq=1e3, c
     os.makedirs(out, exist_ok=True)
     vapp = [float(c.V) for c in cons]
     nt = len(groups); cterm = M.cap_terminals(cons, groups)
-    rec = dict(t=[], V=[], I=[], Q=[], ok=[])
+    rec = dict(t=[], V=[], I=[], F=[], Q=[], ok=[])
 
     def go():
         M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
@@ -3493,6 +3493,7 @@ def waveform(spec, terminal, shape="sine", offset=0., amplitude=0.5, freq=1e3, c
             Qt = M.terminal_charges(nt) if meet >= 0 else None
             rec["t"].append(float(tt[k])); rec["V"].append(float(V[k])); rec["ok"].append(ok)
             rec["I"].append([float(sum(M.api_conI(c) for c in idx)) for _, idx in groups])
+            rec["F"].append([float(sum(M.api_conF(c) for c in idx)) for _, idx in groups])   # round-off floor
             rec["Q"].append(list(Qt[:nt]) if Qt is not None else [float("nan")] * nt)
             if k % 8 == 0:
                 log(f"t = {tt[k]:.4g} s, V = {V[k]:+.4g} V")
@@ -3501,6 +3502,7 @@ def waveform(spec, terminal, shape="sine", offset=0., amplitude=0.5, freq=1e3, c
         M.api_threads(int(threads))
     go()
     tt = np.array(rec["t"]); Vv = np.array(rec["V"]); I = np.array(rec["I"]); Qa = np.array(rec["Q"])
+    Fl = np.array(rec["F"])
     periodic = shape in ("sine", "square", "triangle", "pulse") and abs(cycles - round(cycles)) < 1e-9 and not tend
     dQ = np.zeros_like(Qa)
     if len(tt) >= 3:
@@ -3540,10 +3542,10 @@ def waveform(spec, terminal, shape="sine", offset=0., amplitude=0.5, freq=1e3, c
             if hasattr(np, "trapezoid") else float(np.trapz(Vv[:-1] * Itot[:-1, g], tt[:-1])) / max(cycles, 1)
     with open(os.path.join(out, "waveform.csv"), "w", encoding="utf-8") as f:
         cols = ["t (s)", f"V {terminal} (V)"] + [f"I_dc {k} (A)" for k, _ in groups] + [f"Q {k} (C)" for k, _ in groups] \
-            + [f"I_total {k} (A)" for k, _ in groups] + ["converged"]
+            + [f"I_total {k} (A)" for k, _ in groups] + [f"I_floor {k} (A)" for k, _ in groups] + ["converged"]
         f.write(",".join(f'"{c}"' for c in cols) + "\n")
         for i in range(len(tt)):
-            vals = [tt[i], Vv[i]] + list(I[i]) + list(Qa[i]) + list(Itot[i]) + [int(rec["ok"][i])]
+            vals = [tt[i], Vv[i]] + list(I[i]) + list(Qa[i]) + list(Itot[i]) + list(Fl[i]) + [int(rec["ok"][i])]
             f.write(",".join(f"{float(v):.9g}" for v in vals) + "\n")
     try:
         _plot_waveform(os.path.join(out, "waveform.png"), tt, Vv, I, Itot, groups, cons, terminal, d.get("name"))

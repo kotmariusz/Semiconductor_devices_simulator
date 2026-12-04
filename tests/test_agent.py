@@ -191,8 +191,13 @@ def t_waveform():
     Qsum = np.abs(sum(data[q] for q in Qs)); Qmax = max(np.max(np.abs(data[q])) for q in Qs)
     check("charge neutrality of the terminal charges", np.max(Qsum) < 1e-6 * Qmax, f"max |ΣQ| / max|Q| = {np.max(Qsum) / Qmax:.1e}")
     Isum = np.abs(sum(data[i] for i in Its)); Imax = max(np.max(np.abs(data[i])) for i in Its)
-    # (the DC parts are ~1e-18 A, below the core's current resolution: what is left of Kirchhoff is that noise)
-    check("Kirchhoff with the displacement current", np.max(Isum) < 1e-4 * Imax, f"{np.max(Isum) / Imax:.1e}")
+    # The charging currents cancel (up to the derivative of the neutrality residual, |ΣQ|/h).  The DC parts are
+    # ~1e-18 A, below the core's current resolution, and their noise depends on the platform's round-off (macOS
+    # arm64 went past a fixed 1e-4 of the peak current): judge them by the floor the core reports at each point.
+    h = data["t_s"][1] - data["t_s"][0]
+    lim = sum(data[f] for f in data.dtype.names if f.startswith("I_floor")) + 2. * np.max(Qsum) / h + 1e-12 * Imax
+    check("Kirchhoff with the displacement current", np.all(Isum <= lim),
+          f"max |ΣI| = {np.max(Isum):.1e} A, {np.max(Isum / lim):.2f} of the DC resolution floor (peak {Imax:.1e} A)")
     ph = r["harmonics"]["Gate"]["phase_vs_V_deg"]
     check("the gate current leads the voltage by 90° (a capacitor)", abs(ph - 90.) < 3., f"{ph:+.2f}°")
     r = SA.waveform(SA.new_device("pn"), "Anode", shape="sine", amplitude=0.7, freq=50., points=32,

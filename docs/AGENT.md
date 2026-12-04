@@ -168,7 +168,8 @@ device's response times and the frequency up to which the picture holds:
 
 It cannot show diode reverse recovery, transit-time delay or any non-quasi-static
 effect - use `transient` for those.
-Outputs: `waveform.csv` (V, DC current, charge and total current of every terminal),
+Outputs: `waveform.csv` (V, DC current, charge, total current and the DC current's
+resolution floor of every terminal),
 `waveform.png` (input, current, I-V loop), `waveform.json` (harmonics, phase to V, THD,
 energy per cycle, validity).
 
