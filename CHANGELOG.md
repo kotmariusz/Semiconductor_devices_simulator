@@ -67,6 +67,10 @@
   current resolution floor (`I_floor`). The agent tests judge the
   waveform's Kirchhoff sum by it instead of a fixed 1e-4 of the peak
   current, which round-off on macOS arm64 exceeded.
+- Breakdown read as a solver stall: when the last steps of a reverse sweep
+  could not move past the last solved voltage at all, the result said
+  `BV > V` instead of `BV ≈ V (solver stall)` - the GaN diode of
+  validation section 25 on some computers.
 - Still open: IGBT forward blocking does not converge with either solver
   (the floating n⁻ base); the help says so.
 

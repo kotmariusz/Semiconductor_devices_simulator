@@ -5879,7 +5879,9 @@ def cmp_metrics(R,info):
                 # the sweep stopped at a voltage the solver cannot pass while the current is still below its
                 # resolution: in a wide-gap material there are almost no carriers to multiply, so the
                 # avalanche shows only as this stall (refine the sweep there to confirm)
-                last=int(np.where(cv)[0][-1]); fails=[k for k in range(last+1,len(V)) if not cv[k]]
+                # (a failed point records the bias it reached: when the solver could not move past the last
+                # solved voltage at all, that is the same voltage, and a reverse sweep lists it before it)
+                fails=[k for k in range(len(V)) if not cv[k] and abs(V[k])>=m["BV_above"]]
                 sf=R.get("stop_fail",float("nan"))
                 if fails and sf==sf: m["BV_stall"]=float(np.max(np.abs(V[fails])))
         m["kind"]="blocking"

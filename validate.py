@@ -1849,6 +1849,9 @@ def s25_comparison_grid():
         folder = M.cmp_results_dir(p)
         si = M.cmp_run_cell(cmp["cells"]["0,0"], folder)
         bv = lambda m: m.get("BV", m.get("BV_stall", float("nan")))     # BV, or where the solver stalls at it
+        # GaN: a bound is enough for "blocks more" - no avalanche current to see (BV), the solver's stall at it,
+        # or at least the last voltage the sweep solved (a stall that could not be told apart)
+        bv_low = lambda m: m.get("BV", m.get("BV_stall", m.get("BV_above", float("nan"))))
         bv_th = 5.34e13 * 1e16 ** -0.75                          # Baliga: Si one-sided abrupt junction (V)
         check(25, f"Si p+n diode, 1e16: BV vs the textbook {bv_th:.1f} V (read at the sweep's 1 V steps; the "
                   f"closed form is ~3 % above the ionisation integral, section 17)", bv(si["metrics"]), bv_th, 0.08)
@@ -1856,7 +1859,7 @@ def s25_comparison_grid():
         cut = si["cuts"][-1]; Ec = float(np.nanmax(cut["E"]))
         check(25, "... the map's field peak is the reported E_max", Ec, si["metrics"]["Emax"], 0.01)
         g = M.cmp_run_cell(cmp["cells"]["1,0"], folder)
-        check(25, "the same diode in GaN blocks > 10x more (wide gap)", bv(g["metrics"]) / bv(si["metrics"]),
+        check(25, "the same diode in GaN blocks > 10x more (wide gap)", bv_low(g["metrics"]) / bv(si["metrics"]),
               10., 1e9, "range")
         d = M.cmp_load_cell(si["path"])
         ok = (d["metrics"].get("BV") == si["metrics"].get("BV") and d["metrics"].get("BV_stall") == si["metrics"].get("BV_stall")
