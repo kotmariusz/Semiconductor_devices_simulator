@@ -27,7 +27,7 @@ import numpy as np                       # noqa: E402
 
 import semiagent as A                    # noqa: E402  (imports main.py without a window)
 M = A.M
-METHODS = {"auto": 0, "newton": 1, "gummel": 2}
+METHODS = ("auto", "newton", "gummel")
 
 
 def _setup(name, nets=None, bias=None, method=None):
@@ -44,8 +44,8 @@ def _setup(name, nets=None, bias=None, method=None):
         key = (getattr(c, "net", "") or c.label)
         if bias and key in bias:
             c.V = float(bias[key])
-    if method is not None and hasattr(M, "api_method"):
-        M.api_method(METHODS[method])
+    if method is not None:                    # (setup_device sets the solver tuple's method)
+        solver = tuple(solver[:7]) + (method,)
     M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
     return d, t, cons, models
 

@@ -159,9 +159,91 @@ saturation in the field that drives the carriers along that edge.
 ## 4. Solving the nonlinear system
 
 With three unknowns per node, a 100,000-node device is a nonlinear system
-of 300,000 equations. The core solves it with the **Gummel map**: one
-equation at a time, the others held, repeated until nothing changes, and
-accelerated.
+of 300,000 equations. The core has two ways to solve it: **Newton's method
+on all equations at once** where a direct linear solver fits the mesh (the
+default, `auto`, since 0.2.8), and the **Gummel map** - one equation at a
+time, the others held, repeated until nothing changes, and accelerated -
+for everything else (large 3-D meshes, prism meshes) and as the fallback.
+
+### The coupled Newton method
+
+The unknowns are $`\psi`$, $`n`$ and $`p`$ of every node, and every
+iteration solves the linearised system
+
+```math
+J(x_k)\,\Delta x = -F(x_k), \qquad x_{k+1} = x_k + \lambda_k\,\Delta x
+```
+
+where $`F`$ is the box-method residual of the three equations (section 2)
+and $`J`$ its Jacobian: a 3 × 3 block for every node and each of its six
+neighbours - the derivatives of the Scharfetter-Gummel fluxes, of the
+recombination, of trapped and ionised charge. The rows are scaled by their
+largest entry and the columns by $`V_T`$ for $`\psi`$ and by the
+densities for $`n`$, $`p`$, so that 40 decades of density look alike to the
+solver. The step length $`\lambda_k`$ comes from Deuflhard's natural
+monotonicity test: a step is cut back until the next simplified Newton
+correction (the same factors, the new residual) has shrunk.
+
+* **The linear solver** is the program's own. A device one cell across in
+  two directions gives a banded matrix (LAPACK-style banded LU). Otherwise
+  the grid is ordered by **nested dissection** (George 1973): the box is cut
+  in two by a plane of nodes across its longest side, the halves are cut the
+  same way down to boxes of 16 nodes, and the planes are numbered last. The
+  factorisation is **multifrontal** (Duff and Reid 1983): every box and
+  every cutting plane is a small dense matrix (a front) that receives the
+  updates of its children, is factorised with partial pivoting among its own
+  rows, and passes its Schur complement to its parent. Fill stays in the
+  fronts: for a 2-D layer of 4,000 nodes one factorisation is ~2·10⁸
+  operations and 14 MB, ~30 ms.
+* **2-D devices.** A device built as a 2-D cross-section extruded along z
+  has the same equations in every z-layer once its state is the same in
+  every layer. The core checks this on the assembled system (every row,
+  scaled, against the middle layer's - with the z-couplings, which cancel,
+  folded in), solves the middle layer's 2-D system and gives every layer the
+  same update. A 3-D factorisation of the same mesh would cost ~50× more.
+* **Lagged terms.** Mobility, avalanche generation, tunnelling and the
+  metal-contact exchange are re-evaluated at every iteration from the
+  current state. The velocity-saturation mobility of each edge depends on
+  the quasi-Fermi potential and $`\psi`$ at its two nodes only; near the
+  solution its derivatives join the Jacobian - without them a saturated
+  channel converges linearly (a GaN HEMT at 0.75 per iteration, 40
+  iterations; with them in 4-6). Far from the solution they are left out:
+  the lagged iteration is the more robust there.
+* **Reused factors.** While the updates shrink at least threefold per
+  iteration, the next one reuses the last factorisation (a simplified
+  Newton step costs a solve, ~10 % of a factorisation); the final step of a
+  steady state is always a fresh one, which takes the residual to round-off.
+* **Convergence.** The update must fall below the tolerance (1e-8 V by
+  default) and the terminal currents must have settled. A state whose
+  scaled residual is at round-off is accepted whatever the update says: in
+  a floating region (no contact to its majority carriers) the Jacobian is
+  nearly singular and round-off alone produces updates of 10⁻⁴ V.
+* **Continuation and fallback.** As for the Gummel loop below, a bias is
+  reached in steps, the next from the extrapolation of the last two; the
+  step grows by the square root of the target over the first Newton update
+  (the predictor's error). A Newton step that is damped to a few per cent
+  three times, or stalls, fails early; the bias step is shortened, and
+  where it still fails the Gummel loop takes over from the step's start.
+
+Newton's error falls quadratically, so its last update bounds it; the
+Gummel loop converges linearly and stops when its updates are small, which
+can leave it short of the solution by more than the update suggests. On
+the IGBT template's on-state at 4.4 V, both at their default tolerances
+against a solution 1000× tighter: Newton 4·10⁻¹⁰, the Gummel loop 3·10⁻⁶.
+
+| benchmark (2 cores) | Gummel loop | coupled Newton |
+|---|---|---|
+| VDMOS output sweep, 21 points (14,608 nodes) | 202 s | 7.7 s |
+| VDMOS transfer sweep, 21 points | 91 s | 16 s |
+| GaN HEMT output sweep, 21 points (8,976 nodes) | 99 s | 13 s |
+| IGBT on-state sweep, 26 points (19,776 nodes) | 167 s | 10 s |
+| VDMOS gate turn-off transient, 20 ns | > 560 s (stopped at 9 of 20 ns) | 58 s |
+| IGBT turn-off transient with tail, 1 µs | gave up at 0.31 µs after 420 s | 84 s |
+
+(`tools/bench.py`; the currents agree within 4·10⁻⁵, the Gummel loop's own
+error.)
+
+### The Gummel map
 
 ```mermaid
 flowchart LR
@@ -256,12 +338,13 @@ flowchart TD
   `rtol` and the next step follows from it. The observed order of accuracy
   is checked: 0.99 for backward Euler and 2.01 for BDF2 (validate.py
   section 26).
-* **Solver.** On a quasi-1-D or small 2-D mesh a time level is solved by
-  Newton's method on all unknowns at once ($`\psi`$, $`n`$, $`p`$ of every
-  node), with a banded LU factorisation; mobility, avalanche, tunnelling and
-  the metal-contact exchange are re-evaluated at every iteration but held in
-  the Jacobian. Larger meshes use the Gummel loop of section 4 with the
-  storage terms in (slower: minutes).
+* **Solver.** Wherever the coupled Newton method of section 4 fits the mesh
+  (a quasi-1-D device, a 2-D device, a small 3-D mesh), a time level is
+  solved by it, the storage terms added to the Jacobian's diagonal;
+  mobility, avalanche, tunnelling and the metal-contact exchange are
+  re-evaluated at every iteration but held in the Jacobian. Large 3-D meshes
+  use the Gummel loop of section 4 with the storage terms in (slower:
+  minutes to hours).
 * **The circuit.** One terminal is driven by a source through a series
   $`R`$ and $`L`$, or by a current source; optionally a load capacitor
   $`C`$ (with a resistor across it) in series. In the Newton path the
@@ -365,6 +448,8 @@ largest open point (see [Status](../README.md#status)).
 | Material data, models | `mat_init` and the model functions in `semiconductor_3d.c` |
 | Box method, Scharfetter-Gummel flux | `face_flux`, `cont_assemble`, `poisson_eval` in `semiconductor_3d.c` |
 | Newton for Poisson, CG, BiCGSTAB, multigrid | `poisson_newton`, `pcg`, `bicgstab_core` |
+| Coupled Newton: Jacobian, damping, factor reuse | `nw_assemble`, `nw_solve`, `dc_step` in `semiconductor_3d.c` |
+| Sparse direct solver: nested dissection, multifrontal LU, z-layer reduction | `sp_analyse`, `sp_factor`, `sp_solve`, `nw_zcheck` |
 | Gummel map with Anderson acceleration | `gummel` |
 | Continuation, terminal currents | `cont_path`, `report_currents` |
 | Transient: storage terms, BDF, coupled Newton, circuit | `api3_tr_*`, `nw_solve` in `semiconductor_3d.c` |

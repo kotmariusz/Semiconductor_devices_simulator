@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.2.8 (2026-12-04) - coupled Newton for 2-D devices with the program's own sparse direct solver; parameter table under the plots; PI step control
+
+- New solver choice, Solver page → `Solver` (device files: `solver.method`;
+  `semiagent.py run/diagnose/grid-run/transient --method`): `auto` (the
+  default) solves Poisson and both continuity equations together by
+  Newton's method on (ψ, n, p) wherever a direct solver fits the mesh, and
+  uses the Gummel loop where Newton fails at a short bias step and on large
+  3-D and prism meshes; `newton` alone; `gummel` alone (as up to 0.2.7).
+  Steady states and transients alike - before, only quasi-1-D transients
+  had Newton.
+- The direct solver is the program's own (no new dependency): nested
+  dissection of the grid (George 1973) and a multifrontal LU with partial
+  pivoting inside the fronts (Duff & Reid 1983), perturbed tiny pivots with
+  iterative refinement; the banded LU stays for quasi-1-D devices. A device
+  that is the same along z - a 2-D cross-section extruded along z, as the
+  templates are - is solved on one z-layer: the core checks the assembled
+  equations of every layer against the middle one's (every iteration) and
+  gives every layer the same update; a whole 3-D mesh is factorised when it
+  is small enough (20 Gflop, 1.5 GB by default; `SEMISIM_NW_FLOPS`,
+  `SEMISIM_NW_MEM`).
+- Newton details: scaled rows and columns; Deuflhard damping; near the
+  solution the velocity-saturation mobility's derivatives are in the
+  Jacobian (a GaN HEMT in saturation: 4-6 iterations instead of 40 at a
+  contraction of 0.75); the factorisation is reused while the updates
+  shrink threefold, and a steady state ends with a fresh step (residual at
+  round-off); a state whose residual is at round-off is accepted (floating
+  regions turn round-off into large updates); hopeless steps (damped to a
+  few per cent, or stalled) stop early. DC continuation: 0.3 V first steps
+  (the whole step after a sweep predictor), the next step from the
+  predictor's error; a failed step is shortened, then left to the Gummel
+  loop, and after two such failures in a row the next six steps go to the
+  Gummel loop directly.
+- Speed (2 cores, `tools/bench.py`): VDMOS output sweep 202 s → 7.7 s,
+  transfer sweep 91 s → 16 s, GaN HEMT output 99 s → 13 s, IGBT on-state
+  167 s → 10 s; VDMOS gate turn-off (20 ns) 58 s where the Gummel loop had
+  done 9 ns after 560 s; IGBT turn-off with its tail (1 µs) 84 s where the
+  Gummel loop gave up at 0.31 µs. The 68 templates at their default bias:
+  496 s → 213 s (a few small easy devices are slower: the CMOS inverter
+  1.6 → 4.3 s). The currents agree within 4e-5 - the Gummel loop's own error
+  at its default tolerances: on the IGBT's on-state Newton is 4e-10 off a
+  1000× tighter solution, the Gummel loop 3e-6.
+- Sweep results record which solver solved each point (`dcm`: 1 Newton,
+  2 Gummel, 4 Gummel after Newton failed); `semiagent.py run` reports
+  Newton and Gummel iterations and the solver.
+- Transient step size: PI control (Gustafsson 1994) - the last two error
+  estimates set the next step, no growth right after a rejection. The PiN
+  rectifier with a smoothing capacitor (stabilized cycles): 345 rejected
+  steps instead of 1974, 21 s instead of 29 s, the same result within the
+  step tolerance. `SEMISIM_STEPCTL=elementary` restores the old rule.
+- I-V tab: `Table…` opens the parameter table in a pane under the plots
+  (drag the divider; `⇱` puts it in a window of its own, `✕` closes it) -
+  the values no longer cover the curves.
+- `validate.py --quick`: the first two checks of every section (~2 min);
+  section 27: the banded and the sparse LU, one z-layer and the whole mesh,
+  Newton and the Gummel loop at tight tolerances agree; the Jacobian holds
+  the mobility's derivative; Newton converges at a floating region's
+  equilibrium; a 2-D transient by Newton settles on the DC solution. CI: the
+  quick battery on every push, selected sections on a tag; the release step
+  updates an existing release instead of failing.
+- `tools/bench.py`: timing of the 2-D power-device sweeps and transients
+  (`--method`, `--compare` against an earlier run).
+- Still open: IGBT forward blocking does not converge with either solver
+  (the floating n⁻ base); the help says so.
+
 ## 0.2.7 (2026-12-03) - transient (time-domain) simulation, stabilized cycles; agent toolkit; physics check before a run
 
 - Transient simulation: Sweep page → `Transient` solves a device in time.

@@ -1,10 +1,10 @@
-# SemiSim 3D 0.2.7 — user manual
+# SemiSim 3D 0.2.8 — user manual
 
 The long form of the program's Help (F1). Short version: [README](../README.md);
 the physics and the numerics, illustrated: [PHYSICS](PHYSICS.md); every
 reference: [SOURCES](SOURCES.md).
 
-**Status.** 0.2.7 is an early public version and it is still being tested. The
+**Status.** 0.2.8 is an early public version and it is still being tested. The
 physics is checked against textbook theory (see Validation), not yet against
 measurements of real devices; the effects under Limitations are not modelled.
 Check important results independently. Free to use, copy, change and share
@@ -504,7 +504,8 @@ with the ratios J max/mean and centre/edge. Face contacts only.
   changes its colour, removes it, exports all pins to CSV, and puts the
   fields of a pin's last bias point in the solution tabs (`Show fields`).
 * `Table…` (I-V tab) lists the parameters of the shown pins and the last
-  sweep side by side, one column each: the device, the sweep, the
+  sweep side by side, one column each, in a pane under the plots (drag the
+  divider; `⇱` moves it into a window of its own, `✕` closes it): the device, the sweep, the
   temperature and physics models (`default` = the Solver page's default
   switches, then `+` and `−` what differs), then every parameter the I-V tab
   extracts
@@ -847,11 +848,15 @@ every corner of the source, then second-order BDF with variable steps. The
 local truncation error of each step (Milne's estimate from the predictor)
 sets the next one, and steps land on the source's corners. The run starts
 from the DC state at the source's value at t = 0 (with a series R or L, the
-circuit's own DC point). A device one cell across in two directions (the PiN
-templates, any 1-D stack) is solved by a coupled Newton method on the
-potential and both densities with the circuit equation in the same banded
-system - seconds; a 2-D or 3-D mesh uses the Gummel loop - minutes (the
-Transient form says which).
+circuit's own DC point). The time levels are solved by a coupled Newton
+method on the potential and both densities with the circuit equation in the
+same system wherever a direct solver fits the mesh (Solver page: `auto`): a
+device one cell across in two directions (the PiN templates, any 1-D stack)
+in seconds, a 2-D device - one that is the same along z, as the templates are
+- in about a minute (the VDMOS gate ramp below: 58 s for 276 steps, where
+the Gummel loop needs ~20 minutes); a large 3-D mesh, a prism mesh or the
+solver `gummel` uses the Gummel loop - many minutes (the Transient form says
+which).
 
 **What it shows.** The source and terminal voltages, the current into the
 driven terminal, the charge stored in the device and the carriers along it.
@@ -1078,8 +1083,30 @@ In short:
   (heterojunctions, band-gap narrowing, quantum confinement, image-force
   band), solved in scaled form so densities spanning 40+ decades keep uniform
   relative accuracy; BiCGSTAB with a Petrov–Galerkin aggregation multigrid.
-* **Coupling.** A Gummel map on (ψ, φₙ, φₚ) with Anderson acceleration
-  (depth 12).
+* **Coupling.** Solver page → `Solver`. `auto` (the default since 0.2.8):
+  Newton's method on all three equations at once, on (ψ, n, p) of every
+  node, wherever a direct solver fits the mesh - a quasi-1-D device (banded
+  LU), a device that is the same along z, as the 2-D templates are (one
+  z-layer's 2-D system is solved and its update applies to every layer; the
+  check is made on the assembled equations, every iteration), or a small 3-D
+  mesh. The sparse solver is the program's own: nested dissection of the
+  grid (George 1973) and a multifrontal LU with partial pivoting in the
+  fronts (Duff & Reid 1983). Steps are damped by Deuflhard's natural
+  monotonicity test; near the solution the velocity-saturation mobility's
+  dependence on the fields is in the Jacobian (quadratic convergence in a
+  saturated channel), avalanche, tunnelling and the metal contacts are
+  re-evaluated every iteration; the factorisation is reused while the
+  updates shrink fast. A step where Newton fails is retried shorter, then by
+  the Gummel loop. `gummel`: a Gummel map on (ψ, φₙ, φₚ) with Anderson
+  acceleration (depth 12) - the only coupling up to 0.2.7, and still the
+  solver of large 3-D meshes and prism meshes. `newton`: Newton only (a
+  failure stops the solve). On the 2-D power templates `auto` runs DC sweeps
+  5-25× and transients ~15× faster than the Gummel loop, and its result is
+  the more accurate one: Newton's error falls quadratically, so its last
+  update bounds it, while the Gummel loop stops on small updates of a linear
+  iteration (IGBT on-state at the default tolerances: 3e-6 off for the
+  Gummel loop, 4e-10 for Newton, from a solution at 1000× tighter
+  tolerances).
 * **Continuation.** Adaptive voltage steps; inside a ramp each step starts
   from the extrapolation of the last two. Steps that converge slowly (more
   than 25 iterations) are followed by 2.2× longer ones: there the iteration
@@ -1217,8 +1244,8 @@ In short:
   electron parameters with Coulomb scattering (see below).
 * **Not modelled:** self-heating, field plates, small-signal AC. Transients
   have one driven terminal (a source with a series R and L, or a current
-  source) and are isothermal; a 2-D or 3-D mesh runs on the Gummel loop
-  (minutes). Capacitances are quasi-static (low frequency): no
+  source) and are isothermal; a large 3-D mesh or a prism mesh runs on the
+  Gummel loop (minutes to hours). Capacitances are quasi-static (low frequency): no
   high-frequency MOS C-V and no switching gate charge; with a channel on, the split of its charge between
   source and drain is approximate.
 * **SiC MOSFET channels.** The surface model (the Lombardi switch: surface
@@ -1253,15 +1280,17 @@ In short:
   0.1–1 %, and below it they are noise (the GUI marks them).
 * **Limits.** At most 32 contacts and 16 different materials (gate-stack and
   defect materials count); more gives an error.
-* **Speed.** Gummel iteration is slow under strong high-level injection: the
-  1200 V IGBT takes 2–3 min at its default bias on two cores, most
-  templates seconds. The Gummel loop stops converging in a few high-current
-  regimes (the 1200 V IGBT near V_CE ≈ 2 V; trench MOSFETs at full gate drive
-  beyond V_DS ≈ 3–7 V; the superjunction beyond V_DS ≈ 5 V); the default
-  sweeps stay inside the converging range. The SiC MOSFET templates (channel
-  model with trapped interface charge) converge slowly towards saturation:
-  their output sweeps take several minutes, and a point near the end of the
-  trench MOSFET's sweep can miss the tolerance.
+* **Speed.** With the coupled Newton method (`auto`) the 2-D templates
+  solve in seconds: the 1200 V IGBT's bias point in ~18 s and its output
+  sweep to 4 V (41 points) in 27 s; the trench MOSFETs and the superjunction
+  converge over whole output curves (Si trench to 10 V, SiC trench and the
+  superjunction to 15 V: 30-40 points in ~16 s). The Gummel loop (`gummel`,
+  large 3-D meshes, prism meshes) is slow under strong high-level injection
+  (the 1200 V IGBT 2–3 min at its default bias on two cores) and stops
+  converging in a few high-current regimes (the 1200 V IGBT near
+  V_CE ≈ 2 V; trench MOSFETs at full gate drive beyond V_DS ≈ 3–7 V; the
+  superjunction beyond V_DS ≈ 5 V); there the SiC MOSFET templates' output
+  sweeps (channel model with trapped interface charge) take several minutes.
 * **Memory.** About 760 bytes per node (a prism mesh about 30 % more). The GUI
   refuses meshes larger than 80 % of the free RAM.
 * **Triangular mesh.** A 2-D triangulation extruded along one axis, not a

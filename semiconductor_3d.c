@@ -6508,7 +6508,7 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
     /* the velocity-saturation mobility: lagged while far from the solution
        (a robust, linearly converging start), in the Jacobian once an
        undamped update is below NW_DMU_TOL (quadratic convergence) */
-    int full=0, refac=1, fullp=0, nfac=0; double lamp=0.;
+    int full=0, refac=1, fullp=0, nfac=0, polish=0; double lamp=0., epol=0.;
     for(it=1;it<=maxit;it++){
         if(g_stop) break;
         g_nw.dmu_on=full;
@@ -6529,7 +6529,9 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
            step) while the iteration contracts well: near the solution the
            Jacobian hardly changes, and a solve costs a fraction of a
            factorisation */
-        const int fresh = refac || full!=fullp || NW_CHORD<=0. || !g_nw.dc;   /* (a time step: always) */
+        /* (a time step, or avalanche - its lagged feedback grows near
+           breakdown: always a fresh factorisation) */
+        const int fresh = refac || full!=fullp || NW_CHORD<=0. || !g_nw.dc || (d->models&256);
         if(fresh){
             if(!nw_factor(d,circ)){ if(d->verbose) fprintf(stderr,"semisim: Newton: no direct solver for this mesh, or a singular Jacobian\n"); break; }
             memcpy(g_nw.rsf,rs,nu*sizeof(double)); memcpy(g_nw.csf,cs,nu*sizeof(double)); nfac++; g_nwt[4]+=1.;
@@ -6608,6 +6610,10 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
             fprintf(stderr,"    max dpsi %.3e at (%d,%d,%d) kind %d; max dc %.3e at (%d,%d,%d) n=%.3e p=%.3e N=%.3e con=%d\n",
                     ap_,i1,j1,l1,d->kind[kp_],ac_,i2,j2,l2,d->n[kc_],d->p[kc_],d->Nd[kc_]-d->Na[kc_],d->con_mask[kc_]);
         }
+        if(polish && fmax(mp,mc*0.02585)>fmax(10.*epol,10.*tol)){
+            if(d->verbose>1) fprintf(stderr,"  newton %2d: the polishing step (%.2e) is not taken\n",it,fmax(mp,mc*0.02585));
+            err=epol; conv=1; d->nw_its++; break;
+        }
         double w0=fmax(mp/0.02585,mc), lam = mp>psimax ? psimax/mp : 1.;
         if(it==1) g_nw.w1=w0;
         double Vc0=Vc, ec=0.;
@@ -6674,7 +6680,15 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
         }
         if(d->verbose>1) fprintf(stderr,"  newton %2d dpsi=%.3e dc=%.3e lam=%.3f |F|=%.2e Vc=%.6g path=%d%s%s\n",it,ep,ec,lam,fres,Vc,g_nw.path,
                                  g_nw.dmu_on?" mu'":"",fresh?"":" (old LU)");
-        if(lam>=1. && err<tol && icv){ conv=1; break; }
+        if(lam>=1. && err<tol && icv){
+            /* a steady state reached by steps with reused factors still has
+               the residual of that linear convergence (~1e-9): one fresh
+               Newton step takes it to round-off (the terminal currents to
+               their resolution) - unless that step is large, the stirring of
+               a floating region, which then is left as it is */
+            if(g_nw.dc && g_nw.dcI && !fresh && !polish){ polish=1; epol=err; refac=1; continue; }
+            conv=1; break;
+        }
         /* round-off floor: the update has stopped shrinking (the scaled system
            resolves ~1e-9 V); accept within 100 tol once it stalls twice */
         flat = (lam>=1. && err<fmax(100.*fmin(tol,gummel_tol(d)),1e-8) && err>0.25*errp && icv) ? flat+1 : 0;

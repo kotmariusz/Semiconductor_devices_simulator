@@ -36,16 +36,23 @@ without solving).
 | `new FAMILY --param value … -o FILE [--check]` | a complete device from a few numbers | device `.json` |
 | `derive DEVICE --set PATH=VALUE … -o FILE` | a template / file with edits | device `.json` |
 | `check DEVICE` | the physics before a run (nothing is solved); exit code 1 on errors | - |
-| `run DEVICE [--out DIR] [--amr] [--cap] [--no-sweep] [--threads N] [--assess]` | bias point + sweep | `device.json`, `results.npz`, `sweep.csv`, `iv.png`, `params.json`, `summary.txt` |
+| `run DEVICE [--out DIR] [--amr] [--cap] [--no-sweep] [--threads N] [--method M] [--assess]` | bias point + sweep | `device.json`, `results.npz`, `sweep.csv`, `iv.png`, `params.json`, `summary.txt` |
 | `assess RUN_DIR or results.npz` | the results against theory and typical values | - |
-| `diagnose DEVICE [--sweep] [--budget S]` | why it does not converge; a remedy that works | - |
+| `diagnose DEVICE [--sweep] [--budget S] [--method M]` | why it does not converge; a remedy that works | - |
 | `grid DEVICE --vary PATH=v1,v2 [--vary2 …] [--auto-bv] -o FILE [--run]` | a comparison grid; `--auto-bv` makes every cell a breakdown sweep (reverse, to 1.15 × its own estimated BV, avalanche on) | comparison `.json` (+ `_results/`) |
-| `grid-run FILE [--force]` | solve a grid's missing cells (overnight runs) | `_results/cell_*.npz` |
+| `grid-run FILE [--force] [--method M]` | solve a grid's missing cells (overnight runs) | `_results/cell_*.npz` |
 | `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
 | `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
 
 `DEVICE` is a device file (`.json`), a results file (`.npz`), a run folder or a template
 name (exact or a unique part of it: `"IRLZ44N), diffused"`).
+
+`--method auto|newton|gummel` (run, diagnose, grid-run, transient) overrides the device's
+solver (`solver.method`, default `auto`: the coupled Newton method where a direct solver fits
+the mesh, the Gummel loop where it fails and on large 3-D meshes; see the manual, How the core
+works). `run` reports which one solved the bias point (`Newton` / `Gummel` iterations), and
+every sweep point records it (`dcm` in the results: 1 Newton, 2 Gummel, 4 Gummel after Newton
+failed).
 
 ### Families (`new`)
 

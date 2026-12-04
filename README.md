@@ -1,4 +1,4 @@
-# SemiSim 3D — semiconductor device simulator (v0.2.7)
+# SemiSim 3D — semiconductor device simulator (v0.2.8)
 
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
@@ -11,7 +11,11 @@ comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect and avalanche breakdown), MOSFETs, FinFETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes. New in 0.2.7: transient (time-domain) simulation - a source
+photodiodes. New in 0.2.8: a coupled Newton solver with its own sparse
+direct solver for 2-D devices - DC sweeps of the 2-D power templates run
+5-25× faster than before and transients ~15× faster, with more accurate
+results (the Gummel loop stays as an option and as the fallback); the sweep
+parameters table docked under the I-V plots. In 0.2.7: transient (time-domain) simulation - a source
 (sine, square, pulse, step, piecewise linear) drives one terminal through a
 series R and L, and the device is solved in time: reverse recovery of a power
 diode (I_RM, t_rr, Q_rr), switching, the frequency at which a PiN rectifier
@@ -24,7 +28,7 @@ lengths), comparison grids you build yourself (up to 6 × 6 devices side by
 side as field maps, curves and a table), results files, a light theme and
 adjustable plot colours. Since 0.2.5 it runs natively on Windows.
 
-> **v0.2.7 is an early public version and still a test version.** Its results
+> **v0.2.8 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
@@ -86,8 +90,10 @@ and grabs its window), so they show the current version.
 SemiSim 3D solves the drift-diffusion equations - Poisson's equation for the
 potential and the continuity equations of electrons and holes - on a 3-D
 mesh by the box method, with Scharfetter-Gummel fluxes along the mesh edges,
-a Gummel iteration accelerated by Anderson mixing, multigrid-preconditioned
-Krylov solvers, and BDF time stepping for transients.
+a coupled Newton method with the program's own sparse direct solver (nested
+dissection, multifrontal LU) where it fits the mesh, a Gummel iteration
+accelerated by Anderson mixing with multigrid-preconditioned Krylov solvers
+elsewhere, and BDF time stepping for transients.
 [docs/PHYSICS.md](docs/PHYSICS.md) goes through it step by step with the
 equations and animations, and shows how `validate.py` checks each part.
 
