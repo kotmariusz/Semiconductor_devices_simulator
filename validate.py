@@ -2175,7 +2175,8 @@ def s28_bjt_design():
     import tempfile
     d = tempfile.mkdtemp(prefix="semisim_bjt_")
     got = {}
-    for row, cols in (("crowd", (0, 1, 2)), ("kirk", (0, 1, 2)), ("early", (0, 1, 2)), ("bv", (0,))):
+    rows = (("crowd", (0, 1, 2)),) if QUICK else (("crowd", (0, 1, 2)), ("kirk", (0, 1, 2)), ("early", (0, 1, 2)), ("bv", (0,)))
+    for row, cols in rows:                       # (--quick: the crowding row only - its two checks come first)
         for c in cols:
             got[(row, c)] = M.bjt_run_cell(row, c, folder=d)["metrics"]
     ce = [got[("crowd", c)]["ce"] for c in range(3)]
