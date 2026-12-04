@@ -278,6 +278,15 @@ def _cmp_bjt_maps(r):
     a.cmp_view.set("bjt_maps"); a._cmp_view_changed(); r.pump(1.5)
 
 
+@shot("circuit_double_pulse", size=(1600, 1000))
+def _dpt(r):
+    a = r.app
+    r.load("Circuit: double-pulse test, PiN as the DUT")
+    a.nb.select(a.tsw) if hasattr(a, "tsw") else None
+    a._sweep(); r.wait()
+    a.nb.select(a.tt); r.pump(1.0)
+
+
 @shot("light_theme", size=(1500, 900))
 def _light(r):
     a = r.app

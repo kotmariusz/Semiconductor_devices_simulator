@@ -3,7 +3,7 @@
 Rectangular (graded tensor) or triangular-prism meshes (semimesh.py);
 dense nodes at junctions, interfaces and gates, coarse elsewhere."""
 
-import sys,os,ctypes,threading,time,traceback,platform,subprocess,math
+import sys,os,ctypes,threading,time,traceback,platform,subprocess,math,re
 IS_MAC=sys.platform=="darwin"
 IS_WIN=sys.platform=="win32"
 def _user_dir():
@@ -2294,6 +2294,44 @@ def T_tr_pin_rectifier():
              desc="Time domain: Si PiN rectifier (600 V, 10 mm², τ = 1 µs) on a ±100 V sine through 10 Ω - "
                   "reverse recovery against frequency")
     return t
+def T_nl_dpt():
+    """Circuit: a double-pulse test with the PiN diode as the device under test.
+
+    The circuit netlist (Sweep page → Transient → circuit netlist): a 400 V
+    DC link, a 100 uH load inductor freewheeled by the simulated PiN diode
+    (600 V, 10 mm^2, tau = 1 us) and an ideal switch (a time-controlled
+    resistance, 10 mOhm on, ramps of 1 us) as the active device, 100 nH of
+    stray inductance and an RC snubber.  Pulse 1 builds ~10 A in the
+    inductor (di/dt = V/L = 4 A/us); the switch opens and the current
+    freewheels through the diode, filling its drift region with plasma;
+    pulse 2 turns the switch on into the conducting diode: the current
+    commutates at the switch's pace and the diode recovers - I_RM, t_rr,
+    Q_rr and the recovery energy in the Transient tab's title.  The device has two
+    terminals in the circuit: the anode on the switch node (a port: the core
+    solves the circuit's Norton equivalent with the device), the cathode on
+    the DC link (held at 400 V)."""
+    t=_tr_pin(1e-6)
+    t.update(run="transient",tran=dict(tgt="Anode",circ=dict(kind="net"),netlist=NL_DPT,t_end=8e-6,rtol=1e-3),
+             desc="Circuit: double-pulse test - the Si PiN (600 V, 10 mm², τ = 1 µs) as the freewheeling diode, "
+                  "400 V / 10 A, its reverse recovery under the switch's di/dt")
+    return t
+def T_nl_motor():
+    """Circuit: PWM into a DC motor with the PiN diode freewheeling.
+
+    A 48 V supply switched at 20 kHz, 50 % duty, into a DC motor's armature
+    (R_a 0.5 Ohm, L_a 200 uH, back-EMF 20 V); the simulated PiN diode
+    carries the motor current while the switch is open.  The motor current
+    ripples by (V_DC - E - R_a I) D / (f L_a) ~ 3 A around its mean
+    (D V_DC - (1 - D) V_F - E) / R_a ~ 7 A; the diode's reverse recovery
+    at every turn-on is part of the switch's loss.  The Transient tab plots
+    the circuit's node voltages and currents; its title gives the mean power
+    of every element over the last PWM period.  The netlist line M1 takes a
+    mechanical model instead of the constant EMF (k, J, B, load torque) -
+    Sweep page → Transient → Presets."""
+    t=_tr_pin(1e-6)
+    t.update(run="transient",tran=dict(tgt="Anode",circ=dict(kind="net"),netlist=NL_MOTOR,t_end=0.5e-3,rtol=1e-3),
+             desc="Circuit: PWM motor drive - 48 V, 20 kHz into R-L-EMF, the Si PiN as the freewheeling diode")
+    return t
 def T_tr_pin_switching():
     """Time domain: reverse recovery of a Si PiN diode - t_rr, Q_rr, I_RM.
 
@@ -3395,6 +3433,8 @@ TEMPLATES = {
     "Transient: Si PiN rectifier vs frequency":    T_tr_pin_rectifier,
     "Transient: Si PiN reverse recovery (t_rr)":   T_tr_pin_switching,
     "Transient: Si PiN half-wave rectifier with capacitor": T_tr_pin_smoothing,
+    "Circuit: double-pulse test, PiN as the DUT":  T_nl_dpt,
+    "Circuit: PWM motor drive, PiN freewheeling":  T_nl_motor,
     # ── short-channel effects grid (planar / FinFET / GAA x 3 gate lengths) ──
     **SCE_TEMPLATES,
     **BJT_TEMPLATES,
@@ -3455,7 +3495,8 @@ TEMPLATE_GROUPS = [
         "BJT effects: emitter current crowding","BJT effects: Early effect (output curve)",
         "Avalanche: Si p+n diode breakdown","Avalanche: NPN BV_CBO, BV_CES, BV_CEO"]),
     ("Time domain (transient)", ["Transient: Si PiN rectifier vs frequency",
-        "Transient: Si PiN reverse recovery (t_rr)", "Transient: Si PiN half-wave rectifier with capacitor"]),
+        "Transient: Si PiN reverse recovery (t_rr)", "Transient: Si PiN half-wave rectifier with capacitor",
+        "Circuit: double-pulse test, PiN as the DUT", "Circuit: PWM motor drive, PiN freewheeling"]),
 ]
 def template_groups():
     """[(category, [names])] covering every template exactly once."""
@@ -4288,7 +4329,8 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
 # rectification).
 TR_WAVES=[("sine","sine"),("square","square wave"),("pulse","pulse"),("step","step"),("triangle","triangle"),
           ("dc","constant"),("pwl","piecewise linear")]
-TR_CIRCUITS=[("RL","voltage source + series R, L"),("V","voltage source (no series R)"),("I","current source")]
+TR_CIRCUITS=[("RL","voltage source + series R, L"),("V","voltage source (no series R)"),("I","current source"),
+             ("net","circuit netlist (several terminals)")]
 TR_MAX_SNAPS=60            # states kept for the time slider / GIF
 _TR_DEBUG=bool(os.environ.get("SEMISIM_TRDEBUG"))
 _TR_PI=os.environ.get("SEMISIM_STEPCTL","pi").lower()!="elementary"   # the PI step controller (else the elementary rule)
@@ -4722,6 +4764,582 @@ def _geo_ratio(d,signs=None):
     if not shrinking: return 0.
     return min((d[-1]/d[0])**(1./(len(d)-1)),0.999)
 
+# ── circuits around the device: a netlist (modified nodal analysis) ──
+# The device is a multi-port: every circuit node that device contacts sit on
+# is one port (its contacts move together).  At every time level the circuit
+# - its L and C by the device's own BDF formula, diodes and switches
+# linearised - is reduced to its Norton equivalent at the ports, G V + I = S
+# (I into the device), which the core solves together with the device
+# (api3_tr_ports, Newton path); a port tied to ground through ideal voltage
+# sources only is held at that voltage instead.  Diodes are iterated outside
+# the core (each pass a device solve from the last one: a Newton iteration
+# on the diode voltages with the device eliminated exactly).
+NL_TYPES={"R":"resistor","C":"capacitor","L":"inductor","V":"voltage source","I":"current source","D":"diode",
+          "S":"switch","E":"voltage-controlled voltage source","F":"current-controlled current source","M":"DC motor"}
+NL_MAXPORTS=4
+_SI={"f":1e-15,"p":1e-12,"n":1e-9,"u":1e-6,"µ":1e-6,"m":1e-3,"k":1e3,"meg":1e6,"g":1e9,"t":1e12}
+api_trports = _opt("api3_tr_ports",I,I,IP,DP,DP,default=-1)              # np, masks, G (np x np), S: the circuit's Norton
+
+def nl_num(s):
+    """A SPICE number: 1.5, 2e-3, 10u, 4.7k, 1meg, 100nH (units after the suffix are ignored)."""
+    t=str(s).strip().lower().replace("µ","u")
+    m=re.match(r"^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(meg|[fpnumkgt])?[a-z]*$",t)
+    if not m: raise ValueError(f"not a number: {s!r}")
+    return float(m.group(1))*(_SI.get(m.group(2),1.) if m.group(2) else 1.)
+
+def nl_wave(spec):
+    """A source value: a number or 'dc X' (constant), pulse(v0 v1 td tr tf pw [per]), sin(vo va f [td]),
+    step(v0 v1 td [tr]), pwl(t1 v1 t2 v2 ...) - as a waveform dict (wave_value)."""
+    s=spec.strip(); low=s.lower()
+    m=re.match(r"^(pulse|sin|sine|step|pwl)\s*\((.*)\)\s*$",low)
+    if not m:
+        v=nl_num(low[2:].strip() if low.startswith("dc") else low)
+        return dict(kind="dc",v0=v,v1=v)
+    k=m.group(1); a=[nl_num(x) for x in re.split(r"[\s,]+",m.group(2).strip()) if x]
+    if k=="pulse":
+        if len(a)<6: raise ValueError("pulse(v0 v1 td tr tf pw [period])")
+        w=dict(kind="pulse",v0=a[0],v1=a[1],td=a[2],tr=a[3],tf=a[4],tw=a[5],f=(1./a[6] if len(a)>6 and a[6]>0 else 0.))
+        if w["tr"]<=0 or w["tf"]<=0: raise ValueError("pulse: rise and fall times must be > 0")
+        return w
+    if k in ("sin","sine"):
+        if len(a)<3: raise ValueError("sin(offset amplitude f [td])")
+        return dict(kind="sine",v0=a[0]-a[1],v1=a[0]+a[1],f=a[2],td=a[3] if len(a)>3 else 0.)
+    if k=="step":
+        if len(a)<3: raise ValueError("step(v0 v1 td [tr])")
+        return dict(kind="step",v0=a[0],v1=a[1],td=a[2],tr=a[3] if len(a)>3 else 0.)
+    if len(a)<4 or len(a)%2: raise ValueError("pwl(t1 v1 t2 v2 ...)")
+    pts=[[a[i],a[i+1]] for i in range(0,len(a),2)]
+    if any(pts[i+1][0]<=pts[i][0] for i in range(len(pts)-1)): raise ValueError("pwl: times must increase")
+    return dict(kind="pwl",v0=pts[0][1],v1=pts[-1][1],pts=pts)
+
+def _nl_kv(tok):
+    out={}; rest=[]
+    for t in tok:
+        if "=" in t: k,v=t.split("=",1); out[k.strip().lower()]=v.strip()
+        else: rest.append(t)
+    return out,rest
+
+def parse_netlist(text):
+    """The circuit of a SPICE-like text (one element per line, '*' or ';'
+    comments, '+' continues a line; node 0 is ground; values in SI units
+    with SPICE suffixes; all values for the whole die):
+      Rname a b value            Cname a b value [ic=V]      Lname a b value [ic=A]
+      Vname + - value|wave       Iname + - value|wave (A, from + through the source to -)
+      Dname anode cathode [is=1e-12 n=1 rs=0 cj=0 tt=0]
+      Sname a b ctrl=wave [ron=1m roff=1meg]   (closed while the wave is 1, open at 0)
+      Ename + - c+ c- gain       Fname + - Vname|Lname gain (gain x that branch's current, + through F to -)
+      Mname + - r=.. l=.. k=.. [e=..] [j=.. b=.. tl=.. w0=..]   a DC motor: armature R, L and back-EMF
+             (e: constant, else k x speed with J dw/dt = k i - b w - tl)
+      device Contact=node ...    where the simulated device's contacts sit
+    waves: pulse(v0 v1 td tr tf pw [period]), sin(offset ampl f [td]), step(v0 v1 td [tr]), pwl(t1 v1 ...).
+    Returns dict(elems, device, nodes, text)."""
+    lines=[]
+    for raw in str(text).splitlines():
+        ln=raw.split(";")[0].rstrip()
+        if not ln.strip() or ln.lstrip().startswith("*"): continue
+        if ln.lstrip().startswith("+") and lines: lines[-1]+=" "+ln.lstrip()[1:]; continue
+        lines.append(ln.strip())
+    elems=[]; device={}; names=set(); errs=[]
+    for no,ln in enumerate(lines,1):
+        # keep a wave's parentheses together
+        tok=re.findall(r"\w+\s*\([^)]*\)|[^\s]+=\w*\([^)]*\)|[^\s]+",ln)
+        try:
+            if tok[0].lower()=="device":
+                for t in tok[1:]:
+                    if "=" not in t: raise ValueError("device Contact=node ...")
+                    c,n=t.split("=",1); device[c.strip()]=n.strip()
+                continue
+            nm=tok[0]; ty=nm[0].upper()
+            if ty not in NL_TYPES: raise ValueError(f"unknown element {nm} (R C L V I D S E F M)")
+            if nm.lower() in names: raise ValueError(f"{nm} twice")
+            names.add(nm.lower())
+            kv,rest=_nl_kv(tok[1:])
+            e=dict(type=ty,name=nm)
+            if ty in "RCL":
+                if len(rest)<3: raise ValueError(f"{nm}: {ty} a b value")
+                e.update(n=rest[:2],value=nl_num(rest[2]))
+                if e["value"]<=0: raise ValueError(f"{nm}: the value must be > 0")
+                if "ic" in kv: e["ic"]=nl_num(kv["ic"])
+            elif ty in "VI":
+                if len(rest)<3: raise ValueError(f"{nm}: {ty} + - value")
+                e.update(n=rest[:2],wave=nl_wave(" ".join(rest[2:])))
+            elif ty=="D":
+                if len(rest)<2: raise ValueError(f"{nm}: D anode cathode [is= n= rs= cj= tt=]")
+                e.update(n=rest[:2],Is=nl_num(kv.get("is","1e-12")),N=nl_num(kv.get("n","1")),Rs=nl_num(kv.get("rs","0")),
+                         Cj=nl_num(kv.get("cj","0")),tt=nl_num(kv.get("tt","0")))
+                if e["Is"]<=0 or e["N"]<=0: raise ValueError(f"{nm}: is and n must be > 0")
+            elif ty=="S":
+                if len(rest)<2 or "ctrl" not in kv: raise ValueError(f"{nm}: S a b ctrl=wave [ron= roff=]")
+                e.update(n=rest[:2],ctrl=nl_wave(kv["ctrl"]),Ron=nl_num(kv.get("ron","1m")),Roff=nl_num(kv.get("roff","1meg")))
+                if not 0<e["Ron"]<e["Roff"]: raise ValueError(f"{nm}: 0 < ron < roff")
+            elif ty=="E":
+                if len(rest)<5: raise ValueError(f"{nm}: E + - c+ c- gain")
+                e.update(n=rest[:2],nc=rest[2:4],gain=nl_num(rest[4]))
+            elif ty=="F":
+                if len(rest)<4: raise ValueError(f"{nm}: F + - Vname gain")
+                e.update(n=rest[:2],ctrl=rest[2],gain=nl_num(rest[3]))
+            elif ty=="M":
+                if len(rest)<2: raise ValueError(f"{nm}: M + - r= l= k= [e=] [j= b= tl= w0=]")
+                p={k:nl_num(v) for k,v in kv.items()}
+                for q in ("r","l"):
+                    if not p.get(q,0.)>0: raise ValueError(f"{nm}: {q}= must be > 0")
+                if "e" not in p and not (p.get("k",0.)>0 and p.get("j",0.)>0):
+                    raise ValueError(f"{nm}: give e= (constant back-EMF) or k= and j= (the mechanical model)")
+                e.update(n=rest[:2],**p)
+            elems.append(e)
+        except (ValueError,IndexError) as ex:
+            errs.append(f"line {no}: {ex}")
+    if errs: raise ValueError("; ".join(errs))
+    # motors -> their parts
+    out=[]
+    for e in elems:
+        if e["type"]!="M": out.append(e); continue
+        a,b=e["n"]; nm=e["name"]; i1,i2=f"{nm}.1",f"{nm}.2"
+        out+= [dict(type="R",name=f"{nm}.R",n=[a,i1],value=e["r"]),
+               dict(type="L",name=f"{nm}.L",n=[i1,i2],value=e["l"],**({"ic":e["i0"]} if "i0" in e else {}))]
+        if "e" in e: out.append(dict(type="V",name=f"{nm}.E",n=[i2,b],wave=dict(kind="dc",v0=e["e"],v1=e["e"])))
+        else:
+            w=f"{nm}.w"
+            out+=[dict(type="E",name=f"{nm}.E",n=[i2,b],nc=[w,"0"],gain=e["k"]),
+                  dict(type="C",name=f"{nm}.J",n=[w,"0"],value=e["j"],**({"ic":e["w0"]} if "w0" in e else {})),
+                  dict(type="F",name=f"{nm}.T",n=["0",w],ctrl=f"{nm}.L",gain=e["k"])]
+            if e.get("b",0.)>0: out.append(dict(type="R",name=f"{nm}.B",n=[w,"0"],value=1./e["b"]))
+            if e.get("tl",0.): out.append(dict(type="I",name=f"{nm}.TL",n=[w,"0"],wave=dict(kind="dc",v0=e["tl"],v1=e["tl"])))
+    elems=out
+    br={e["name"].lower() for e in elems if e["type"] in "VLE"}
+    for e in elems:
+        if e["type"]=="F" and e["ctrl"].lower() not in br:
+            raise ValueError(f"{e['name']}: {e['ctrl']} is not a V, L or E element (its current is the control)")
+    nodes=[]
+    for e in elems:
+        for n in e["n"]+e.get("nc",[]):
+            if n!="0" and n not in nodes: nodes.append(n)
+    for c,n in device.items():
+        if n!="0" and n not in nodes: nodes.append(n)
+    if not device: raise ValueError("no 'device Contact=node' line")
+    return dict(elems=elems,device=device,nodes=nodes,text=str(text))
+
+def _nl_held(net,t):
+    """Nodes whose voltage the ideal voltage sources fix (tied to ground
+    through V elements only): {node: value at t}."""
+    held={"0":0.}; vs=[e for e in net["elems"] if e["type"]=="V"]; grow=True
+    while grow:
+        grow=False
+        for e in vs:
+            a,b=e["n"]; v=wave_value(e["wave"],t)
+            if b in held and a not in held: held[a]=held[b]+v; grow=True
+            elif a in held and b not in held: held[b]=held[a]-v; grow=True
+    return held
+
+class _NL:
+    """The circuit's equations at one time level (MNA, die units)."""
+    def __init__(s,net):
+        s.net=net; s.nodes=net["nodes"]; s.ni={n:i for i,n in enumerate(s.nodes)}
+        s.br=[e for e in net["elems"] if e["type"] in "VLE"]; s.bi={e["name"].lower():len(s.nodes)+i for i,e in enumerate(s.br)}
+        s.n=len(s.nodes)+len(s.br)
+        s.react=[e for e in net["elems"] if e["type"] in "CLD"]   # states with history: v_C, i_L, q_D
+    def idx(s,node): return None if node=="0" else s.ni[node]
+    def stamp(s,t,h,a,hist,x,hold=False):
+        """A x = b at time t (step h, BDF a = (a0, a1, a2); hist[name] = (x_n, x_n-1) of the
+        element's state), the diodes linearised at x.  hold: the C and L with an ic are
+        held at it (the start of a run from initial conditions)."""
+        A=np.zeros((s.n,s.n)); b=np.zeros(s.n); I=s.idx
+        def G(p,q,g):
+            ip,iq=I(p),I(q)
+            if ip is not None: A[ip,ip]+=g
+            if iq is not None: A[iq,iq]+=g
+            if ip is not None and iq is not None: A[ip,iq]-=g; A[iq,ip]-=g
+        def J(p,q,cur):                                 # current cur leaving p (into q)
+            ip,iq=I(p),I(q)
+            if ip is not None: b[ip]-=cur
+            if iq is not None: b[iq]+=cur
+        def V(p,q): return (x[I(p)] if I(p) is not None else 0.)-(x[I(q)] if I(q) is not None else 0.)
+        a0,a1,a2=a
+        for e in s.net["elems"]:
+            ty=e["type"]; p,q=e["n"][0],e["n"][1]
+            if ty=="R": G(p,q,1./e["value"])
+            elif ty=="S":
+                u=min(max(wave_value(e["ctrl"],t),0.),1.)
+                G(p,q,1./math.exp(math.log(e["Roff"])+u*(math.log(e["Ron"])-math.log(e["Roff"]))))
+            elif ty=="C":
+                if hold and "ic" in e:                      # held at its ic (a stiff Norton source)
+                    G(p,q,1e9); J(p,q,-1e9*e["ic"]); continue
+                xn,xm=hist[e["name"]]; g=e["value"]*a0/h; G(p,q,g); J(p,q,e["value"]*(a1*xn+a2*xm)/h)
+            elif ty in "VLE":
+                k=s.bi[e["name"].lower()]; ip,iq=I(p),I(q)
+                if ip is not None: A[ip,k]+=1.; A[k,ip]+=1.
+                if iq is not None: A[iq,k]-=1.; A[k,iq]-=1.
+                if ty=="V": b[k]=wave_value(e["wave"],t)
+                elif ty=="E":
+                    c1,c2=I(e["nc"][0]),I(e["nc"][1])
+                    if c1 is not None: A[k,c1]-=e["gain"]
+                    if c2 is not None: A[k,c2]+=e["gain"]
+                else:                                       # L: v - L (a0 i + a1 i_n + a2 i_n-1)/h = 0
+                    if hold and "ic" in e:                  # its current held: v free, i = ic
+                        A[k,:]=0.; A[k,k]=1.; b[k]=e["ic"]; continue
+                    xn,xm=hist[e["name"]]; A[k,k]-=e["value"]*a0/h; b[k]=e["value"]*(a1*xn+a2*xm)/h
+            elif ty=="I": J(p,q,wave_value(e["wave"],t))
+            elif ty=="F":
+                kc=s.bi[e["ctrl"].lower()]; ip,iq=I(p),I(q)
+                if ip is not None: A[ip,kc]+=e["gain"]
+                if iq is not None: A[iq,kc]-=e["gain"]
+            elif ty=="D":
+                vd,gd,idc,cq,qd=s.diode(e,V(p,q))
+                G(p,q,1e-12)
+                qn,qm=hist[e["name"]]
+                g=gd+a0*cq/h; G(p,q,g); J(p,q,idc-gd*vd+(a0*(qd-cq*vd)+a1*qn+a2*qm)/h)
+        return A,b
+    @staticmethod
+    def diode(e,v):
+        """Linearisation of a diode at v: (v, dI/dv, I, dQ/dv, Q) - Shockley with
+        emission coefficient N, diffusion charge tt I and junction capacitance Cj."""
+        vt=e["N"]*0.025852; vc=vt*math.log(vt/(math.sqrt(2.)*e["Is"]))
+        x=min(v/vt,80.); ex=math.exp(x)
+        if v/vt>80.: idc=e["Is"]*(ex*(1.+v/vt-80.)-1.); gd=e["Is"]*ex/vt
+        else: idc=e["Is"]*(ex-1.); gd=e["Is"]*ex/vt
+        return v,gd,idc,e["tt"]*gd+e["Cj"],e["tt"]*idc+e["Cj"]*v
+    def states(s,x):
+        """The present value of every reactive state: v_C, i_L, q_D."""
+        out={}
+        for e in s.react:
+            p,q=e["n"]
+            v=(x[s.idx(p)] if s.idx(p) is not None else 0.)-(x[s.idx(q)] if s.idx(q) is not None else 0.)
+            if e["type"]=="C": out[e["name"]]=v
+            elif e["type"]=="L": out[e["name"]]=x[s.bi[e["name"].lower()]]
+            else: out[e["name"]]=s.diode(e,v)[4]
+        return out
+
+def _nl_limit(vnew,vold,e):
+    """SPICE's pn-junction limiting of a diode's voltage update."""
+    vt=e["N"]*0.025852; vc=vt*math.log(vt/(math.sqrt(2.)*e["Is"]))
+    if vnew>vc and abs(vnew-vold)>2*vt:
+        if vold>0:
+            arg=1+(vnew-vold)/vt
+            vnew=vold+vt*math.log(arg) if arg>0 else vc
+        else: vnew=vt*math.log(vnew/vt) if vnew>0 else vnew
+    return vnew
+
+NL_DPT="""* Double-pulse test: the diode under test freewheels the load current.
+* Pulse 1 builds ~10 A in L_load (di/dt = V / L), the switch opens and the
+* current freewheels through the diode; pulse 2 turns the switch on into the
+* conducting diode: its reverse recovery (I_RM, Q_rr, t_rr, E_rec).  The
+* switch's resistance moves logarithmically over its 1 us ramps - that sets
+* di/dt, as a gate resistor sets an IGBT's.
+Vdc   dc 0   400
+Lload dc sw  100u
+Ls    sw s1  100n        ; the commutation loop's stray inductance
+S1    s1 0   ctrl=pwl(0 0 0.1u 0 1.1u 1 2.6u 1 3.6u 0 5u 0 6u 1 6.5u 1 7.5u 0) ron=10m roff=10meg
+Rs    sw sn  10          ; an RC snubber across the diode damps the ringing after the recovery
+Cs    sn dc  4.7n
+device Anode=sw Cathode=dc
+"""
+NL_MOTOR="""* PWM into a DC motor (armature R, L and back-EMF) - the diode
+* freewheels the motor current while the switch is open
+Vdc dc 0  48
+S1  dc m  ctrl=pulse(0 1 0 0.5u 0.5u 24.5u 50u) ron=10m roff=10meg   ; 20 kHz, 50 %
+M1  m  0  r=0.5 l=200u e=20 i0=7.1      ; e: constant back-EMF (V); i0: the start current (A)
+* with the mechanical model instead: k=0.1 j=1e-4 b=1e-4 tl=0.5 w0=200 (k: V s/rad = N m/A)
+device Anode=0 Cathode=m
+"""
+NL_PRESETS=[("Double-pulse test (the device as the freewheeling diode)",NL_DPT),
+            ("PWM into a DC motor (the device freewheeling)",NL_MOTOR),
+            ("DC motor with its speed (mechanical model)",NL_MOTOR.replace("e=20 i0=7.1      ; e: constant back-EMF (V); i0: the start current (A)",
+                "k=0.1 j=2e-6 b=1e-5 tl=0.5 w0=150 i0=5  ; speed from J dw/dt = k i - b w - tl").replace(
+                "* with the mechanical model instead: k=0.1 j=1e-4 b=1e-4 tl=0.5 w0=200 (k: V s/rad = N m/A)\n","")),
+            ("Series R and L to a source (as 'voltage source + series R, L')","""* the built-in circuit as a netlist
+V1 in 0 step(20 -300 0.2u 3.2u)
+R1 in a 1.9
+device Anode=a
+"""),
+            ("Half-wave rectifier with an RC load","""* half-wave rectifier: the diode charges C, R_L draws from it
+V1 in 0 sin(0 100 100k)
+R1 in a 10
+CL k 0 2u
+RL k 0 100
+device Anode=a Cathode=k
+""")]
+
+def nl_period(net):
+    """The longest period among the netlist's periodic sources and switches (None: none)."""
+    Ts=[wave_period(w) for e in net["elems"] for w in ([e["wave"]] if "wave" in e else [])+([e["ctrl"]] if e["type"]=="S" else [])]
+    Ts=[x for x in Ts if x]
+    return max(Ts) if Ts else None
+
+def nl_metrics(R,net):
+    """A netlist run's circuit numbers: the energy absorbed by every element
+    and by the device over the run (E_<name>, J; negative = delivered) and,
+    with a periodic source, over the last period: mean power (P_<name>),
+    every inductor's mean current and ripple (Imean_<L>, ripple_<L>);
+    the energy check sum(E) / sum|E| (Tellegen: 0 up to the integration)."""
+    t=np.asarray(R["t"],float); out={}
+    if len(t)<2: return out
+    trap=getattr(np,"trapezoid",None) or np.trapz
+    E={k:float(trap(np.asarray(p,float),t)) for k,p in (R.get("power") or {}).items()}
+    for k,v in E.items(): out["E_"+k]=v
+    tot=sum(abs(v) for v in E.values())
+    if tot>0: out["Ebal"]=sum(E.values())/tot
+    T=R.get("T")
+    if T and t[-1]-t[0]>=T*(1-1e-9):
+        t0=t[-1]-T; mk=t>=t0-1e-15; tt=np.concatenate([[t0],t[mk]])
+        for k,p in (R.get("power") or {}).items(): out["P_"+k]=float(trap(np.interp(tt,t,np.asarray(p,float)),tt))/T
+        for e in net["elems"]:
+            if e["type"]=="L" and e["name"] in (R.get("branches") or {}):
+                i=np.interp(tt,t,np.asarray(R["branches"][e["name"]],float))
+                out["Imean_"+e["name"]]=float(trap(i,tt))/T; out["ripple_"+e["name"]]=float(i.max()-i.min())
+    return out
+
+def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,nsnap=TR_MAX_SNAPS,
+                vapp=None,max_steps=1000000,uic=None,order=2):
+    """Time-domain run of the device in the circuit net (parse_netlist), die
+    values; m simulated cells make the die (the device's currents x m).
+    Starts from the circuit's operating point at t = 0 (uic, default: when
+    any C or L has an ic - those start at their ic).  Returns the
+    run_transient dict (device contacts: V, I x m, ...) plus nodes {node:
+    V(t)}, branches {element: I(t)} (V, L, E: their branch current; C, R,
+    S, D, I: the current from their + to their - node), power {element:
+    p(t)} (absorbed), ports and stats."""
+    if not api_trnewton(): raise ValueError("a circuit netlist needs the coupled Newton (this mesh is too large for it)")
+    nc=len(cons); groups=con_groups(cons)
+    vapp=list(vapp) if vapp is not None else [c.V for c in cons]
+    dev={}; gname={}
+    for cname,node in net["device"].items():
+        idx=group_of(cons,cname)
+        if not idx: raise ValueError(f"the device has no terminal {cname!r} (it has {', '.join(k for k,_ in groups)})")
+        for i in idx: dev[i]=node; gname[i]=cname
+    S=_NL(net); m=float(m) if m and m>0 else 1.
+    if (S.n if S.nodes else 0)==0 and not dev: raise ValueError("an empty circuit")
+    kk_type={e["name"]:e["type"] for e in S.react}
+    if uic is None: uic=any("ic" in e for e in net["elems"])
+    T0={e["name"]:0. for e in S.react}
+    hist={k:(v,v) for k,v in T0.items()}
+    def ports_at(t):
+        held=_nl_held(net,t)
+        pn=[]
+        for c,node in sorted(dev.items()):
+            if node not in held and node not in pn: pn.append(node)
+        if len(pn)>NL_MAXPORTS: raise ValueError(f"at most {NL_MAXPORTS} circuit nodes may carry device contacts (not counting held ones)")
+        return held,pn
+    held,pnodes=ports_at(0.)
+    pmask=[sum(1<<c for c,nd in dev.items() if nd==n) for n in pnodes]
+    pidx=[S.idx(n) for n in pnodes]
+    rest=[i for i in range(S.n) if i not in pidx]
+    out=(D*8)(); diodes=[e for e in net["elems"] if e["type"]=="D"]
+    stats=dict(steps=0,rejected=0,failed=0,its=0,newton=True,settle_steps=0,t0=time.time(),passes=0)
+    corners=set()
+    for e in net["elems"]:
+        for w in ([e["wave"]] if "wave" in e else [])+([e["ctrl"]] if e["type"]=="S" else []):
+            corners.update(wave_breaks(w,t_end))
+    bps=sorted(corners)+[t_end]
+    Ts=[wave_period(e.get("wave") or e.get("ctrl") or {}) for e in net["elems"] if e["type"] in "VIS"]
+    Ts=[x for x in Ts if x]
+    if dt_max is None: dt_max=min(min(Ts)/40. if Ts else t_end/200.,t_end/200.)
+    VS=[max([1.]+[abs(v) for v in vapp]+[abs(float(e["wave"].get(k,0.))) for e in net["elems"] if e["type"]=="V" for k in ("v0","v1")])]
+    xs=[np.zeros(S.n)]                                     # the circuit's unknowns at the last solve
+    def level(t,h,a,ordr,guess,hold=False):
+        """One time level: the circuit's Norton at the ports, the device with it,
+        the circuit's own unknowns; diodes iterated.  Returns (ok, out, x)."""
+        held,pn=ports_at(t)
+        if pn!=pnodes: raise ValueError("a port became held (or the other way) during the run - not supported")
+        for c in range(nc):
+            if c in dev:
+                if dev[c] in held: api_setV(c,held[dev[c]])
+            else: api_setV(c,vapp[c])
+        x=xs[0].copy(); o=None
+        for it in range(25):
+            A,b=S.stamp(t,h,a,hist,x,hold=hold)
+            # Norton at the ports: (A_pp - A_pr A_rr^-1 A_rp) V_p + I = b_p - A_pr A_rr^-1 b_r
+            if pidx:
+                Arr=A[np.ix_(rest,rest)]; Arp=A[np.ix_(rest,pidx)]; Apr=A[np.ix_(pidx,rest)]; App=A[np.ix_(pidx,pidx)]
+                try: Z=np.linalg.solve(Arr,np.column_stack([Arp,b[rest]])) if rest else np.zeros((0,len(pidx)+1))
+                except np.linalg.LinAlgError: raise ValueError("the circuit is singular (a loop of voltage sources and inductors, or a floating node)")
+                Gn=App-(Apr@Z[:,:len(pidx)] if rest else 0.); Sn=b[pidx]-(Apr@Z[:,-1] if rest else 0.)
+                pmk=(ctypes.c_int*len(pidx))(*pmask); Gb=(D*(len(pidx)**2))(*(Gn/m).ravel()); Sb=(D*len(pidx))(*(Sn/m))
+                api_trports(len(pidx),pmk,Gb,Sb)
+                ok=api_trstep2(h,ordr,guess if it==0 else 1,VS[0],0,4,0.,0.,0.,out); o=list(out)
+                if not ok: return False,o,x
+            else:
+                ok=api_trstep2(h,ordr,guess if it==0 else 1,VS[0],0,0,0.,0.,0.,out); o=list(out)
+                if not ok: return False,o,x
+            # the whole circuit with the device's currents (into its contacts) as loads
+            bi_=b.copy()
+            for c,nd in dev.items():
+                if S.idx(nd) is not None: bi_[S.idx(nd)]-=m*api_conI(c)
+            try: xn=np.linalg.solve(A,bi_)
+            except np.linalg.LinAlgError: raise ValueError("the circuit is singular (a loop of voltage sources and inductors, or a floating node)")
+            stats["passes"]+=1
+            if not diodes: return True,o,xn
+            # the diodes' voltages: limited update; converged when they settle
+            dmax=0.
+            for e in diodes:
+                p,q=e["n"]
+                vo=(x[S.idx(p)] if S.idx(p) is not None else 0.)-(x[S.idx(q)] if S.idx(q) is not None else 0.)
+                vn=(xn[S.idx(p)] if S.idx(p) is not None else 0.)-(xn[S.idx(q)] if S.idx(q) is not None else 0.)
+                vl=_nl_limit(vn,vo,e)
+                dmax=max(dmax,abs(vl-vo)/(e["N"]*0.025852))
+                if vl!=vn:                                  # (limited: move the anode side only)
+                    ip=S.idx(p)
+                    if ip is not None: xn[ip]-=vn-vl
+                    elif S.idx(q) is not None: xn[S.idx(q)]+=vn-vl
+            x=xn
+            if dmax<1e-6: return True,o,x
+        return False,o,x
+    # ---- the operating point at t = 0: a pseudo-transient with the sources held (doubling steps)
+    api_trend()
+    if not api_trbegin():
+        api_resolve()
+        if not api_trbegin(): raise RuntimeError("the transient cannot start: the DC solution at t = 0 did not converge")
+    h=1e-12; old=None; calm=0; tt=0.; nh=1; okset=False
+    for k in range(400):
+        if job is not None and job.stop: break
+        ok,o,x=level(0.,h,(1.,-1.,0.),1,0,hold=uic)
+        if not ok and _TR_DEBUG: print(f"  settle h={h:.2e} failed",file=sys.stderr)
+        if not ok:
+            api_trback(); h*=0.25
+            if h<1e-18: break
+            continue
+        tt+=h; api_tracc(tt); stats["settle_steps"]+=1; xs[0]=x
+        st=S.states(x); hist={kk:(v,v) for kk,v in st.items()}
+        if uic:                                             # (the ic states held through the settling)
+            for e in S.react:
+                if "ic" in e: hist[e["name"]]=(e["ic"],e["ic"])
+        # calm: node voltages to 1e-7, currents (branches, device) to 1e-7 or the device's resolution
+        sig=np.concatenate([x,[m*api_conI(c) for c in range(nc)]])
+        ifl=m*max([api_conF(c) for c in range(nc)]+[0.])*10.
+        tol_=np.array([1e-7*max(abs(v),1.) for v in x[:len(S.nodes)]]+[1e-7*abs(v)+ifl for v in sig[len(S.nodes):]])
+        if _TR_DEBUG: print(f"  settle h={h:.2e} ok x={np.array2string(x,precision=4)} calm={calm}",file=sys.stderr)
+        if old is not None and np.all(np.abs(sig-old)<=np.maximum(tol_,1e-30)):
+            calm+=1
+            if calm>=3 and h>=1e-3: okset=True; break
+        else: calm=0
+        old=sig; h=min(h*(2. if k>3 else 1.5),1e3)
+    stats["settled"]=okset
+    if uic:                                                 # the start: the ic values
+        for e in S.react:
+            if "ic" in e:
+                hist[e["name"]]=(e["ic"],e["ic"])
+                if e["type"]=="L": xs[0][S.bi[e["name"].lower()]]=e["ic"]
+    api_trbegin()
+    # ---- records
+    rec=dict(t=[],Vs=[],V=[],I=[],Ic=[],Q=[],Qn=[],Qp=[],Vo=[],its=[],err=[],order=[])
+    nodes={n:[] for n in S.nodes}; branches={e["name"]:[] for e in net["elems"]}; snaps=[]
+    snap_t=list(np.linspace(0.,t_end,max(2,int(nsnap)))) if nsnap else []
+    def elem_currents(x,t,h,a,first=False):
+        out={}; V=lambda p,q:(x[S.idx(p)] if S.idx(p) is not None else 0.)-(x[S.idx(q)] if S.idx(q) is not None else 0.)
+        a0,a1,a2=a
+        for e in net["elems"]:
+            ty=e["type"]; p,q=e["n"][0],e["n"][1]; v=V(p,q)
+            if ty in "VLE": out[e["name"]]=x[S.bi[e["name"].lower()]]
+            elif ty=="R": out[e["name"]]=v/e["value"]
+            elif ty=="S":
+                u=min(max(wave_value(e["ctrl"],t),0.),1.)
+                out[e["name"]]=v/math.exp(math.log(e["Roff"])+u*(math.log(e["Ron"])-math.log(e["Roff"])))
+            elif ty=="I": out[e["name"]]=wave_value(e["wave"],t)
+            elif ty=="F": out[e["name"]]=e["gain"]*x[S.bi[e["ctrl"].lower()]]
+            elif ty=="C":
+                xn,xm=hist[e["name"]]; out[e["name"]]=0. if first else e["value"]*(a0*v+a1*xn+a2*xm)/h
+            elif ty=="D":
+                _,_,idc,_,qd=S.diode(e,v); qn,qm=hist[e["name"]]
+                out[e["name"]]=idc+1e-12*v+(0. if first else (a0*qd+a1*qn+a2*qm)/h)
+        return out
+    def record(t,o,x,a,h,first=False):
+        Qb=(D*nc)(); Icb=(D*nc)(); Idb=(D*nc)(); api_trget(Qb,Icb,Idb)
+        Qn,Qp=carrier_charge()
+        V=[float(api_Vsol(c)) for c in range(nc)]
+        r=dict(t=t,Vs=0.,V=V,I=[api_conI(c) for c in range(nc)],Ic=list(Icb),Q=list(Qb),           # (per cell, as
+               Qn=Qn,Qp=Qp,Vo=0.,its=int(o[3]) if o else 0,err=float(o[0]) if o else -1.,order=int(o[4]) if o else 0)  # run_transient)
+        for kk in rec: rec[kk].append(r[kk])
+        for n in S.nodes: nodes[n].append(float(x[S.idx(n)]))
+        ic=elem_currents(x,t,h,a,first)
+        for kk,v in ic.items(): branches[kk].append(float(v))
+        while snap_t and t>=snap_t[0]-1e-15*max(t_end,1e-30):
+            stt=get_state()
+            if stt is not None: snaps.append((float(t),[np.asarray(q,np.float64) for q in stt]))
+            snap_t.pop(0)
+        if on_step: on_step(len(rec["t"])-1,r)
+    record(0.,None,xs[0],(1.,-1.,0.),1.,first=True)
+    # ---- the run
+    t=0.; nh=1; bi=0; restart=True; h=None; hp=None; e_prev=None; cut=False; was_cut=False
+    sh_hp=[None]; sh_h2={}; sh_sc={}; tmax={}; Isc=[0.]      # (the circuit's error estimate: older levels, scales)
+    dtmin=1e-9*t_end
+    while t<t_end*(1-1e-12) and stats["steps"]<max_steps:
+        if job is not None and job.stop: break
+        while bi<len(bps) and bps[bi]<=t*(1+1e-12)+1e-300: bi+=1
+        tb=bps[bi] if bi<len(bps) else t_end
+        if restart:
+            api_trrest(); nh=1; e_prev=None
+            hr=(tb-t)/50.; h=hr if h is None else min(h,hr)
+        h=min(h,dt_max,tb-t)
+        if tb-t-h<0.2*h: h=tb-t if (not cut or tb-t<=h*(1+1e-9)) else 0.5*(tb-t)
+        ordr=2 if (order>=2 and nh>=3) else 1
+        if ordr==2: w=h/hp; a=((1+2*w)/(1+w),-(1+w),w*w/(1+w))
+        else: a=(1.,-1.,0.)
+        # a step that ends on a corner sees the sources just before it
+        tsrc=t+h-1e-9*h if abs(t+h-tb)<=1e-12*max(t_end,1e-30) else t+h
+        ok,o,x=level(tsrc,h,a,ordr,0)
+        if not ok:
+            api_trback(); stats["failed"]+=1; h*=0.25; cut=True
+            if h<dtmin: break
+            continue
+        p_=int(o[4]) if o[4] else 1
+        e=max(o[0],o[1],0.1*o[2])/rtol if o[0]>=0 else None
+        # the circuit's own states: the same local error estimate (predictor - corrector)
+        if nh>=(3 if ordr==2 else 2) and S.react:
+            st=S.states(x); h0=hp
+            K=h/(2.*h+h0) if ordr==1 else None
+            if ordr==2:
+                h1=sh_hp[0] if sh_hp[0] else h0
+                Kc=h*h*(h+h0)/(6.*a[0]); Kp=h*(h+h0)*(h+h0+h1)/6.; K=Kc/(Kc+Kp)
+            ec=0.
+            for kk,v in st.items():
+                xn,xm=hist[kk]; x2=sh_h2.get(kk,xm)
+                if ordr==1: pred=xn+(xn-xm)*h/h0
+                else:                                       # quadratic through the last three levels
+                    ts=(0.,-h0,-h0-sh_hp[0]); ys=(xn,xm,x2)
+                    pred=sum(ys[i]*np.prod([(h-ts[j])/(ts[i]-ts[j]) for j in range(3) if j!=i]) for i in range(3))
+                ty_=kk_type[kk]
+                fl={"C":1e-4*VS[0],"L":1e-4*max(Isc[0],1e-6)}.get(ty_,1e-3*tmax.get(ty_,0.))   # (absolute floors)
+                sc=max(sh_sc.get(kk,0.),abs(v),1e-3*tmax.get(ty_,0.),fl,1e-30)
+                ec=max(ec,K*abs(v-pred)/sc)
+            e=max(e or 0.,ec/rtol)
+        if e is not None and e>1.:
+            api_trback(); stats["rejected"]+=1; cut=True
+            h*=max(0.2,0.9*e**(-1./(p_+1)))
+            if h<dtmin: break
+            continue
+        t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); was_cut=cut; cut=False
+        xs[0]=x
+        st=S.states(x)
+        record(t,o,x,a,h)
+        for kk,v in st.items():
+            sh_h2[kk]=hist[kk][1]; hist[kk]=(v,hist[kk][0]); sh_sc[kk]=max(sh_sc.get(kk,0.),abs(v))
+            tmax[kk_type[kk]]=max(tmax.get(kk_type[kk],0.),abs(v))
+        sh_hp[0]=hp; hp=h
+        Isc[0]=max([Isc[0]]+[m*abs(v) for v in rec["I"][-1]]+
+                   [abs(x[S.bi[e["name"].lower()]]) for e in S.br])
+        VS[0]=max(VS[0],max(abs(v) for v in rec["V"][-1]))
+        on_bp=bi<len(bps) and abs(t-bps[bi])<=1e-12*max(t_end,1e-30)
+        restart=on_bp
+        if job is not None: job.k=stats["steps"]; job.ev=int(o[3]); job.frac=t/t_end
+        if e is None: h*=1.5; e_prev=None
+        else:
+            k_=p_+1.; e_=max(e,1e-10)
+            fac=0.9*e_**(-1./k_) if (e_prev is None or not _TR_PI) else 0.9*e_**(-0.3/k_)*(e_prev/e_)**(0.4/k_)
+            fac=min(2.,max(0.5,fac))
+            if was_cut and _TR_PI: fac=min(fac,1.)
+            h*=fac; e_prev=e_
+    api_trend(); api_trports(0,None,None,None)
+    R={k:np.array(v,dtype=float) for k,v in rec.items()}
+    R["snaps"]=snaps; R["nodes"]={k:np.array(v) for k,v in nodes.items()}
+    R["branches"]={k:np.array(v) for k,v in branches.items()}
+    # absorbed power of every element (v x i from + to -) and of the device
+    Vn=lambda n: R["nodes"][n] if n!="0" else np.zeros(len(R["t"]))
+    R["power"]={e["name"]:(Vn(e["n"][0])-Vn(e["n"][1]))*R["branches"][e["name"]] for e in net["elems"]}
+    R["power"]["device"]=m*np.sum(R["V"]*R["I"],axis=1)
+    R["ports"]=dict(nodes=pnodes,masks=pmask,dev=dict(net["device"]))
+    stats["dt"]=time.time()-stats["t0"]; stats["t_end"]=t; stats["done"]=bool(t>=t_end*(1-1e-9))
+    R["stats"]=stats; R["m"]=m
+    return R
+
 # ── numbers of a transient (GUI-independent) ──
 def tr_recovery(t,I,t_sw=None,frac=0.1):
     """Reverse recovery of a diode current I(t) (A, positive = forward) after
@@ -4793,7 +5411,7 @@ def tr_rectifier(t,I,T,periods=1):
 
 TR_DEFAULT=dict(tgt=None,wave=dict(kind="sine",v0=-10.,v1=10.,f=1e5,duty=0.5,tr=0.,tf=0.,td=0.,tw=0.,pts=[]),
                 circ=dict(kind="RL",R=1.,L=0.,C=0.,Rp=0.),periods=3.,t_end=0.,rtol=1e-3,dtmax=0.,
-                steady=dict(on=False,tol=1e-3,max=100,out=1,acc=True))
+                steady=dict(on=False,tol=1e-3,max=100,out=1,acc=True),netlist="")
 
 def tr_settings(d=None):
     """A complete transient settings dict (device file 'transient' block):
@@ -4838,6 +5456,16 @@ def tr_end_time(s):
     """The run's end time (s): t_end, else `periods` periods of the source, else 3 x the delay + rise + width.
     Stabilized cycles: the longest the run can take (the delay + max + out periods)."""
     st=tr_steady(s)
+    if (s.get("circ") or {}).get("kind")=="net":
+        te=float(s.get("t_end",0.) or 0.)
+        if te>0: return te
+        try: net=parse_netlist(s.get("netlist") or "")
+        except ValueError: return 1e-6
+        Ts=[nl_period(net)] if nl_period(net) else []
+        if Ts: return max(float(s.get("periods",3.) or 3.),0.05)*Ts[0]
+        cs=[x for e in net["elems"] for w in ([e["wave"]] if "wave" in e else [])+([e["ctrl"]] if e["type"]=="S" else [])
+            for x in wave_breaks(w,1e3)]
+        return 1.5*max(cs) if cs else 1e-6
     if st:
         return float(s["wave"].get("td",0.) or 0.)+(int(st.get("max",100) or 100)+int(st.get("out",1) or 1))*wave_period(s["wave"])
     te=float(s.get("t_end",0.) or 0.)
@@ -4851,6 +5479,16 @@ def tr_end_time(s):
 def tr_check(s,groups):
     """Problems of a transient settings dict (a list of text; empty = runnable)."""
     out=[]; w=s.get("wave") or {}; k=w.get("kind")
+    if (s.get("circ") or {}).get("kind")=="net":
+        if s.get("tgt") not in [g for g,_ in groups]: out.append("choose the terminal to plot")
+        try:
+            net=parse_netlist(s.get("netlist") or "")
+            bad=[c for c in net["device"] if c not in [g for g,_ in groups]]
+            if bad: out.append(f"the netlist's device line names {', '.join(bad)} - the device has {', '.join(g for g,_ in groups)}")
+        except ValueError as e: out.append(f"netlist: {e}")
+        if (s.get("steady") or {}).get("on"): out.append("stabilized cycles do not work with a netlist yet - give the end time")
+        if not 1e-6<=float(s.get("rtol",1e-3))<=0.1: out.append("accuracy (rtol) 1e-6 ... 0.1")
+        return out
     if s.get("tgt") not in [g for g,_ in groups]: out.append("choose the driven terminal")
     if k not in [a for a,_ in TR_WAVES]: out.append(f"unknown waveform {k!r}")
     if k in ("sine","square","triangle") and not float(w.get("f",0.) or 0.)>0: out.append("the frequency must be > 0")
@@ -4879,6 +5517,18 @@ def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=
     if bad: raise ValueError("; ".join(bad))
     tgt=group_of(cons,s["tgt"]); m=tr_cells(L,power)
     c=dict(s["circ"]); w=dict(s["wave"])
+    if c["kind"]=="net":                                 # a netlist: die values throughout
+        net=parse_netlist(s["netlist"]); t_end=tr_end_time(s); dtm=float(s.get("dtmax",0.) or 0.) or None
+        R=run_netlist(cons,net,t_end,m=m,job=job,on_step=on_step,rtol=float(s.get("rtol",1e-3)),dt_max=dtm,nsnap=nsnap,
+                      vapp=vapp)
+        R.update(tgt=tgt,s=s,t_end=float(R["t"][-1]) if len(R["t"]) else t_end,T=nl_period(net))
+        R["metrics"]=tr_metrics(R); R["metrics"].update(nl_metrics(R,net)); mt=R["metrics"]
+        for k in ("E","P","eta","Qf","Qr"): mt.pop(k,None)                    # (the device's, below)
+        if "P_device" in mt: mt["P"]=mt["P_device"]
+        if "trr" in mt and "t0" in mt and "device" in (R.get("power") or {}):   # the recovery energy (device)
+            tq=np.asarray(R["t"]); a_,b_=mt["t0"],mt["t0"]+2.*mt["trr"]; mk=(tq>=a_)&(tq<=b_)
+            if mk.sum()>2: mt["Erec"]=float((getattr(np,"trapezoid",None) or np.trapz)(np.asarray(R["power"]["device"])[mk],tq[mk]))
+        return R
     if c["kind"]=="RL":                                  # die values -> per cell (C shares the die's charge)
         c["R"]=float(c.get("R",0.) or 0.)*m; c["L"]=float(c.get("L",0.) or 0.)*m
         c["C"]=float(c.get("C",0.) or 0.)/m; c["Rp"]=float(c.get("Rp",0.) or 0.)*m
@@ -4905,7 +5555,7 @@ def tr_metrics(R):
     V=np.asarray(R["V"],float)[:,tgt[0]]
     out=dict(npts=int(len(t)),t_end=float(t[-1]),Imax=float(I.max()),Imin=float(I.min()),Vmax=float(V.max()),Vmin=float(V.min()),
              done=bool((R.get("stats") or {}).get("done",True)))
-    w=s.get("wave") or {}; T=wave_period(w) if w else None
+    w=s.get("wave") or {}; T=R.get("T") if (s.get("circ") or {}).get("kind")=="net" else (wave_period(w) if w else None)
     trap=getattr(np,"trapezoid",None) or np.trapz
     t0=t[0]
     sd=(R.get("stats") or {}).get("steady")
@@ -4915,7 +5565,7 @@ def tr_metrics(R):
                    jumps=int(sd.get("jumps") or 0))
     if T and t[-1]>=T*(1-1e-9):
         t0=t[-1]-T
-        rr=tr_rectifier(t,I,T)
+        rr=tr_rectifier(t,I,T) if (s.get("circ") or {}).get("kind")!="net" else None
         if rr: out.update(eta=rr["eta"],Qf=rr["Qf"],Qr=rr["Qr"])
         mk=t>=t0-1e-15
         tt=np.concatenate([[t0],t[mk]]); P=np.interp(tt,t,V*I)
@@ -4967,9 +5617,11 @@ def tr_results(path,device,R,note=""):
         states.append(dict(name=f"snap{i}",label=f"t = {fmt_time(ts)}",t=float(ts),
                            Vs=[float(v) for v in np.asarray(R["V"])[k]],state=st))
     xa={f"tr_{k}":np.asarray(R[k]) for k in ("t","Vs","V","I","Ic","Q","Qn","Qp","Vo","its","err","order") if k in R}
+    for grp,pre in (("nodes","trn_"),("branches","trb_")):            # a netlist's node voltages, element currents
+        for k,v in (R.get(grp) or {}).items(): xa[pre+k]=np.asarray(v)
     st=R.get("stats") or {}
     meta=dict(tool="transient",s=R.get("s"),m=float(R.get("m",1.)),tgt=list(R.get("tgt") or []),metrics=R.get("metrics") or {},
-              stats={k:v for k,v in st.items() if isinstance(v,(int,float,bool,str))},t_end=R.get("t_end"))
+              stats={k:v for k,v in st.items() if isinstance(v,(int,float,bool,str))},t_end=R.get("t_end"),T=R.get("T"))
     if isinstance(st.get("steady"),dict): meta["stats"]["steady"]=_jsonable(st["steady"])
     return save_results(path,device,states,[],extra=meta,extra_arrays=xa,note=note)
 
@@ -4980,9 +5632,11 @@ def tr_from_results(res):
     if ex.get("tool")!="transient": return None
     xa=res.get("extra_arrays") or {}
     R={k[3:]:np.asarray(v) for k,v in xa.items() if k.startswith("tr_")}
+    R["nodes"]={k[4:]:np.asarray(v) for k,v in xa.items() if k.startswith("trn_")}
+    R["branches"]={k[4:]:np.asarray(v) for k,v in xa.items() if k.startswith("trb_")}
     R["snaps"]=[(float(st.get("t",0.)),st.get("state")) for st in res.get("states") or [] if st.get("state") is not None]
     R.update(m=float(ex.get("m",1.)),tgt=list(ex.get("tgt") or []),s=ex.get("s"),metrics=ex.get("metrics") or {},
-             stats=ex.get("stats") or {},t_end=ex.get("t_end"))
+             stats=ex.get("stats") or {},t_end=ex.get("t_end"),T=ex.get("T"))
     return R
 
 def tr_source_text(s):
@@ -4995,6 +5649,10 @@ def tr_source_text(s):
     elif k=="step": src=f"step {v0:g}→{v1:g} {u}"
     elif k=="dc": src=f"{v1:g} {u}"
     else: src="piecewise linear"
+    if c.get("kind")=="net":
+        try: net=parse_netlist(s.get("netlist") or ""); n=len([e for e in net["elems"] if not "." in e["name"]])
+        except ValueError: n=0
+        return f"{s.get('tgt')}: circuit netlist ({n} elements)"
     if c.get("kind")=="RL":
         rl=[f"{float(c.get('R',0.)):g} Ω"]+([f"{float(c['L']):g} H"] if float(c.get("L",0.) or 0.)>0 else [])
         if float(c.get("C",0.) or 0.)>0:
@@ -7442,7 +8100,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - ballistic transport, strain and remote-phonon scattering in high-k stacks: nanoscale on-currents are drift-diffusion estimates;
 - self-heating;
 - small-signal AC: f_T is the quasi-static charge-control estimate, and the capacitances are quasi-static (low-frequency) values - no high-frequency MOS C-V with frozen inversion charge, no gate-charge curve; with a channel on, the split of its charge between source and drain is approximate;
-- transients: one driven terminal (a source with a series R and L, or a current source), isothermal (no self-heating); a large 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D or 2-D device takes seconds;
+- transients: isothermal (no self-heating); a circuit netlist needs the coupled Newton (quasi-1-D and 2-D devices), holds at most four device nodes and has no stabilized cycles yet; a large 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D or 2-D device takes seconds;
 - SiC MOSFET channels: the surface model (Lombardi switch) is checked against measured field-effect mobilities of NO-annealed Si-face devices, not fitted to a process - roughness and the Coulomb parameters vary from oxide to oxide (the thesis's 25.5 nm set gives 3x the mobility); the Coulomb term needs the interface charge to be in the device (band-tail traps, oxide charge) and sees it at the nearest interface only; hole channels and other faces ((11-20) trench sidewalls conduct ~2x better) have no own parameters;
 - anisotropic mobility: only the low-field mobility of 4H-SiC (velocity saturation and impact ionisation stay isotropic, GaN is isotropic), with the c-axis along x, y or z (no 4° off-cut);
 - doping profiles are analytic (Gaussian or erfc through a rectangular mask window on a domain face, added to the regions): no process simulation - no segregation at oxides, no oxidation-enhanced or concentration-dependent diffusion, no channelling tails - and one face per profile;
@@ -7575,7 +8233,26 @@ While a PiN diode conducts, its lightly doped middle fills with electrons and ho
 For an abrupt switch-off from I_F to a reverse current I_R, Kingston (1954) gives the storage time from erf √(t_s/τ) = I_F/(I_F + I_R); the solver reproduces it within a few per cent for a long-base diode (validate.py, section 26).
 ## Templates
 `Transient: Si PiN rectifier vs frequency` (a 600 V, 10 mm² PiN diode on a ±100 V sine through 10 Ω), `Transient: Si PiN reverse recovery (t_rr)` (10 A forward, then the source ramps to −300 V: about −50 A/µs) and `Transient: Si PiN half-wave rectifier with capacitor` (the same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles: about 79 V with 0.9 V of ripple after ~15 cycles, where plain cycling needs ~85; each turn-off's Q_rr is drawn back out of the capacitor). `semiagent.py transient` runs the same from the command line (`--C`, `--Rload`, `--stabilize`).
-Not modelled: self-heating (the run is isothermal), a circuit beyond one source with a series R and L and a load capacitor (with its resistor), more than one driven terminal.
+Several terminals in a real circuit - a double-pulse test, a motor drive, a gate driver: the `circuit netlist` circuit (Help → Circuit netlist).
+Not modelled: self-heating (the run is isothermal).
+"""),
+("Circuit netlist", """
+# Circuit netlist: the device in a circuit, several terminals
+Sweep page → Transient → Circuit `circuit netlist (several terminals)` puts the device into a circuit written as a SPICE-like netlist (Presets ▾ has a double-pulse test, a PWM motor drive, a motor with its speed, the series R-L circuit and a rectifier with an RC load). Every value is a die value (Power device → Active area scales the simulated cell up); node 0 is ground. One element per line, `*` or `;` start a comment, `+` continues the line before; numbers take SPICE suffixes (f p n u m k meg g t: 100n, 4.7k, 2.2u).
+- `Rname a b value`, `Cname a b value [ic=V]`, `Lname a b value [ic=A]` - resistor, capacitor, inductor (ic: a start value - the run then starts from these initial conditions).
+- `Vname + - value|wave`, `Iname + - value|wave` - voltage source, current source (A, flowing from + through the source to -). Waves: `pulse(v0 v1 delay rise fall width [period])`, `sin(offset amplitude f [delay])`, `step(v0 v1 delay [ramp])`, `pwl(t1 v1 t2 v2 ...)`, or a constant (`dc 5`, `5`).
+- `Dname anode cathode [is=1e-12 n=1 cj=0 tt=0]` - a compact diode (Shockley, junction capacitance cj, diffusion charge tt·I - a simple reverse recovery).
+- `Sname a b ctrl=wave [ron=1m roff=1meg]` - a switch: closed while its control wave is 1, open at 0; in between its resistance moves logarithmically from roff to ron (a ramp of the wave is a switching transition).
+- `Ename + - c+ c- gain` (a voltage-controlled voltage source), `Fname + - Vname gain` (gain × the current of a V, L or E element, from + through F to -).
+- `Mname + - r=.. l=.. e=..` - a DC motor's armature: R, L and a constant back-EMF e; or `k=.. j=..` [`b=.. tl=.. w0=..`] - the EMF k·ω with the speed from J dω/dt = k·i − b·ω − T_load (k in V·s/rad = N·m/A, J in kg·m², the speed in rad/s - plotted as the node M.w); `i0=` the armature's start current.
+- `device Terminal=node ...` - where the device's terminals (Contacts page: names or nets) sit. Terminals not named stay at their Contacts-page voltage.
+## How it is solved
+Every circuit node with device terminals on it is a port. At every time step the circuit - its L and C by the same BDF formula as the device, the diodes linearised - is reduced to its Norton equivalent at the ports (G·V + I = S, a small matrix), and the core solves the device and those equations together in its coupled Newton (the port voltages are extra unknowns); a port tied to ground through ideal voltage sources only is held at their voltage instead. The circuit's other node voltages and currents follow from the port voltages and the device's currents. Diodes are iterated (each pass one device solve, starting from the last). The step control watches the device's local error and that of every capacitor voltage, inductor current and diode charge. The run starts from the circuit's operating point at t = 0 (a pseudo-transient with the sources held) - or from the initial conditions given with ic=.
+## What it shows
+The Transient tab plots the circuit's node voltages, the device's current (into the terminal chosen as "Terminal to plot") and the currents of the inductors and switches; the device's reverse recovery as for every transient (I_RM, t_rr, Q_rr and the recovery energy E_rec). The numbers (semiagent `transient --json`, the results file) hold the energy absorbed by every element over the run (E_name; negative: delivered), and with a periodic source the mean power of every element over the last period (P_name) and every inductor's mean current and ripple. Their sum is zero up to the integration (Tellegen's theorem) - a check printed as Ebal.
+## Templates
+`Circuit: double-pulse test, PiN as the DUT` - 400 V, 10 A, the PiN freewheeling a 100 µH load and an ideal switch with a 2 µH loop (200 A/µs): its recovery under real di/dt. `Circuit: PWM motor drive, PiN freewheeling` - 48 V at 20 kHz into a motor (R 0.5 Ω, L 200 µH, EMF 20 V): mean current and ripple, the diode's recovery at every turn-on, the loss of every part.
+Limits: at most four circuit nodes carry device terminals (not counting held ones); the coupled Newton must fit the mesh (quasi-1-D and 2-D devices); no stabilized cycles for netlists yet (run long enough, or start with ic=); one simulated device per circuit.
 """),
 ("Agent toolkit", """
 # Agent toolkit: design, check, run and judge devices from the command line
@@ -9885,14 +10562,29 @@ class App(tk.Tk):
     def _tr_fields(self,box):
         """The Transient form of the Sweep page (built once, rows shown per waveform)."""
         fm=tk.Frame(box,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
-        self._L(fm,"Driven terminal",0,0)
+        self.tr_lTgt=self._L(fm,"Driven terminal",0,0)
         self.cb_trt=self._CB(fm,self.tr_tgt,[],0,1,w=26,columnspan=3)
         self._L(fm,"Circuit",1,0)
         cb=self._CB(fm,self.tr_circ,[t for _,t in TR_CIRCUITS],1,1,w=26,columnspan=3)
         cb.bind("<<ComboboxSelected>>",lambda e:self._tr_kind_changed())
-        self._L(fm,"Waveform",2,0)
-        cb=self._CB(fm,self.tr_kind,[t for _,t in TR_WAVES],2,1,w=14)
+        self.tr_lWave=self._L(fm,"Waveform",2,0)
+        cb=self._CB(fm,self.tr_kind,[t for _,t in TR_WAVES],2,1,w=14); self.tr_cbWave=cb
         cb.bind("<<ComboboxSelected>>",lambda e:self._tr_kind_changed())
+        # the circuit netlist (several terminals in a circuit of R, L, C, sources, diodes, switches, a motor)
+        nf=tk.Frame(fm,bg=C["panel"]); nf.grid(row=14,column=0,columnspan=4,sticky="we",padx=2,pady=(4,2)); self.tr_netf=nf
+        hb=tk.Frame(nf,bg=C["panel"]); hb.pack(fill=tk.X)
+        tk.Label(hb,text="Netlist (die values)",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
+        mb=tk.Menubutton(hb,text="Presets ▾",bg=C["border"],fg=C["text"],relief="flat",font=self.F["ui"],
+                         activebackground=C["accent"],activeforeground=text_on(C["accent"]))
+        mn=tk.Menu(mb,tearoff=0)
+        for nm_,txt_ in NL_PRESETS: mn.add_command(label=nm_,command=lambda t_=txt_:self._tr_net_set(t_))
+        mb.configure(menu=mn); mb.pack(side=tk.LEFT,padx=6)
+        self._btn(hb,"Syntax (help)",lambda:self._help("Circuit netlist"),bg=C["border"]).pack(side=tk.LEFT,padx=2)
+        self.tr_net=tk.Text(nf,height=10,width=58,wrap="none",bg=C["field"],fg=C["text"],insertbackground=C["text"],
+                            relief="flat",font=self.F["monos"],undo=True,highlightthickness=1,
+                            highlightbackground=C["border"],highlightcolor=C["accent"])
+        self.tr_net.pack(fill=tk.X,pady=2)
+        self.tr_net.bind("<<Modified>>",lambda e:(self.tr_net.edit_modified(False),self._tr_note()))
         self._tr_rowsw={}
         def row(key,label,var,r,c,w=11,hint=None):
             lb=self._L(fm,label,r,c); en=self._E(fm,var,r,c+1,w)
@@ -9951,11 +10643,27 @@ class App(tk.Tk):
                        "the waveform in amperes. Results: the Transient tab - the time slider there puts any "
                        "moment into the other tabs.")
         self._tr_kind_changed()
+    def _tr_net_set(self,txt):
+        try: self.tr_net.delete("1.0","end"); self.tr_net.insert("end",txt)
+        except Exception: pass
+        self._tr_note()
+    def _tr_net_get(self):
+        try: return self.tr_net.get("1.0","end-1c")
+        except Exception: return ""
     def _tr_key(self,var,table):
         rev={t:k for k,t in table}; return rev.get(var.get(),table[0][0])
     def _tr_kind_changed(self):
         k=self._tr_key(self.tr_kind,TR_WAVES); ck=self._tr_key(self.tr_circ,TR_CIRCUITS)
-        show=set(self._TR_ROWS.get(k,()))
+        show=set(self._TR_ROWS.get(k,())) if ck!="net" else set()
+        net=ck=="net"
+        for w in (self.tr_lWave,self.tr_cbWave):
+            if net: w.grid_remove()
+            else: w.grid()
+        if net: self.tr_netf.grid()
+        else: self.tr_netf.grid_remove()
+        if net and not self._tr_net_get().strip(): self._tr_net_set(NL_PRESETS[0][1])
+        self.tr_lTgt.configure(text="Terminal to plot" if net else "Driven terminal")
+        if net and self.tr_ss.get(): self.tr_ss.set(False)
         for key,(lb,en) in self._tr_rowsw.items():
             if key in show: lb.grid(); en.grid()
             else: lb.grid_remove(); en.grid_remove()
@@ -9977,7 +10685,14 @@ class App(tk.Tk):
         try:
             s=self._tr_settings(strict=False); n=self._tr_cells()
             T=wave_period(s["wave"]); te=tr_end_time(s); st=tr_steady(s)
-            if st: txt=(f"Runs until the cycles repeat (at most {int(st['max'])} of {fmt_time(T)}), "
+            if s["circ"].get("kind")=="net":
+                try:
+                    net=parse_netlist(s.get("netlist") or ""); Tn=nl_period(net)
+                    txt=(f"Netlist: {len(net['elems'])} elements, the device on "
+                         +", ".join(f"{c}→{n}" for c,n in net["device"].items())+f" · runs {fmt_time(te)}"
+                         +(f" = {te/Tn:.3g} periods of {fmt_time(Tn)}" if Tn else ""))
+                except ValueError as e: txt=f"Netlist: {e}"
+            elif st: txt=(f"Runs until the cycles repeat (at most {int(st['max'])} of {fmt_time(T)}), "
                         f"then records {int(st['out'])}")
             elif (s.get("steady") or {}).get("on"): txt="Stabilized cycles need a periodic source"
             else: txt=f"Runs {fmt_time(te)}"+(f" = {te/T:.3g} periods of {fmt_time(T)}" if T else "")
@@ -10025,7 +10740,7 @@ class App(tk.Tk):
         w=dict(kind=k,v0=f(self.tr_v0,"low"),v1=f(self.tr_v1,"high"),f=f(self.tr_f,"frequency",0.),
                duty=f(self.tr_duty,"duty",0.)/100.,tr=f(self.tr_rise,"rise",0.),tf=f(self.tr_fall,"fall",0.),
                td=f(self.tr_delay,"delay",0.),tw=f(self.tr_width,"width",0.),pts=pts)
-        s=tr_settings(dict(tgt=self._gmap.get(self.tr_tgt.get()),wave=w,
+        s=tr_settings(dict(tgt=self._gmap.get(self.tr_tgt.get()),wave=w,netlist=self._tr_net_get(),
                            circ=dict(kind=ck,R=f(self.tr_R,"R",0.),L=f(self.tr_L,"L",0.),
                                      C=f(self.tr_C,"load C",0.),Rp=f(self.tr_Rp,"R across C",0.)),
                            periods=f(self.tr_periods,"periods",0.),t_end=f(self.tr_tend,"end time",0.),
@@ -10052,6 +10767,7 @@ class App(tk.Tk):
         self.tr_ss_max.set(int(st.get("max",100) or 100)); self.tr_ss_out.set(int(st.get("out",1) or 1))
         self.tr_periods.set(float(s.get("periods",3.) or 0.)); self.tr_tend.set(float(s.get("t_end",0.) or 0.))
         self.tr_rtol.set(float(s.get("rtol",1e-3)))
+        self._tr_net_set(s.get("netlist") or "")
         rev={k:d for d,k in self._gmap.items()}
         if s.get("tgt") in rev: self.tr_tgt.set(rev[s["tgt"]])
         self._tr_kind_changed()
@@ -10250,7 +10966,23 @@ class App(tk.Tk):
             k=max(0,min(d.get("k",0),len(R["snaps"])-1)); cur=R["snaps"][k][0]/tf
         for i,key in enumerate(vis):
             ax=fig.add_subplot(gs[i//cols,i%cols]); self._tr_ax(ax)
-            if key=="wave":
+            if key=="wave" and ck=="net" and R is not None and R.get("nodes"):
+                ns=[n for n in R["nodes"] if "." not in n][:6]
+                for j,n in enumerate(ns):
+                    y=np.asarray(R["nodes"][n]); y=y[sel] if sel is not None else y
+                    ax.plot(tt,y,color=TCOLS[j%len(TCOLS)],lw=1.3,label=f"V({n})")
+                ax.set_ylabel("V (V)"); ax.legend(loc="best",fontsize=8,framealpha=0.5)
+                ax.set_title("Circuit: node voltages",fontsize=10,color=C["text"])
+            elif key=="cur" and ck=="net" and R is not None and R.get("branches"):
+                ax.plot(tt,I,color=TCOLS[1],lw=1.6,label=f"device: into {(R.get('s') or {}).get('tgt','')}")
+                bs=[k for k in R["branches"] if k[:1].upper() in "LS" or k.endswith(".L")][:5]
+                for j,k in enumerate(bs):
+                    y=np.asarray(R["branches"][k]); y=y[sel] if sel is not None else y
+                    ax.plot(tt,y,color=TCOLS[(j+2)%len(TCOLS)],lw=1.1,ls="--" if j%2 else "-",label=f"I({k})")
+                ax.axhline(0,color=C["sub"],lw=0.6); ax.set_ylabel("I (A, die)")
+                if "IRM" in mt and not live: ax.axhline(mt["IRM"],color=TCOLS[3],lw=0.8,ls=":")
+                ax.legend(loc="best",fontsize=8,framealpha=0.5); ax.set_title("Currents",fontsize=10,color=C["text"])
+            elif key=="wave":
                 if ck=="I":
                     ax.plot(tt,V,color=TCOLS[0],lw=1.4,label="terminal voltage")
                     ax.set_ylabel("V (V)")

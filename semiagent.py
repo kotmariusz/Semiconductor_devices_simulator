@@ -3592,7 +3592,8 @@ def _plot_waveform(path, tt, V, I, Itot, groups, cons, terminal, title):
 # ══════════════════════════════════════════════════════════════════════
 #  TRANSIENT: the core's time-domain solver (Sweep page → Transient)
 # ══════════════════════════════════════════════════════════════════════
-_CIRCUITS = {"rl": "RL", "r": "RL", "series": "RL", "v": "V", "direct": "V", "voltage": "V", "i": "I", "current": "I"}
+_CIRCUITS = {"rl": "RL", "r": "RL", "series": "RL", "v": "V", "direct": "V", "voltage": "V", "i": "I", "current": "I",
+             "net": "net", "netlist": "net"}
 
 
 def _parse_pwl(txt):
@@ -3611,7 +3612,7 @@ def _parse_pwl(txt):
 def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=None, duty=None, rise=None, fall=None,
                        delay=None, width=None, pwl=None, circuit=None, R=None, L=None, periods=None, t_end=None,
                        rtol=None, C=None, Rload=None, stabilize=None, cycle_tol=None, max_cycles=None,
-                       record_cycles=None, accel=None):
+                       record_cycles=None, accel=None, netlist=None):
     """The device's transient block (Sweep page → Transient; main.tr_settings
     fills what it lacks) with the given overrides: (settings, [changes])."""
     s = M.tr_settings(d.get("transient")); ch = []
@@ -3637,10 +3638,25 @@ def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=N
     put("wave", "tf", None if fall is None else float(fall), "fall (s)")
     put("wave", "td", None if delay is None else float(delay), "delay (s)")
     put("wave", "tw", None if width is None else float(width), "width (s)")
+    if netlist is not None:                      # a file, or the netlist itself
+        txt = str(netlist)
+        if "\n" not in txt and os.path.isfile(txt):
+            with open(txt, encoding="utf-8") as f:
+                txt = f.read()
+        try:
+            M.parse_netlist(txt)
+        except ValueError as e:
+            raise AgentError(f"--netlist: {e}")
+        if s.get("netlist") != txt:
+            s["netlist"] = txt; ch.append(f"netlist: {len([q for q in txt.splitlines() if q.strip()])} lines")
+        put("circ", "kind", "net", "circuit")
+        if terminal is None and not s.get("tgt"):
+            s["tgt"] = next(iter(M.parse_netlist(txt)["device"]))
     if circuit is not None:
         c = _CIRCUITS.get(str(circuit).strip().lower(), str(circuit).strip())
-        if c not in ("RL", "V", "I"):
-            raise AgentError(f"--circuit {circuit!r}: RL (source + series R, L), V (source, no R) or I (current source)")
+        if c not in ("RL", "V", "I", "net"):
+            raise AgentError(f"--circuit {circuit!r}: RL (source + series R, L), V (source, no R), I (current source) "
+                             "or net (the device's netlist, --netlist)")
         put("circ", "kind", c, "circuit")
     put("circ", "R", None if R is None else float(R), "R (Ω, die)")
     put("circ", "L", None if L is None else float(L), "L (H, die)")
@@ -3743,14 +3759,16 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
     with open(os.path.join(out, "transient.csv"), "w", encoding="utf-8") as f:
         die = "die" if m != 1. else "cell"
         Vo = np.asarray(R.get("Vo", np.zeros(len(tt))), float)
+        nodes = R.get("nodes") or {}; brs = R.get("branches") or {}
         cols = ["t (s)", "V_source", f"V {s['tgt']} (V)", f"I {s['tgt']} (A, {die})"] \
             + [f"I {k} (A, {die})" for k, _ in groups] + [f"Q_electrons (C, {die})", f"Q_holes (C, {die})", "V_load (V)",
-                                                          "BDF order"]
+                                                          "BDF order"] \
+            + [f"V({k}) (V)" for k in nodes] + [f"I({k}) (A)" for k in brs]
         f.write(",".join(f'"{c}"' for c in cols) + "\n")
         Ia = np.asarray(R["I"], float) * m
         for i in range(len(tt)):
             row = [tt[i], Vs[i], V[i], I[i]] + [float(sum(Ia[i, c] for c in idx)) for _, idx in groups] \
-                + [Qn[i], Qp[i], Vo[i], int(R["order"][i])]
+                + [Qn[i], Qp[i], Vo[i], int(R["order"][i])] + [nodes[k][i] for k in nodes] + [brs[k][i] for k in brs]
             f.write(",".join(f"{float(v):.9g}" for v in row) + "\n")
     P = dict(device=d.get("name"), source=src, out=os.path.abspath(out), kind="transient", temperature_K=T,
              models=models_text(models), changes=changes, seconds=dt, die_cells=m,
@@ -3787,6 +3805,19 @@ def transient_text(P):
                                                                                if m.get("didt") else ""))
     if m.get("no_recovery"):
         out.append("  no reverse recovery to time: the reverse current stays below 0.5 % of the forward peak")
+    if m.get("Erec") is not None:
+        out.append(f"  recovery energy in the device E_rec = {m['Erec'] * 1e6:.4g} µJ")
+    Es = {k[2:]: v for k, v in m.items() if k.startswith("E_")}
+    if Es:                                       # a netlist: the energy of every element
+        out.append("  energy absorbed over the run (negative: delivered): "
+                   + ", ".join(f"{k} {v * 1e3:.4g} mJ" for k, v in Es.items())
+                   + (f"  (balance {m['Ebal']:.1e})" if m.get("Ebal") is not None else ""))
+        Ps = {k[2:]: v for k, v in m.items() if k.startswith("P_")}
+        if Ps:
+            out.append("  mean power over the last period: " + ", ".join(f"{k} {v:.4g} W" for k, v in Ps.items()))
+        for k in [k for k in m if k.startswith("Imean_")]:
+            nm = k[6:]
+            out.append(f"  {nm}: mean current {m[k]:.4g} A, ripple {m.get('ripple_' + nm, float('nan')):.4g} A (last period)")
     if m.get("steady"):
         sd = st.get("steady") or {}
         no = int(sd.get("out", 1) or 1)
@@ -4251,7 +4282,9 @@ def main(argv=None):
     s.add_argument("--rise", type=float); s.add_argument("--fall", type=float)
     s.add_argument("--delay", type=float); s.add_argument("--width", type=float)
     s.add_argument("--pwl", help="'t,v; t,v; ...' (s, V)")
-    s.add_argument("--circuit", help="RL (source + series R, L; default), V (no R), I (current source)")
+    s.add_argument("--circuit", help="RL (source + series R, L; default), V (no R), I (current source), net (netlist)")
+    s.add_argument("--netlist", help="a circuit netlist file (SPICE-like, die values; Help → Circuit netlist) - the "
+                                     "device's terminals on its nodes: several terminals, L, C, diodes, switches, motor")
     s.add_argument("--R", type=float, help="series resistance (Ω, die)"); s.add_argument("--L", type=float, help="series inductance (H, die)")
     s.add_argument("--C", type=float, help="load capacitor in series with the terminal (F, die; starts discharged; "
                                            "0 = none) - a smoothing capacitor")
@@ -4373,7 +4406,8 @@ def main(argv=None):
                           duty=args.duty, rise=args.rise, fall=args.fall, delay=args.delay, width=args.width, pwl=args.pwl,
                           circuit=args.circuit, R=args.R, L=args.L, periods=args.periods, t_end=args.t_end, rtol=args.rtol,
                           C=args.C, Rload=args.Rload, stabilize=args.stabilize, cycle_tol=args.cycle_tol,
-                          max_cycles=args.max_cycles, record_cycles=args.record_cycles, accel=args.accel)
+                          max_cycles=args.max_cycles, record_cycles=args.record_cycles, accel=args.accel,
+                          netlist=args.netlist)
             txt = transient_text(P)
             if args.assess:
                 Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n\n" + Ra.text(show_ok=True)

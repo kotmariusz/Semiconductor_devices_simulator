@@ -282,6 +282,24 @@ def t_cli():
     except Exception:
         ok = False
     check("transient --C --Rload --stabilize --max-cycles --no-accel reach the run", ok, r.stderr.strip()[-200:])
+    net = os.path.join(TMP, "half.cir")
+    with open(net, "w", encoding="utf-8") as f:
+        f.write("* half-wave rectifier\nV1 in 0 sin(0 100 100k)\nR1 in a 10\nCL k 0 2u\nRL k 0 100\n"
+                "device Anode=a Cathode=k\n")
+    r = subprocess.run(exe + ["transient", "PiN rectifier", "--netlist", net, "--periods", "2", "--no-plot", "--json",
+                              "-o", os.path.join(TMP, "cli_net")], capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout); s = js["transient"]["settings"]; m = js["transient"]["metrics"]
+        ok = (s["circ"]["kind"] == "net" and "CL k 0 2u" in s["netlist"] and abs(m.get("Ebal", 1.)) < 1e-6
+              and m.get("E_RL", 0.) > 0. and m.get("P_device", 0.) > 0. and m.get("done"))
+    except Exception:
+        ok = False
+    check("transient --netlist: two terminals in a circuit, the energy of every element", ok, r.stderr.strip()[-300:])
+    with open(net, "w", encoding="utf-8") as f:
+        f.write("V1 in 0 5\nX1 in 0 3\ndevice Anode=in\n")
+    r = subprocess.run(exe + ["transient", "PiN rectifier", "--netlist", net, "--no-plot"], capture_output=True, text=True,
+                       encoding="utf-8")
+    check("a bad netlist is refused with its line", r.returncode != 0 and "line 2" in r.stderr, r.stderr.strip()[-200:])
 
 
 if __name__ == "__main__":

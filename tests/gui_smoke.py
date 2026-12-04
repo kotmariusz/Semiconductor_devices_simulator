@@ -406,6 +406,26 @@ try:
         app.run_mode.set("sweep"); app._run_mode_changed(); pump(0.3)
     step("transient: reverse recovery, slider into every tab, GIF, results file; a rectifier at 1 MHz", transient)
 
+    def circuit():                       # a circuit netlist: the double-pulse template, its views, the file, a preset
+        app._load("Circuit: double-pulse test, PiN as the DUT"); pump(0.4)
+        assert app._tr_key(app.tr_circ, M.TR_CIRCUITS) == "net" and "Lload" in app._tr_net_get()
+        app._sweep(); wait()
+        R = app.trd["R"]; m = R["metrics"]
+        assert R.get("nodes") and "sw" in R["nodes"] and -60. < m.get("IRM", 0) < -20. and abs(m.get("Ebal", 1.)) < 1e-4, \
+            M.tr_summary(m)
+        for v in (0, 30, 59): app.tr_scale.set(v); pump(0.3)
+        app.nb.select(app.tt); pump(0.4)
+        p = os.path.join(TMP, "dpt.npz")
+        M.filedialog.asksaveasfilename = lambda *a, **k: p; app._save_results(); pump(0.3)
+        app._load("PN Diode"); pump(0.3); app._load_results(p); wait()
+        assert app.trd and app.trd["R"].get("branches") and "Lload" in app.trd["R"]["branches"], app.sv.get()
+        js = app._device_json(); M.check_device_json(js)
+        assert js["transient"]["circ"]["kind"] == "net" and "Lload" in js["transient"]["netlist"]
+        app._tr_net_set(M.NL_PRESETS[4][1]); app.tr_tend.set(2e-5); pump(0.2)
+        s_ = app._tr_settings(); assert not M.tr_check(s_, M.con_groups(app._snapshot()[0]["cons"])), M.tr_check(s_, [])
+        app.run_mode.set("sweep"); app._run_mode_changed(); pump(0.3)
+    step("circuit netlist: the double-pulse template, its views and results file, a preset", circuit)
+
     def transient_steady():              # stabilized cycles with a smoothing capacitor: the search, the views, the file
         app._load("Transient: Si PiN half-wave rectifier with capacitor"); pump(0.4)
         assert app.tr_ss.get() and app.tr_C.get() == 5e-6 and app.tr_Rp.get() == 200., (app.tr_ss.get(), app.tr_C.get())

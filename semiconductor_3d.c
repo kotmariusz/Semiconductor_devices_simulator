@@ -5897,6 +5897,7 @@ typedef struct {
     double *AB; int *piv;
     double *J;                       /* 63 per node: block s (0 the node, 1+dir a neighbour), [r][c] */
     double *F, *dx, *cs, *rs, *bv, *cv, *y2, *b0, *tb, *yb;
+    double *bvm, *cvm, *ybm;          /* ports 2..NPM of a circuit with several ports (NPM-1 vectors each) */
     double *J2, *cs2, *rs2, *y3;     /* one z-layer of a z-invariant device */
     double *bk;                      /* a DC step's start state (psi, phi_n, phi_p) */
     double *rsf, *csf;               /* the row and column scales of the factorisation in use */
@@ -5910,7 +5911,7 @@ static double g_nwt[5];              /* seconds in the coupled Newton: assembly,
 static void nw_free(void){
     free(g_nw.pos); free(g_nw.AB); free(g_nw.piv); free(g_nw.J); free(g_nw.F); free(g_nw.dx);
     free(g_nw.cs); free(g_nw.rs); free(g_nw.bv); free(g_nw.cv); free(g_nw.y2); free(g_nw.b0); free(g_nw.tb);
-    free(g_nw.yb); free(g_nw.J2); free(g_nw.cs2); free(g_nw.rs2); free(g_nw.y3); free(g_nw.bk); free(g_nw.rsf); free(g_nw.csf);
+    free(g_nw.yb); free(g_nw.bvm); free(g_nw.cvm); free(g_nw.ybm); g_nw.bvm=g_nw.cvm=g_nw.ybm=NULL; free(g_nw.J2); free(g_nw.cs2); free(g_nw.rs2); free(g_nw.y3); free(g_nw.bk); free(g_nw.rsf); free(g_nw.csf);
     for(int h=0;h<2;h++){ free(g_nw.tk[h]); free(g_nw.tg[h]); }
     free(g_nw.dmu);
     sp_free_factors(&g_sp); sp_free_factors(&g_sp2);
@@ -6030,6 +6031,7 @@ static void nw_scales(Dev *d){
    z-invariant state), the residual and, with a circuit, the driven column -
    equal those of the middle layer.  Then the update is the same in every
    layer and one layer's 2-D system gives it. */
+static double *nw_bvp(int j);
 static int nw_zcheck(const Dev *d, int circ){
     const int Nx=d->Nx, Ny=d->Ny, Nz=d->Nz, lr=Nz/2;
     if(Nz<2) return 0;
@@ -6047,7 +6049,11 @@ static int nw_zcheck(const Dev *d, int circ){
                 double fq=F[3*q+r]*iq;
                 if(fabs(F[3*k+r]*ik-fq)>1e-10*fmax(1.,fabs(fq))) { bad=1;
                     if(d->verbose>2) fprintf(stderr,"  zcheck: F l=%d (%d,%d) r=%d %.6e %.6e rs %.3e %.3e\n",l,i,j,r,F[3*k+r]*ik,F[3*q+r]*iq,rs[3*k+r],rs[3*q+r]); break; }
-                if(circ && fabs(bv[3*k+r]*ik-bv[3*q+r]*iq)>1e-10*fmax(1.,fabs(bv[3*q+r]*iq))) { bad=1; break; }
+                for(int pj=0;pj<circ && !bad;pj++){         /* (circ: the number of ports) */
+                    const double *bp = pj ? nw_bvp(pj) : bv;
+                    if(fabs(bp[3*k+r]*ik-bp[3*q+r]*iq)>1e-10*fmax(1.,fabs(bp[3*q+r]*iq))) bad=1;
+                }
+                if(bad) break;
                 for(int s=0;s<5 && !bad;s++){
                     size_t kb=k, qb=q; double h,ar;
                     if(s && (!nbr(d,i,j,l,s-1,&kb,&h,&ar) || !nbr(d,i,j,lr,s-1,&qb,&h,&ar))) continue;
@@ -6297,16 +6303,37 @@ static inline int nw_drv(const Dev *d, size_t k, unsigned drv){
    (d->phi, d->n, d->p; the lagged terms already evaluated).  With drv:
    bv = dF/dV of the driven contacts' voltage, cv = dI/dx of their total
    (conduction + displacement) current; *dIdV = dI/dV. */
+#define NPM 4                       /* ports of a circuit (api3_tr_ports) */
+static double *nw_bvp(int j){ return j ? g_nw.bvm+(size_t)(j-1)*3*NN(&gdev) : g_nw.bv; }
+static double *nw_cvp(int j){ return j ? g_nw.cvm+(size_t)(j-1)*3*NN(&gdev) : g_nw.cv; }
+static double *nw_ybp(int j){ return j ? g_nw.ybm+(size_t)(j-1)*3*NN(&gdev) : g_nw.tb; }
+static int nw_ports_alloc(int np){
+    if(np<=1 || g_nw.bvm) return 1;
+    size_t nu=3*NN(&gdev);
+    g_nw.bvm=(double*)calloc((NPM-1)*nu,sizeof(double)); g_nw.cvm=(double*)calloc((NPM-1)*nu,sizeof(double));
+    g_nw.ybm=(double*)calloc((NPM-1)*nu,sizeof(double));
+    return g_nw.bvm && g_nw.cvm && g_nw.ybm;
+}
+/* The same with np ports (pm[j]: contact bit mask of port j - contacts of
+   one port move together): bv_j, cv_j as above for each port, and the
+   matrix G[j*np+i] = dI_j/dV_i (np = 0: none). */
+static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, double *G);
 static void nw_assemble(Dev *d, const double *Va, unsigned drv, double *dIdV){
+    double G=0.; nw_assemble_p(d,Va,drv?1:0,&drv,&G); *dIdV=G;
+}
+static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, double *G){
     const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz; size_t N=NN(d);
-    double *J=g_nw.J, *F=g_nw.F, *bv=g_nw.bv, *cv=g_nw.cv;
+    double *J=g_nw.J, *F=g_nw.F;
+    signed char pc[NC_MAX+1]; pc[0]=-1;                  /* con_mask (contact + 1) -> port, -1: none */
+    for(int c=0;c<NC_MAX;c++){ pc[c+1]=-1; for(int j=0;j<np;j++) if((pm[j]>>c)&1u){ pc[c+1]=(signed char)j; break; } }
+    const unsigned drv = np>0;                          /* (any port) */
     const int st = !g_nw.dc;                            /* storage terms (a transient level) */
     const double a0=st?d->tr_a[0]:0., a1=st?d->tr_a[1]:0., a2=st?d->tr_a[2]:0., idt=st?1./d->tr_dt:0.;
     const double *n0=st?d->tr_x[0][3]:NULL, *p0=st?d->tr_x[0][4]:NULL, *n1=st?d->tr_x[1][3]:NULL, *p1=st?d->tr_x[1][4]:NULL;
     const double *dmu = g_nw.dmu_on ? g_nw.dmu : NULL;
     memset(J,0,63*N*sizeof(double)); memset(F,0,3*N*sizeof(double));
-    if(drv){ memset(bv,0,3*N*sizeof(double)); memset(cv,0,3*N*sizeof(double)); }
-    double gV=0.;
+    for(int j=0;j<np;j++){ memset(nw_bvp(j),0,3*N*sizeof(double)); memset(nw_cvp(j),0,3*N*sizeof(double)); }
+    for(int q=0;q<np*np;q++) G[q]=0.;
     #pragma omp parallel for collapse(2) schedule(static) if(N>PAR_MIN)
     for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
         size_t k=IDX(i,j,l,Nx,Ny); double *Fk=F+3*k;
@@ -6322,7 +6349,7 @@ static void nw_assemble(Dev *d, const double *Va, unsigned drv, double *dIdV){
                 double eb=d->eps[kb], cf=(2.*ek*eb/(ek+eb))*ar/h;
                 g+=cf*(pk-d->phi[kb]); dg+=cf;
                 if(!is_dir(d,kb)) JB(k,1+dir,0,0)=-cf;
-                else if(drv && nw_drv(d,kb,drv)) bv[3*k]-=cf;
+                else if(drv && pc[d->con_mask[kb]]>=0) nw_bvp(pc[d->con_mask[kb]])[3*k]-=cf;
             }
             if(semi){
                 double n=d->n[k], p=d->p[k], Np=d->Nd[k], Nm=d->Na[k], dNpn=0., dNmp=0.;
@@ -6369,7 +6396,7 @@ static void nw_assemble(Dev *d, const double *Va, unsigned drv, double *dIdV){
             JB(k,0,1,1)+=gn*Bmn; JB(k,0,2,2)+=gp*Bpp;
             JB(k,0,1,0)-=sn;     JB(k,0,2,0)-=sp;
             if(!is_dir(d,kb)){ JB(k,1+dir,1,0)=sn; JB(k,1+dir,2,0)=sp; }
-            else if(drv && nw_drv(d,kb,drv)){ bv[3*k+1]+=sn; bv[3*k+2]+=sp; }
+            else if(drv && pc[d->con_mask[kb]]>=0){ double *bp=nw_bvp(pc[d->con_mask[kb]]); bp[3*k+1]+=sn; bp[3*k+2]+=sp; }
             if(!car_fix(d,kb)){ JB(k,1+dir,1,1)-=gn*Bpn; JB(k,1+dir,2,2)-=gp*Bmp; }
         }
         double R,dRn,dRp; recombK(d,k,&R,&dRn,&dRp);
@@ -6390,26 +6417,27 @@ static void nw_assemble(Dev *d, const double *Va, unsigned drv, double *dIdV){
         double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9), A=d->rob_A[r];
         double pm = cn->phi_m>0. ? cn->phi_m : d->Cref, VG=Va[c]+d->Cref-pm;
         F[3*k]-=A*(Cox*(VG-d->phi[k])+cn->qox); JB(k,0,0,0)+=A*Cox;
-        if(drv && ((drv>>c)&1u)){
-            bv[3*k]-=A*Cox;                                  /* the gate's own voltage */
-            cv[3*k]-=A*Cox*a0*idt; gV+=A*Cox*a0*idt;         /* its charge -A C_ox (psi - V_G') */
+        int pj=pc[c+1];
+        if(drv && pj>=0){
+            nw_bvp(pj)[3*k]-=A*Cox;                          /* the gate's own voltage */
+            nw_cvp(pj)[3*k]-=A*Cox*a0*idt; G[pj*np+pj]+=A*Cox*a0*idt;   /* its charge -A C_ox (psi - V_G') */
         }
     }
-    if(!drv){ *dIdV=0.; return; }
+    if(!drv) return;
     /* the driven terminal's current: conduction out of its contact nodes,
        metal-contact exchange, displacement a0/dt dQ */
     for(size_t k=0;k<N;k++){
-        if(!nw_drv(d,k,drv)) continue;
-        int c=d->con_mask[k]; const Con *cn=&d->cons[c-1];
+        int jk=pc[d->con_mask[k]]; if(jk<0) continue;
+        int c=d->con_mask[k]; const Con *cn=&d->cons[c-1]; double *cv=nw_cvp(jk);
         int i,j,l; unidx(d,k,&i,&j,&l);
         double ek=d->eps[k];
         for(int dir=0;dir<6;dir++){
             size_t kb; double h,ar;
             if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->con_mask[kb]==c) continue;
-            int bdrv=nw_drv(d,kb,drv), bfix=is_dir(d,kb);
+            int bj=pc[d->con_mask[kb]], bfix=is_dir(d,kb);
             double eb=d->eps[kb], cf=(2.*ek*eb/(ek+eb))*ar/h;   /* Q += cf (psi_k - psi_b) */
             if(!bfix) cv[3*kb]-=cf*a0*idt;
-            if(!bdrv) gV+=cf*a0*idt;
+            if(bj!=jk){ G[jk*np+jk]+=cf*a0*idt; if(bj>=0) G[jk*np+bj]-=cf*a0*idt; }
             if(d->kind[k]!=K_SEMI || d->kind[kb]!=K_SEMI || cn->te) continue;
             const Mat *ma=MK(d,k); double VT=ma->VT;
             size_t kl= k<kb ? k : kb;
@@ -6418,19 +6446,18 @@ static void nw_assemble(Dev *d, const double *Va, unsigned drv, double *dIdV){
             double nk=d->n[k], pk=d->p[k], nb_=d->n[kb], pb=d->p[kb];
             double sD=(gn*(nb_*dB(Dn)+nk*dB(-Dn))+gp*(pk*dB(Dp)+pb*dB(-Dp)))/VT;   /* dI/d psi_b */
             if(!bfix) cv[3*kb]+=sD;
-            if(!bdrv) gV-=sD;
+            if(bj!=jk){ G[jk*np+jk]-=sD; if(bj>=0) G[jk*np+bj]+=sD; }
             if(!car_fix(d,kb)){ cv[3*kb+1]+=gn*B(Dn); cv[3*kb+2]-=gp*B(-Dp); }
         }
     }
     for(int t=0;t<d->n_te;t++){                             /* metal contacts: linear in n, p */
-        int c=d->te_c[t]; if(!((drv>>c)&1u)) continue;
-        size_t k=d->te_k[t];
+        int c=d->te_c[t], pj=pc[c+1]; if(pj<0) continue;
+        size_t k=d->te_k[t]; double *cv=nw_cvp(pj);
         cv[3*k+1]+=Q*d->te_K[2*t]; cv[3*k+2]-=Q*d->te_K[2*t+1];
         for(int q=d->te_c0[t]+1;q<d->te_c0[t]+d->te_cn[t];q++){
             size_t kq=d->tc_k[q]; cv[3*kq+1]+=Q*d->tc_K[2*q]; cv[3*kq+2]-=Q*d->tc_K[2*q+1];
         }
     }
-    *dIdV=gV;
 }
 /* quasi-Fermi potentials of the free semiconductor nodes from (psi, n, p) */
 static void nw_qf(Dev *d){
@@ -6462,7 +6489,7 @@ static double nw_current(Dev *d, unsigned drv){
    1000 per iteration (stays positive; a front of falling densities drops by
    decades in a few iteration).
    Returns the largest density change relative to the local charge scale. */
-static double nw_apply(Dev *d, double lam, double dV, double Vc0, unsigned drv, int circ, double *Va, double *Vc){
+static double nw_apply(Dev *d, double lam, const double *dV, const double *Vc0, int np, const unsigned *pm, double *Va, double *Vc){
     size_t N=NN(d); int nc=d->n_cons; const double *dx=g_nw.dx, *cs=g_nw.cs, *b=g_nw.b0;
     double ec=0.;
     for(size_t k=0;k<N;k++){
@@ -6475,13 +6502,17 @@ static double nw_apply(Dev *d, double lam, double dV, double Vc0, unsigned drv, 
         double a=fmax(fabs(nn-n),fabs(pn-p))/sc; if(a>ec) ec=a;
         d->n[k]=nn; d->p[k]=pn;
     }
-    if(circ){
-        double s=lam*dV; *Vc=Vc0+s;
-        for(int c=0;c<nc;c++) if((drv>>c)&1u){ Va[c]=*Vc; d->cons[c].V=*Vc; }
+    if(np>0){
+        double sj[NPM]; signed char pc[NC_MAX+1]; pc[0]=-1;
+        for(int c=0;c<NC_MAX;c++) pc[c+1]=-1;
+        for(int j=0;j<np;j++){
+            sj[j]=lam*dV[j]; Vc[j]=Vc0[j]+sj[j];
+            for(int c=0;c<nc;c++) if((pm[j]>>c)&1u){ Va[c]=Vc[j]; d->cons[c].V=Vc[j]; if(pc[c+1]<0) pc[c+1]=(signed char)j; }
+        }
         for(size_t k=0;k<N;k++){
-            if(!nw_drv(d,k,drv)) continue;
-            d->phi[k]=b[3*k]+s;
-            if(car_fix(d,k)){ d->phi_n[k]=*Vc; d->phi_p[k]=*Vc; }
+            int j=pc[d->con_mask[k]]; if(j<0) continue;
+            d->phi[k]=b[3*k]+sj[j];
+            if(car_fix(d,k)){ d->phi_n[k]=Vc[j]; d->phi_p[k]=Vc[j]; }
         }
     }
     return ec;
@@ -6490,12 +6521,44 @@ static double nw_apply(Dev *d, double lam, double dV, double Vc0, unsigned drv, 
    state holds the starting guess, Va the voltages - those of the driven
    contacts are the start of the circuit's unknown when Reff > 0).  Returns
    1 when converged (state, Va and the contacts' V updated). */
+/* a small dense system (n <= NPM) by Gaussian elimination with partial
+   pivoting: factor A (n x n, row major) in place, then solve; a zero pivot
+   gives a zero component (as the one-port division did) */
+static void sm_lu(double *A, int n, int *pv){
+    for(int k=0;k<n;k++){
+        int p=k; for(int i=k+1;i<n;i++) if(fabs(A[i*n+k])>fabs(A[p*n+k])) p=i;
+        pv[k]=p;
+        if(p!=k) for(int c=0;c<n;c++){ double t=A[k*n+c]; A[k*n+c]=A[p*n+c]; A[p*n+c]=t; }
+        if(A[k*n+k]==0.) continue;
+        for(int i=k+1;i<n;i++){ double f=A[i*n+k]/A[k*n+k]; A[i*n+k]=f; for(int c=k+1;c<n;c++) A[i*n+c]-=f*A[k*n+c]; }
+    }
+}
+static void sm_solve(const double *A, int n, const int *pv, double *x){
+    for(int k=0;k<n;k++){ if(pv[k]!=k){ double t=x[k]; x[k]=x[pv[k]]; x[pv[k]]=t; }
+                          for(int i=k+1;i<n;i++) x[i]-=A[i*n+k]*x[k]; }
+    for(int k=n-1;k>=0;k--){
+        double s=x[k]; for(int c=k+1;c<n;c++) s-=A[k*n+c]*x[c];
+        x[k] = A[k*n+k]!=0. ? s/A[k*n+k] : 0.;
+    }
+}
+static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const double *Gm, const double *Sm, int maxit,
+                      double tol, int *iters, double *res);
 static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, double Sc, int maxit, double tol,
                     int *iters, double *res){
+    return nw_solve_p(d,Va,(circ && drv)?1:0,&drv,&Gc,&Sc,maxit,tol,iters,res);
+}
+/* With np ports (pm[j] their contact masks): the circuit's equations
+   sum_i Gm[j,i] V_i + I_j = Sm[j] (I_j the port's total current into the
+   device), the port voltages as np extra unknowns - the bordered system by
+   np + 1 back-substitutions with the same factors. */
+static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const double *Gm, const double *Sm, int maxit,
+                      double tol, int *iters, double *res){
     size_t N=NN(d), nu=3*N; int nc=d->n_cons;
-    if(!nw_alloc(d)) return 0;
-    circ = circ && drv;
-    double Vc=0.; for(int c=0;c<nc;c++) if((drv>>c)&1u){ Vc=Va[c]; break; }
+    if(!nw_alloc(d) || !nw_ports_alloc(np)) return 0;
+    if(np>NPM) return 0;
+    const int circ = np>0;
+    double Vc[NPM]={0.}, dV[NPM]={0.}, Vc0[NPM], fc[NPM], dcc[NPM*NPM], Gd[NPM*NPM], M[NPM*NPM]; int pv[NPM];
+    for(int j=0;j<np;j++) for(int c=0;c<nc;c++) if((pm[j]>>c)&1u){ Vc[j]=Va[c]; break; }
     double *F=g_nw.F, *dx=g_nw.dx, *cs=g_nw.cs, *rs=g_nw.rs;
     double span=0.; for(int c=0;c<nc;c++) for(int e=0;e<nc;e++) span=fmax(span,fabs(Va[c]-Va[e]));
     const double psimax=fmax(1.,0.25*span);
@@ -6520,10 +6583,13 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
             tun_scatter(d,h); te_scatter(d,h);
             memcpy(g_nw.tk[h],d->tk,N*sizeof(double)); memcpy(g_nw.tg[h],d->tg,N*sizeof(double));
         }
-        double dIdV=0., t0=wtime();
-        nw_assemble(d,Va,circ?drv:0u,&dIdV);
-        double fc=0., dcc=1.;
-        if(circ){ fc=Gc*Vc+nw_current(d,drv)-Sc; dcc=Gc+dIdV; }      /* G V + I = S */
+        double t0=wtime();
+        nw_assemble_p(d,Va,np,pm,Gd);
+        for(int j=0;j<np;j++){                                         /* G V + I = S */
+            double f=0.;
+            for(int i=0;i<np;i++){ f+=Gm[j*np+i]*Vc[i]; dcc[j*np+i]=Gm[j*np+i]+Gd[j*np+i]; }
+            fc[j]=f+nw_current(d,pm[j])-Sm[j];
+        }
         nw_scales(d);
         double t1=wtime(); g_nwt[0]+=t1-t0;
         /* a fresh factorisation, or the last one again (a simplified Newton
@@ -6534,7 +6600,7 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
            breakdown: always a fresh factorisation) */
         const int fresh = refac || full!=fullp || NW_CHORD<=0. || !g_nw.dc || (d->models&256);
         if(fresh){
-            if(!nw_factor(d,circ)){ if(d->verbose) fprintf(stderr,"semisim: Newton: no direct solver for this mesh, or a singular Jacobian\n"); break; }
+            if(!nw_factor(d,np)){ if(d->verbose) fprintf(stderr,"semisim: Newton: no direct solver for this mesh, or a singular Jacobian\n"); break; }
             memcpy(g_nw.rsf,rs,nu*sizeof(double)); memcpy(g_nw.csf,cs,nu*sizeof(double)); nfac++; g_nwt[4]+=1.;
         }
         fullp=full;
@@ -6542,7 +6608,7 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
         const int rf = fresh ? 0 : -1;                   /* (refinement against the factorised matrix only) */
         double t2=wtime(); g_nwt[1]+=t2-t1;
         /* dx = -J^-1 F */
-        double *y=g_nw.y2, *yb=g_nw.tb, fres=0.;
+        double *y=g_nw.y2, fres=0.;
         for(size_t q=0;q<nu;q++){ double f=F[q]/rs[q]; if(fabs(f)>fres) fres=fabs(f); y[q]=-F[q]/rsu[q]; }
         /* the equations hold to round-off (scaled residual): converged,
            whatever the update - in a floating region (the drift region of
@@ -6569,18 +6635,28 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
         }
         nw_lsolve(d,y,rf);
         for(size_t q=0;q<nu;q++) dx[q]=y[q]*csu[q];
-        double dV=0., c2den=1.;
         if(circ){
-            for(size_t q=0;q<nu;q++) yb[q]=g_nw.bv[q]/rsu[q];
-            nw_lsolve(d,yb,rf);
-            double c1=0., c2=0.;
-            for(size_t q=0;q<nu;q++){
-                double cvu=g_nw.cv[q]; if(cvu==0.) continue;
-                c1+=cvu*dx[q]; c2+=cvu*yb[q]*csu[q];
+            for(int i=0;i<np;i++){
+                double *yb=nw_ybp(i), *bv=nw_bvp(i);
+                for(size_t q=0;q<nu;q++) yb[q]=bv[q]/rsu[q];
+                nw_lsolve(d,yb,rf);
             }
-            double den=dcc-c2; c2den=den;
-            dV = den!=0. ? (-fc-c1)/den : 0.;
-            for(size_t q=0;q<nu;q++) dx[q]-=yb[q]*csu[q]*dV;
+            double c1[NPM];
+            for(int j=0;j<np;j++){
+                const double *cv=nw_cvp(j); double a=0., c2[NPM]={0.};
+                for(size_t q=0;q<nu;q++){
+                    double cvu=cv[q]; if(cvu==0.) continue;
+                    a+=cvu*dx[q];
+                    for(int i=0;i<np;i++) c2[i]+=cvu*nw_ybp(i)[q]*csu[q];
+                }
+                c1[j]=a;
+                for(int i=0;i<np;i++) M[j*np+i]=dcc[j*np+i]-c2[i];
+            }
+            sm_lu(M,np,pv);
+            for(int j=0;j<np;j++) dV[j]=-fc[j]-c1[j];
+            sm_solve(M,np,pv,dV);
+            for(int i=0;i<np;i++){ const double *yb=nw_ybp(i); double v=dV[i];
+                                   for(size_t q=0;q<nu;q++) dx[q]-=yb[q]*csu[q]*v; }
         }
         /* damping: psi moves by at most psimax per iteration; a large
            correction (a diode turning from conduction to blocking bends I(V)
@@ -6591,7 +6667,8 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
            n + p + |N_D - N_A| (a trace carrier's relative change does not count) */
         double t3=wtime(); g_nwt[2]+=t3-t2;
         for(size_t k=0;k<N;k++){ g_nw.b0[3*k]=d->phi[k]; g_nw.b0[3*k+1]=d->n[k]; g_nw.b0[3*k+2]=d->p[k]; }
-        double mp=fabs(dV), mc=0.;
+        double mp=0., mc=0.;
+        for(int j=0;j<np;j++) mp=fmax(mp,fabs(dV[j]));
         for(size_t k=0;k<N;k++){
             if(!is_dir(d,k)) mp=fmax(mp,fabs(dx[3*k]));
             if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
@@ -6617,32 +6694,41 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
         }
         double w0=fmax(mp/0.02585,mc), lam = mp>psimax ? psimax/mp : 1.;
         if(it==1) g_nw.w1=w0;
-        double Vc0=Vc, ec=0.;
+        double ec=0.; for(int j=0;j<np;j++) Vc0[j]=Vc[j];
         for(int ls=0;ls<8;ls++){
-            ec=nw_apply(d,lam,dV,Vc0,drv,circ,Va,&Vc);
+            ec=nw_apply(d,lam,dV,Vc0,np,pm,Va,Vc);
             if(w0<=1. || ls==7) break;
             /* simplified correction at the trial point */
             double dIdVt;
             nw_assemble(d,Va,0u,&dIdVt);
-            double fct = circ ? Gc*Vc+nw_current(d,drv)-Sc : 0.;
             double *tb=y;                           /* (free now: dx holds the correction) */
             for(size_t q=0;q<nu;q++) tb[q]=-F[q]/rsu[q];
             nw_lsolve(d,tb,-1);
-            double dVb=0.;
+            double dVb[NPM]={0.};
             if(circ){
-                double c1=0.;
-                for(size_t q=0;q<nu;q++){ double cvu=g_nw.cv[q]; if(cvu!=0.) c1+=cvu*tb[q]*csu[q]; }
-                dVb = c2den!=0. ? (-fct-c1)/c2den : 0.;
+                for(int j=0;j<np;j++){
+                    double fct=0.;
+                    for(int i=0;i<np;i++) fct+=Gm[j*np+i]*Vc[i];
+                    fct=fct+nw_current(d,pm[j])-Sm[j];
+                    const double *cv=nw_cvp(j); double c1=0.;
+                    for(size_t q=0;q<nu;q++){ double cvu=cv[q]; if(cvu!=0.) c1+=cvu*tb[q]*csu[q]; }
+                    dVb[j]=-fct-c1;
+                }
+                sm_solve(M,np,pv,dVb);
             }
-            double w=fabs(dVb)/0.02585;
+            double w=0.;
+            for(int j=0;j<np;j++) w=fmax(w,fabs(dVb[j])/0.02585);
             for(size_t k=0;k<N;k++){
-                double xp=(tb[3*k]-(circ?yb[3*k]*dVb:0.))*csu[3*k];
+                double xp=tb[3*k];
+                for(int i=0;i<np;i++) xp-=nw_ybp(i)[3*k]*dVb[i];
+                xp*=csu[3*k];
                 if(!is_dir(d,k)) w=fmax(w,fabs(xp)/0.02585);
                 if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
                 double S=d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
                 for(int r=1;r<3;r++){
-                    double xr=(tb[3*k+r]-(circ?yb[3*k+r]*dVb:0.))*csu[3*k+r];
-                    w=fmax(w,fabs(xr)/S);
+                    double xr=tb[3*k+r];
+                    for(int i=0;i<np;i++) xr-=nw_ybp(i)[3*k+r]*dVb[i];
+                    w=fmax(w,fabs(xr*csu[3*k+r])/S);
                 }
             }
             if(w<=(1.-0.25*lam)*w0) break;
@@ -6679,7 +6765,7 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
             else for(int c=0;c<nc;c++) if(fabs(Ik[c]-Ip[c])>fmax(itol*fabs(Ik[c]),3e-14*Sk[c])) icv=0;
             memcpy(Ip,Ik,sizeof(double)*nc); haveI=1;
         }
-        if(d->verbose>1) fprintf(stderr,"  newton %2d dpsi=%.3e dc=%.3e lam=%.3f |F|=%.2e Vc=%.6g path=%d%s%s\n",it,ep,ec,lam,fres,Vc,g_nw.path,
+        if(d->verbose>1) fprintf(stderr,"  newton %2d dpsi=%.3e dc=%.3e lam=%.3f |F|=%.2e Vc=%.6g path=%d%s%s\n",it,ep,ec,lam,fres,Vc[0],g_nw.path,
                                  g_nw.dmu_on?" mu'":"",fresh?"":" (old LU)");
         if(lam>=1. && err<tol && icv){
             /* a steady state reached by steps with reused factors still has
@@ -6984,9 +7070,12 @@ void api3_tr_restart(void){ Dev *d=&gdev; if(d->tr_nh>1) d->tr_nh=1; }
    - api3_get_contact_I - are then the total terminal currents), 0 when not,
    -1 when a circuit is asked for on the Gummel path (solve it outside).  The
    level is kept only by api3_tr_accept. */
+/* the ports of a circuit with several (api3_tr_ports; tr_solve mode 4) */
+static struct { int np; unsigned pm[NPM]; double G[NPM*NPM], S[NPM]; } g_tp;
 static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv, int mode,
                     double p1, double p2, double p3, double *out){
     Dev *d=&gdev;
+    if(mode==4){ drv=0u; for(int j=0;j<g_tp.np;j++) drv|=g_tp.pm[j]; if(!g_tp.np) mode=0; }
     if(out) for(int q=0;q<8;q++) out[q]=0.;
     if(!d->allocated || d->tr_nh<1 || !d->tr_x[0][0] || !(dt>0.)) return 0;
     size_t N=NN(d); int nc=d->n_cons, nh=d->tr_nh;
@@ -7016,6 +7105,7 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
             Gc=1./Rt; Sc=Gc*(p3-Lh*Ih/dt-Vh); circ=1;
         } else { mode=1; p1=p3; }
     } else if(mode==3){ Gc=0.; Sc=p1; circ=1; }
+    else if(mode==4) circ=1;
     if(mode==1) Veff=p1;
     int newton=nw_avail(d);
     if(circ && !newton) return -1;
@@ -7049,7 +7139,9 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
     set_vrange(d,Va); clamp_qf(d); apply_bc(d,Va); rebuild_np(d);
     int maxg = d->max_gummel>0 ? d->max_gummel : 100, its=0, tot=0, ok=0; double gtol=gummel_tol(d), res=0.;
     if(newton){
-        ok=nw_solve(d,Va,drv,circ,Gc,Sc,40,gtol,&its,&res); tot=its;
+        if(mode==4) ok=nw_solve_p(d,Va,g_tp.np,g_tp.pm,g_tp.G,g_tp.S,40,gtol,&its,&res);
+        else ok=nw_solve(d,Va,drv,circ,Gc,Sc,40,gtol,&its,&res);
+        tot=its;
     } else {
         ok=gummel(d,Va,maxg,gtol,&its,&res); tot=its;
         if(!ok && !g_stop){
@@ -7100,6 +7192,21 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
    of mode 2, with Rp (ohm, 0 = none) across it - a rectifier's smoothing
    capacitor and its load.  C <= 0: none.  Per simulated cell; it starts
    discharged at api3_tr_begin. */
+/* A circuit with np (<= 4) ports - port j: the contacts of mask pm[j],
+   moving together - seen by the device as its Norton equivalent at this
+   time level: sum_i G[j*np+i] V_i + I_j = S[j] (I_j the port's total
+   current into the device, A per simulated cell; G in S, S in A), set
+   before every api3_tr_step2(..., mode 4, ...) - the circuit's own elements
+   (companion models of its L and C, its sources) are the caller's.
+   Newton path only.  Returns np, or -1 (too many ports, overlapping masks). */
+int api3_tr_ports(int np, const int *pm, const double *G, const double *S){
+    if(np<0 || np>NPM) return -1;
+    unsigned all=0u;
+    for(int j=0;j<np;j++){ if(((unsigned)pm[j])&all || !pm[j]) return -1; all|=(unsigned)pm[j]; }
+    g_tp.np=np;
+    for(int j=0;j<np;j++){ g_tp.pm[j]=(unsigned)pm[j]; g_tp.S[j]=S[j]; for(int i=0;i<np;i++) g_tp.G[j*np+i]=G[j*np+i]; }
+    return np;
+}
 void api3_tr_load(double C, double Rp){
     Dev *d=&gdev; d->tr_Cl = C>0. ? C : 0.; d->tr_Rl = Rp>0. ? Rp : 0.;
 }

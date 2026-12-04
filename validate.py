@@ -2219,6 +2219,93 @@ def s28_bjt_design():
               max(m["fom"] for m in fb.values()) / 1e9, 5., 480., "range")
 
 
+def s29_circuits():
+    print("29. Circuit netlists: the device as a multi-port in a circuit (Norton reduction, ports solved in the "
+          "coupled Newton) - equivalences, energy balance, motor drive and double pulse against circuit theory")
+    import copy as _c
+    import semiagent as A
+
+    def dev(name):
+        d, _ = A.load_device(name); d = _c.deepcopy(d)
+        t, solver, models, T, graded = A.unpack(d)
+        M.setup_device(t, solver=solver, models=models, T=T, graded=graded); M.api_resolve()
+        return d, t, t["cons"], (t["Lx"], t["Ly"], t["Lz"])
+    pin = "Transient: Si PiN reverse recovery (t_rr)"
+    d, t, cons, L = dev(pin); m = M.tr_cells(L, d.get("power")); s = d["transient"]; w = s["wave"]; Rs = s["circ"]["R"]
+    ia = M.group_of(cons, "Anode")[0]
+    R0 = M.run_transient_dev(cons, s, L, d.get("power"))
+    tt = np.linspace(0, R0["t"][-1], 600); I0 = np.interp(tt, R0["t"], R0["I"][:, ia] * m); pk = np.max(np.abs(I0))
+    src = f"V1 in 0 step({w['v0']} {w['v1']} {w['td']} {w['tr']})\n"
+
+    def run(txt, t_end=None, **kw):
+        dev(pin)
+        return M.run_netlist(cons, M.parse_netlist(txt), t_end or M.tr_end_time(s), m=m, rtol=kw.get("rtol", s["rtol"]))
+    R1 = run(src + f"R1 in a {Rs}\ndevice Anode=a")
+    check(29, "PiN recovery through a series R: the netlist = the built-in circuit (max |dI| / I_peak)",
+          np.max(np.abs(np.interp(tt, R1["t"], R1["I"][:, ia] * m) - I0)) / pk, 0., 1e-6, "range")
+    R2 = run(src + f"R1 in a {Rs / 2}\nR2 k 0 {Rs / 2}\ndevice Anode=a Cathode=k")
+    check(29, "... R split between anode and cathode: two ports, the same current",
+          np.max(np.abs(np.interp(tt, R2["t"], R2["I"][:, ia] * m) - I0)) / pk, 0., 1e-5, "range")
+    # a resistor across the device couples the two ports (off-diagonal Norton terms): its Thevenin equivalent
+    Rp = 50.; Ra, Rb = 1.0, 0.9
+    R3 = run(src + f"R1 in a {Ra}\nR2 k 0 {Rb}\nRp a k {Rp}\ndevice Anode=a Cathode=k")
+    f = Rp / (Ra + Rb + Rp); Rth = (Ra + Rb) * Rp / (Ra + Rb + Rp)
+    R4 = run(f"V1 in 0 step({w['v0'] * f} {w['v1'] * f} {w['td']} {w['tr']})\nR1 in a {Rth}\ndevice Anode=a")
+    I3 = np.interp(tt, R3["t"], R3["I"][:, ia] * m); I4 = np.interp(tt, R4["t"], R4["I"][:, ia] * m)
+    check(29, "... a resistor across it (ports coupled) = its one-port Thevenin equivalent",
+          np.max(np.abs(I3 - I4)) / np.max(np.abs(I4)), 0., 1e-5, "range")
+    check(29, "... energy balance of that run (Tellegen: sum of absorbed energies / sum of their sizes)",
+          abs(M.nl_metrics(R3, M.parse_netlist(src + f"R1 in a {Ra}\nR2 k 0 {Rb}\nRp a k {Rp}\ndevice Anode=a Cathode=k"))
+              ["Ebal"]), 0., 1e-9, "range")
+    # an inductor: the built-in series R-L against the netlist's L (both step-controlled to rtol 1e-4)
+    s5 = dict(_c.deepcopy(s), rtol=1e-4); s5["circ"]["L"] = 1e-6
+    dev(pin); R5 = M.run_transient_dev(cons, s5, L, d.get("power"))
+    R6 = run(src + f"R1 in b {Rs}\nL1 b a 1u\ndevice Anode=a", rtol=1e-4)
+    m5 = R5["metrics"]; R6.update(tgt=[ia], s=s5); m6 = M.tr_metrics(R6)
+    check(29, "... with 1 µH in series: the netlist's inductor = the built-in one - I_RM (both at rtol 1e-4)",
+          m6["IRM"], m5["IRM"], 1e-3, "rel")
+    check(29, "... and Q_rr", m6["Qrr"], m5["Qrr"], 2e-3, "rel")
+    # PWM motor drive: ripple and mean current against the buck-converter formulas
+    f_, D_, Vdc, E_, Ra_, La = 20e3, 0.5, 48., 20., 0.5, 200e-6
+    net = M.parse_netlist(M.NL_MOTOR)
+    dev(pin); R7 = M.run_netlist(cons, net, 20 / f_, m=m, rtol=1e-3); R7["T"] = M.nl_period(net)
+    mt = M.nl_metrics(R7, net); Im, dI = mt["Imean_M1.L"], mt["ripple_M1.L"]
+    tq = R7["t"]; k0 = tq >= tq[-1] - 1 / f_
+    trap = getattr(np, "trapezoid", None) or np.trapz
+    tl, Vd = tq[k0], R7["nodes"]["m"][k0]; on = Vd > Vdc / 2                    # the switch conducts
+    Dn = float(trap(on.astype(float), tl)) * f_                                 # (the effective duty: its ramps)
+    tp = tq[-1] - 1 / f_                                                        # the plateaus: mid-on, mid-off
+    Vsw = Vdc - float(np.interp(tp + 0.25 / f_, tq, R7["nodes"]["m"])); VF = -float(np.interp(tp + 0.75 / f_, tq, R7["nodes"]["m"]))
+    Ith = (Dn * (Vdc - Vsw) - (1 - Dn) * VF - E_) / Ra_
+    check(29, "PWM motor drive (48 V, 20 kHz, 50 %), last of 20 periods: mean current = (D (V_DC - V_sw) - (1 - D) V_F - E) / R_a",
+          Im / Ith - 1., -0.03, 0.03, "range", f"({Im:.3f} A vs {Ith:.3f} A; D {Dn:.4f} at half voltage - "
+                                               "1 % of D is 5 % of I here; V_F {VF:.2f} V)")
+    dth = (Vdc - Vsw - E_ - Ra_ * Im) * Dn / (f_ * La)
+    check(29, "... ripple = (V_DC - V_sw - E - R_a I) D / (f L_a)", dI / dth - 1., -0.03, 0.03, "range",
+          f"({dI:.3f} A vs {dth:.3f} A)")
+    check(29, "... energy balance over 20 periods (Tellegen)", abs(mt["Ebal"]), 0., 1e-6, "range")
+    # the mechanical model: the steady speed of a motor fed through the (forward) PiN
+    k_, J_, B_, TL, Rm, Lm, V0 = 0.1, 2e-6, 1e-5, 0.05, 1.0, 1e-4, 12.
+    txt = (f"Vs dc 0 {V0}\nM1 m 0 r={Rm} l={Lm} k={k_} j={J_} b={B_} tl={TL}\ndevice Anode=dc Cathode=m")
+    net8 = M.parse_netlist(txt); dev(pin); R8 = M.run_netlist(cons, net8, 20e-3, m=m, rtol=1e-4)
+    w8 = R8["nodes"]["M1.w"][-1]; i8 = R8["branches"]["M1.L"][-1]; VF8 = V0 - R8["nodes"]["m"][-1]
+    wth = (V0 - VF8 - Rm * TL / k_) / (k_ + Rm * B_ / k_)
+    check(29, "DC motor with its mechanics (J dw/dt = k i - B w - T_L) through the forward PiN: the steady speed",
+          w8 / wth - 1., -1e-3, 1e-3, "range", f"({w8:.3f} rad/s vs {wth:.3f}; i {i8:.4f} A)")
+    # double pulse: di/dt of pulse 1 (V/L_load) and of the commutation (V/L_s)
+    net9 = M.parse_netlist(M.NL_DPT); dev(pin); R9 = M.run_netlist(cons, net9, 8e-6, m=m, rtol=1e-3)
+    tq = R9["t"]; iL = R9["branches"]["Lload"]; mk = (tq > 1.2e-6) & (tq < 2.5e-6)
+    sl = np.polyfit(tq[mk], iL[mk], 1)[0]                                       # (a fit: the loop's ringing averages out)
+    Vl = float(np.mean((R9["nodes"]["dc"] - R9["nodes"]["sw"])[mk]))
+    check(29, "double-pulse test: di/dt of the first pulse = V_L / L_load (V_L = V_DC less the switch's and L_s' drops)",
+          sl, Vl / 100e-6, 2e-3, "rel", f"({sl / 1e6:.4f} A/µs, V_L {Vl:.2f} V)")
+    R9.update(tgt=[ia], s=dict(circ=dict(kind="net"))); m9 = M.tr_metrics(R9)
+    check(29, "... the diode's recovered charge is part of the plasma stored at the zero crossing (Q_rr / Q_s)",
+          m9["Qrr"] / m9["Qs0"], 0.2, 1.0, "range", f"(Q_rr {m9['Qrr'] * 1e6:.2f} µC, Q_s {m9['Qs0'] * 1e6:.2f} µC, "
+                                                  f"I_RM {m9['IRM']:.1f} A at {-m9['didt'] / 1e6:.0f} A/µs)")
+    check(29, "... energy balance of the double-pulse run", abs(M.nl_metrics(R9, net9)["Ebal"]), 0., 1e-4, "range")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -2226,7 +2313,7 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             18: s18_parameters_analysis, 19: s19_mosfet_analysis, 20: s20_sic_anisotropy,
             21: s21_sic_channel, 22: s22_incomplete_ionisation, 23: s23_doping_profiles,
             24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient,
-            27: s27_newton, 28: s28_bjt_design}
+            27: s27_newton, 28: s28_bjt_design, 29: s29_circuits}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
