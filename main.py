@@ -4947,7 +4947,9 @@ def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None):
          the open-base transistor alike), but at least the last converged
          voltage; without two resolved points, the middle of the interval;
       3. the current jumps tenfold between neighbouring converged points (a
-         series resistance can keep the solver converging past breakdown).
+         series resistance can keep the solver converging past breakdown),
+         counted from at least 4 floors (just above the floor a current is
+         still mostly round-off).
     Only points with |V| >= vmin count (a forward-biased junction's current
     rises steeply too)."""
     V=np.asarray(V,float); J=np.abs(np.asarray(J,float)); cv=np.asarray(conv,bool)
@@ -4983,8 +4985,11 @@ def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None):
                 if (x-V[k0])*(V[k0]-V[kp])>=0 and abs(x-V[k0])<=abs(lim-V[k0]):
                     BV=float(x); how+=f"; 1/I extrapolates to zero at {x:.4g} V"
             return BV,how
+    # a current only a few floors above the resolution is still mostly round-off (Newton's leakage below
+    # breakdown reaches ~4 floors, more with some compilers): a tenfold rise counts from at least 4 floors
+    ref=np.maximum(J,4.*np.asarray(floor,float)) if floor is not None else J
     for a,b in zip(idx[:-1],idx[1:]):
-        if big[b] and J[b]>=10.*J[a]:
+        if big[b] and J[b]>=10.*ref[a]:
             return float(V[a]),f"the current jumps {J[b]/J[a]:.0f}x between {V[a]:.4g} and {V[b]:.4g} V"
     return None,"no breakdown in the sweep range"
 

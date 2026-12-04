@@ -71,6 +71,10 @@
   could not move past the last solved voltage at all, the result said
   `BV > V` instead of `BV ≈ V (solver stall)` - the GaN diode of
   validation section 25 on some computers.
+- Breakdown read from a tenfold current rise: the rise now counts from at
+  least 4 current floors. Just above the floor, Newton's leakage below
+  breakdown is still round-off; with clang (macOS) the 1e16 Si diode read
+  about 41 V instead of 52 V.
 - Still open: IGBT forward blocking does not converge with either solver
   (the floating n⁻ base); the help says so.
 
