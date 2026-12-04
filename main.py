@@ -3228,6 +3228,117 @@ def _sce_template(arch,L):
     return T
 SCE_TEMPLATES={SCE_NAMES[(a,L)]:_sce_template(a,L) for L in SCE_L for a in SCE_ARCH}
 
+# ── BJT design grid: four unwanted effects (rows), a plain design and two fixes (columns) ──
+# Every cell is a 2-D NPN section (extruded along z).  The row decides what is
+# measured (bjt_run_cell) and how it is shown (Compare devices, kind 'bjt').
+BJT_ROWS=("crowd","kirk","early","bv")
+BJT_ROW_LAB={"crowd":"Emitter current crowding","kirk":"Kirk effect (base push-out)",
+             "early":"Early effect (base-width modulation)","bv":"Breakdown vs speed (open-base BV_CEO)"}
+BJT_ROW_SHORT={"crowd":"Emitter crowding","kirk":"Kirk effect","early":"Early effect","bv":"BV vs speed"}
+BJT_COL_LAB=("Plain design","Fix 1","Fix 2")
+BJT_VCE=2.0                                 # V_CE of the Gummel sweeps
+BJT_VBE_EARLY=0.75                          # V_BE of the output curves
+def _bjt_crowd(nf,tb=0.,Nb=3e17):
+    """Emitter-crowding section: 20 um of emitter as one stripe (nf = 1) or
+    nf fingers, p+ base contacts beside every stripe; tb > 0 puts a
+    tb-thick n-type ballast resistor (Nb) on top of every finger (an oxide
+    beside them, p+ plugs up to the base contacts)."""
+    if tb<=0: return _crowd_bjt(nf)
+    Lx,Lz=43000.,1000.; yE,yB,yX,yC=150.,350.,300.,1500.; o=tb; Ly=2000.+o
+    if nf==1: bases=[(0.,10500.),(32500.,Lx)]; ems=[(11500.,31500.)]
+    else:
+        w=20000./nf; bases=[]; ems=[]; x=0.; bw=(Lx-20000.-2*nf*1000.)/(nf+1)
+        for k in range(nf):
+            bases.append((x,x+bw)); x+=bw+1000.; ems.append((x,x+w)); x+=w+1000.
+        bases.append((x,Lx))
+    regs=[Reg("SiO2",0,0,0,Lx,o,Lz,"n",0.,"oxide"),
+          Reg("Si",0,o,0,Lx,Ly,Lz,"n",3e16,"n collector (3e16)"),
+          Reg("Si",0,o+yC,0,Lx,Ly,Lz,"n",1e19,"n+ substrate"),
+          Reg("Si",0,o,0,Lx,o+yB,Lz,"p",1e17,"p base (1e17)")]
+    for k,(a,b) in enumerate(ems):
+        regs.append(Reg("Si",a,o,0,b,o+yE,Lz,"n",2e19,f"n+ emitter {k+1}"))
+        regs.append(Reg("Si",a,0,0,b,o,Lz,"n",Nb,f"emitter ballast {k+1} ({Nb:.0e})"))
+    plugs=[]
+    for k,(a,b) in enumerate(bases):
+        regs.append(Reg("Si",a,o,0,b,o+yX,Lz,"p",1e19,f"p+ base {k+1}"))
+        pa,pb=(a+500. if a>0 else a),(b-500. if b<Lx else b); plugs.append((pa,pb))
+        regs.append(Reg("Si",pa,0,0,pb,o,Lz,"p",1e19,f"p+ base plug {k+1}"))
+    cons=[con_part(2,a/Lx,b/Lx,0.,1.,0,0.0,f"Emitter {k+1}",net="Emitter") for k,(a,b) in enumerate(ems)]
+    cons+=[con_part(2,pa/Lx,pb/Lx,0.,1.,0,0.6,f"Base {k+1}",net="Base") for k,(pa,pb) in enumerate(plugs)]
+    cons.append(con_full(3,0,BJT_VCE,"Collector"))
+    edges=sorted({v for ab in ems+bases+plugs for v in ab if 0<v<Lx})
+    return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=150,Ny=56,Nz=2,regs=regs,cons=cons,
+                ivS=0.6,ivE=0.98,ivN=20,ivnet="Base",ivout="Collector",prof="Emitter",
+                dense_x=edges,dense_y=[o,o+yE,o+yX,o+yB,o+yC],dense_z=[],cut="X",models=M_DEFAULT,
+                desc=f"Emitter current crowding: {nf} x {20/nf:g} um emitter fingers, each on a {tb:g} nm "
+                     f"n-type ballast resistor ({Nb:.0e}) - Gummel plot; Current tab ▸ Contact = Emitter")
+def _bjt_kirk(NC,sic=None):
+    """The Kirk-effect NPN (collector NC); sic = (doping, width nm): a
+    selectively implanted collector - that doping only under the emitter."""
+    t=_kirk_bjt(NC)
+    if sic:
+        yB,tC=450.,850.
+        t["regs"].insert(3,Reg("Si",0,yB,0,sic[1],yB+tC,t["Lz"],"n",sic[0],f"SIC ({sic[0]:.0e}, under the emitter)"))
+        t["dense_x"]=sorted(set(t["dense_x"]+[sic[1]]))
+        t["desc"]=(f"Kirk effect: NPN Gummel plot, collector {NC:.0e} with a selectively implanted collector "
+                   f"({sic[0]:.0e}) under the emitter - f_T and beta vs I_C")
+    return t
+def _bjt_early(NB,NC=1e16):
+    t=_fx_bjt(NC=NC,NB=NB,Vbe=BJT_VBE_EARLY,Vce=0.)
+    t.update(ivS=0.,ivE=5.,ivN=26,ivnet="Collector",ivout="Collector",
+             desc=f"Early effect: NPN output curve I_C(V_CE) at V_BE = {BJT_VBE_EARLY:g} V, base {NB:.0e}, "
+                  f"collector {NC:.0e} cm^-3")
+    return t
+def _bjt_bv(NC,tC,step=None):
+    """Open-base NPN with impact ionisation; step = (doping, depth nm): the
+    collector below that depth (from the base) doped heavier - a stepped
+    (retrograde) collector."""
+    t=_fx_bjt(NC=NC,NB=1e17,tC=tC,Vbe=0.,Vce=0.,ii=True)
+    t.update(Nx=40,Nz=3,ivS=0.,ivE=30.,ivN=31,ivnet="Collector",ivout="Collector",ivfloat="Base",bv_thr=0.)
+    if step:
+        yB=450.; t["regs"].insert(2,Reg("Si",0,yB+step[1],0,t["Lx"],yB+tC,t["Lz"],"n",step[0],
+                                        f"n collector, lower part ({step[0]:.0e})"))
+        t["dense_y"]=sorted(set(t["dense_y"]+[yB+step[1]]))
+    t["desc"]=(f"Breakdown vs speed: open-base NPN (BV_CEO), collector {tC/1e3:g} um "
+               +(f"{NC:.0e} over {step[1]/1e3:g} um, then {step[0]:.0e}" if step else f"{NC:.0e}")
+               +" - impact ionisation on")
+    return t
+# (row, column): (name, builder, one line on what the design does)
+BJT_DESIGNS={
+    ("crowd",0):("BJT design: one wide emitter (20 um)",lambda:_bjt_crowd(1),
+                 "one 20 µm emitter stripe: the base current reaches its middle through the pinched base"),
+    ("crowd",1):("BJT design: four 5 um emitter fingers",lambda:_bjt_crowd(4),
+                 "the same 20 µm as four fingers, a base contact beside each: a quarter of the path, 1/16 of the drop"),
+    ("crowd",2):("BJT design: fingers with emitter ballast",lambda:_bjt_crowd(4,500.,3e17),
+                 "the four fingers, each on a 0.5 µm n-type ballast resistor: a finger part that takes more current gets less V_BE"),
+    ("kirk",0):("BJT design: light collector (1e16)",lambda:_bjt_kirk(1e16),
+                "collector 1e16: the injected electrons outnumber the doping at J_K ≈ q v_sat N_C"),
+    ("kirk",1):("BJT design: heavier collector (1e17)",lambda:_bjt_kirk(1e17),
+                "collector 1e17 everywhere: 10x the Kirk current density - and the capacitance and low BV everywhere"),
+    ("kirk",2):("BJT design: selectively implanted collector",lambda:_bjt_kirk(1e16,(3e17,1000.)),
+                "SIC: 3e17 only under the emitter, the extrinsic base keeps the light collector"),
+    ("early",0):("BJT design: light base (5e16)",lambda:_bjt_early(5e16),
+                 "base 5e16: high gain, but the collector's depletion region eats into the neutral base"),
+    ("early",1):("BJT design: heavy base (2e17)",lambda:_bjt_early(2e17),
+                 "base 2e17: barely depleted - V_A up, gain down (more base charge to cross)"),
+    ("early",2):("BJT design: light collector (1e15)",lambda:_bjt_early(8e16,NC=1e15),
+                 "collector 1e15 (base 8e16): the depletion region spreads into the collector instead of the base"),
+    ("bv",0):("BJT design: thin heavy collector",lambda:_bjt_bv(1e17,500.),
+              "0.5 µm collector, 1e17: fast (short transit, high Kirk current) but breaks down early"),
+    ("bv",1):("BJT design: thick light collector",lambda:_bjt_bv(1e16,3000.),
+              "3 µm collector, 1e16: holds the field - slow"),
+    ("bv",2):("BJT design: stepped collector",lambda:_bjt_bv(1e16,1500.,(1e17,1000.)),
+              "1 µm at 1e16 to hold the field, then 0.5 µm at 1e17: half the thickness of the rugged one, twice its Kirk current"),
+}
+def _bjt_template(row,col):
+    nm,f,why=BJT_DESIGNS[(row,col)]
+    def T():
+        t=f(); t["desc"]=t.get("desc","")
+        return t
+    T.__doc__=(f"{nm} - the {BJT_ROW_LAB[row].lower()} row of the BJT design grid (Analysis → BJT design…): {why}.")
+    return T
+BJT_TEMPLATES={BJT_DESIGNS[k][0]:_bjt_template(*k) for r in BJT_ROWS for k in [(r,0),(r,1),(r,2)]}
+
 TEMPLATES = {
     # ── textbook / idealised structures ──────────────────────────
     "PN Diode":T_pn,"PIN Diode":T_pin,"Schottky":T_schottky,
@@ -3286,6 +3397,7 @@ TEMPLATES = {
     "Transient: Si PiN half-wave rectifier with capacitor": T_tr_pin_smoothing,
     # ── short-channel effects grid (planar / FinFET / GAA x 3 gate lengths) ──
     **SCE_TEMPLATES,
+    **BJT_TEMPLATES,
 }
 # Template variants for the A/B compare (I-V tab): label -> template dict
 TEMPLATE_VARIANTS = {
@@ -3322,6 +3434,7 @@ TEMPLATE_GROUPS = [
         "FinFET (tapered, rounded fin)","GAA nanowire FET (round)",
         "n-JFET"]),
     ("Short-channel effects (planar / FinFET / GAA)", list(SCE_TEMPLATES)),
+    ("BJT design grid (crowding / Kirk / Early / breakdown)", list(BJT_TEMPLATES)),
     ("Gate dielectrics & tunnelling", ["Gate leakage: 1.2nm SiO2 NMOS","Gate leakage: HfO2 high-k NMOS",
         "Fowler-Nordheim: 8nm SiO2 MOS"]),
     ("Power switches", ["VDMOS","LDMOS","Si Trench MOS","SiC Trench MOS","IGBT",
@@ -5578,6 +5691,208 @@ def sce_load_cell(path):
                 light=bool(res.get("light")) or any(st.get("state") is None for st in res["states"]),
                 nodes=(res.get("mesh") or {}).get("nodes"))
 
+# ── the BJT design grid's cells (GUI-independent: validate.py runs them) ──
+BJT_BUNDLED=os.path.join(DATA_DIR,"bjt_design")      # the grid computed for the release (light copies)
+BJT_CMP_TITLE="BJT design: emitter crowding, Kirk effect, Early effect, breakdown vs speed"
+BJT_MAPQ={"crowd":("lgJ","current density log₁₀|J|","A/cm²"),"kirk":("lgp","hole density log₁₀ p","cm⁻³"),
+          "early":("E","electric field |E|","kV/cm"),"bv":("E","electric field |E|","kV/cm")}
+def bjt_cell_path(folder,row,col):
+    return os.path.join(folder,f"bjt_{row}_{col}.npz")
+def _bjt_cut(s,row):
+    """The middle z-section of one solution: the row's map quantity (BJT_MAPQ),
+    the doping and the node kinds - float16/int8 to keep the files light."""
+    x,y,z=s["x"],s["y"],s["z"]; iz=len(z)//2
+    kind=np.rint(s["kind"][iz]).astype(np.int8); semi=kind==0
+    with np.errstate(all="ignore"):
+        if row=="crowd":
+            J=np.hypot(np.nan_to_num(s["Jx"][iz]),np.nan_to_num(s["Jy"][iz])); q=np.log10(np.where(semi&(J>0),J,np.nan))
+        elif row=="kirk": q=np.log10(np.where(semi,s["p"][iz],np.nan))
+        else:
+            phi=s["phi"][iz]                                   # |E| from the potential (V/cm -> kV/cm)
+            gy=np.gradient(phi,y*1e-7,axis=0) if len(y)>1 else np.zeros_like(phi)
+            gx=np.gradient(phi,x*1e-7,axis=1) if len(x)>1 else np.zeros_like(phi)
+            q=np.where(semi,np.hypot(gx,gy)*1e-3,np.nan)
+        Nn=np.where(semi,s["Nnet"][iz],np.nan)
+    f32=lambda a: np.asarray(a,np.float32)
+    return dict(x=f32(x),y=f32(y),kind=kind,q=np.asarray(np.clip(q,-6e4,6e4),np.float16),Nnet=f32(Nn))
+def bjt_metrics(row,cur):
+    """The numbers of one cell from its curves (cur, made by bjt_run_cell) and
+    its figure of merit 'fom' - the row's measure of how well the design
+    fights the effect (higher is better):
+      crowd: J(centre)/J(edge) of the emitter at the top of the Gummel sweep
+      kirk:  peak f_T (Hz)
+      early: V_A x beta (V)
+      bv:    f_T x BV_CEO (Hz V) - the Johnson figure."""
+    m=dict(row=row,kind="bjt")
+    f=lambda v: float(v) if v is not None and np.isfinite(v) else float("nan")
+    if row=="crowd":
+        m.update(ce=f(cur.get("ce")),Ic=f(cur.get("Ic_end")),beta=f(cur.get("beta_end")),Vbe=f(cur.get("Vbe_end")),
+                 unif=f(cur.get("unif")))
+        m["fom"]=m["ce"]
+    elif row in ("kirk","bv"):
+        g=cur.get("gain")
+        if g is not None and np.isfinite(g["fT"]).any():
+            k=int(np.nanargmax(g["fT"])); m.update(fT=f(g["fT"][k]),Ic_fT=f(g["IcT"][k]),beta=f(np.max(g["beta"])))
+            A=cur.get("Ae",0.)
+            if A>0: m["JK"]=m["Ic_fT"]/A
+        if row=="kirk": m["fom"]=m.get("fT",float("nan"))
+        else:
+            m["BV"]=f(cur.get("BV")); m["BV_how"]=cur.get("BV_how","")
+            m["fom"]=m.get("fT",float("nan"))*m["BV"]
+    elif row=="early":
+        e=cur.get("early"); m.update(VA=f(e["VA"]) if e else float("nan"),beta=f(cur.get("beta2")),Ic=f(cur.get("Ic2")))
+        m["fom"]=m["VA"]*m["beta"]
+    return m
+def bjt_run_cell(row,col,folder=None,job=None,nthreads=None):
+    """Solve one cell of the BJT design grid - the row's measurement:
+      crowd: Gummel plot (base 0.6 -> 0.98 V, V_CE 2 V); the emitter current
+             profile and the current-density map at its top
+      kirk:  Gummel plot (0.6 -> 1.1 V, V_CE 2 V): beta and f_T vs I_C; the
+             hole map at the top (the base pushed into the collector)
+      early: output curve (V_CE 0 -> 5 V at V_BE 0.75 V): V_A and beta; the
+             field map at 5 V
+      bv:    the Gummel plot (f_T) and the open-base collector sweep to
+             BV_CEO (impact ionisation); the field map at the last point
+    and (folder given) save it as a results file.  Returns the panel dict
+    of bjt_load_cell, or None when stopped."""
+    name,build,why=BJT_DESIGNS[(row,col)]
+    t0=build(); dev=template_device_json(name,t0)
+    t,solver,models,T,graded=device_from_json(dev)
+    tic=time.time()
+    if nthreads: api_threads(int(nthreads))
+    setup_device(t,solver=solver,models=models,T=T,graded=graded)
+    cons=t["cons"]; nc=len(cons); gr=dict(con_groups(cons)); E,B,Cc=gr["Emitter"],gr["Base"],gr["Collector"]
+    def va(VB,VC): return [VB if c in B else (VC if c in Cc else 0.) for c in range(nc)]
+    def tot(R,idx): return np.asarray(R["I"],float)[:,idx].sum(axis=1)
+    api_solve()                                                               # (contact areas: after a solve)
+    A=[api_conA(c) for c in range(nc)]; Ae=sum(A[c] for c in E)*1e4            # emitter contact area (cm^2)
+    cur=dict(Ae=Ae); sweeps=[]; states=[]; cut=None
+    def stop(): return job is not None and job.stop
+    def gummel_plot(VbE):
+        v=va(0.6,BJT_VCE); run_point(cons,None,None,v)
+        R=run_sweep(cons,B,0.6,VbE,26 if VbE>1. else 20,job=job,vapp=v,refine=False)
+        return R,v
+    if row in ("crowd","kirk","bv"):
+        R,v=gummel_plot(0.98 if row=="crowd" else 1.1)
+        if stop(): return None
+        Ib,Ic=tot(R,B),tot(R,Cc); cv=np.asarray(R["conv"],bool)
+        cur.update(gV=np.asarray(R["V"],float),gIb=np.abs(Ib),gIc=np.abs(Ic),gconv=cv)
+        cur["gain"]=bjt_gain_ft(R["V"],Ib,Ic,R["Qp"],R["conv"])
+        s=pull(); st=get_state()
+        sweeps.append(dict(name=f"Gummel plot, V_CE = {BJT_VCE:g} V",R=R,
+                           info=dict(tkey="Base",fkey=None,okey="Collector",vapp=v)))
+        states.append(dict(name="gummel_top",label=f"top of the Gummel plot (V_BE = {float(R['V'][-1]):g} V)",
+                           Vs=list(s["Vs"]),conv=bool(cv[-1]),vapp=va(float(R["V"][-1]),BJT_VCE),flt=[],Vx=None,state=st))
+        if row=="crowd":
+            pr=contact_profile(s,cons,E)
+            if pr:
+                ps=profile_stats(pr); us=[]; Js=[]
+                for lab,u,vv,J,W in pr["parts"]:
+                    w=W.sum(axis=1); us.append(np.asarray(u,float)); Js.append(np.abs((J*W).sum(axis=1)/np.where(w>0,w,1.)))
+                cur.update(prof_u=np.concatenate(us),prof_J=np.concatenate(Js),
+                           ce=min(abs(c)/abs(e) for c,e in ps["ce"]) if ps["ce"] else float("nan"),
+                           unif=float(np.mean(np.concatenate(Js))/np.max(np.concatenate(Js))))
+            cur.update(Ic_end=abs(Ic[-1]),beta_end=abs(Ic[-1]/Ib[-1]) if Ib[-1] else float("nan"),Vbe_end=float(R["V"][-1]))
+        if row in ("crowd","kirk"): cut=_bjt_cut(s,row)
+    if row=="early":
+        v=va(BJT_VBE_EARLY,0.); run_point(cons,None,None,v)
+        R=run_sweep(cons,Cc,0.,5.,26,job=job,vapp=v,refine=False)
+        if stop(): return None
+        Ib,Ic=tot(R,B),tot(R,Cc); Vc=np.asarray(R["V"],float)
+        cur.update(oV=Vc,oIc=np.abs(Ic),oIb=np.abs(Ib),oconv=np.asarray(R["conv"],bool))
+        cur["early"]=early_voltage(Vc,Ic,R["conv"]); j=int(np.argmin(np.abs(Vc-2.)))
+        cur.update(beta2=abs(Ic[j]/Ib[j]) if Ib[j] else float("nan"),Ic2=abs(Ic[j]))
+        s=pull(); cut=_bjt_cut(s,row)
+        sweeps.append(dict(name=f"output curve, V_BE = {BJT_VBE_EARLY:g} V",R=R,
+                           info=dict(tkey="Collector",fkey=None,okey="Collector",vapp=v)))
+        states.append(dict(name="out_end",label="V_CE = 5 V",Vs=list(s["Vs"]),conv=bool(R["conv"][-1]),vapp=va(BJT_VBE_EARLY,5.),
+                           flt=[],Vx=None,state=get_state()))
+    if row=="bv":
+        v=va(0.,0.); run_point(cons,None,None,v)
+        R=run_sweep(cons,Cc,0.,float(t["ivE"]),int(t["ivN"]),flt=B,job=job,vapp=v,refine=False,max_fail=2)
+        if stop(): return None
+        Ic=np.abs(tot(R,Cc)); Fo=np.abs(np.asarray(R["F"],float)[:,Cc].sum(axis=1)); Vc=np.asarray(R["V"],float)
+        cvb=np.asarray(R["conv"],bool)
+        bv,how=avalanche_bv(Vc,Ic/max(sum(A[c] for c in Cc)*1e4,1e-30),cvb,thr=0.,floor=Fo/max(sum(A[c] for c in Cc)*1e4,1e-30))
+        cur.update(bV=Vc,bIc=Ic,bF=Fo,bconv=cvb,BV=abs(bv) if bv is not None else float("nan"),BV_how=how or "")
+        s=pull(); cut=_bjt_cut(s,row)            # (the sweep leaves the last converged point solved)
+        sweeps.append(dict(name="open base: collector to BV_CEO",R=R,
+                           info=dict(tkey="Collector",fkey="Base",okey="Collector",vapp=v)))
+        states.append(dict(name="bv_end",label="open base, the last converged point",Vs=list(s["Vs"]),conv=True,
+                           vapp=list(s["Vs"]),flt=[],Vx=None,state=get_state()))
+    m=bjt_metrics(row,cur); dt=time.time()-tic; m["dt"]=dt
+    meta=dict(row=row,col=col,name=name,why=why)
+    out=dict(row=row,col=col,name=name,metrics=m,bjt=meta,cur=cur,cut=cut,dt=dt,path=None,
+             created=time.strftime("%Y-%m-%d %H:%M:%S"),program=VERSION)
+    if folder:
+        os.makedirs(folder,exist_ok=True)
+        base=dict(bv=0.,wl=t.get("wl",1.),models=models,tname=name,labels=[c.label for c in cons],
+                  bcs=[c.bc for c in cons],T=T,cap=None,L=[t["Lx"],t["Ly"],t["Lz"]],power={},A=A)
+        sws=[]
+        for sw in sweeps:
+            Rv=np.asarray(sw["R"]["V"],float)
+            sws.append(dict(name=sw["name"],R=sw["R"],info=dict(base,Vs=float(Rv[0]) if len(Rv) else 0.,
+                                                                  Ve=float(Rv[-1]) if len(Rv) else 0.,**sw["info"])))
+        xa={}
+        for k,vv in cur.items():
+            if isinstance(vv,np.ndarray): xa["cur_"+k]=vv
+        g=cur.get("gain")
+        if g:
+            for k,vv in g.items(): xa["gain_"+k]=np.asarray(vv,float)
+        if cur.get("early"): xa["early"]=np.asarray([cur["early"][k] for k in ("VA","go","V0","V1","a","b","s")],float)
+        if cut:
+            for k,vv in cut.items(): xa["cut_"+k]=vv
+        path=bjt_cell_path(folder,row,col)
+        save_results(path,dev,states,sws,extra=dict(tool="BJT design grid",current=1,bjt=meta,metrics=m,dt=dt,
+                                                     scal={k:v for k,v in cur.items() if isinstance(v,(int,float,str))}),
+                     extra_arrays=xa,note=name)
+        out["path"]=path
+    return out
+def bjt_load_cell(path):
+    """The panel dict of a saved BJT-grid cell (results file), or None."""
+    res=read_results(path); ex=res["extra"]
+    if ex.get("tool")!="BJT design grid": return None
+    xa=res["extra_arrays"]; cur=dict(ex.get("scal") or {})
+    for k,v in xa.items():
+        if k.startswith("cur_"): cur[k[4:]]=np.asarray(v)
+    g={k[5:]:np.asarray(v,float) for k,v in xa.items() if k.startswith("gain_")}
+    cur["gain"]=g or None
+    if "early" in xa:
+        e=np.asarray(xa["early"],float); cur["early"]=dict(zip(("VA","go","V0","V1","a","b","s"),[float(x) for x in e]))
+    cut={k[4:]:v for k,v in xa.items() if k.startswith("cut_")} or None
+    meta=ex.get("bjt") or {}
+    return dict(row=meta.get("row"),col=meta.get("col"),name=meta.get("name",""),metrics=ex.get("metrics") or {},
+                bjt=meta,cur=cur,cut=cut,dt=ex.get("dt"),path=path,created=res.get("created",""),
+                program=res.get("program","?"),light=bool(res.get("light")) or any(st.get("state") is None for st in res["states"]),
+                nodes=(res.get("mesh") or {}).get("nodes"))
+def bjt_comparison():
+    """The BJT design grid as a comparison (kind 'bjt'): rows the four
+    effects, columns a plain design and two fixes; its cells are computed by
+    bjt_run_cell - Compare devices shows its own views for it."""
+    cmp=cmp_new(rows=len(BJT_ROWS),cols=3,title=BJT_CMP_TITLE)
+    cmp.update(kind="bjt",rows=[BJT_ROW_LAB[r] for r in BJT_ROWS],cols=list(BJT_COL_LAB),
+               note=("Twelve NPN sections: four unwanted effects (rows), each in a plain design and two ways to fight "
+                     "it (columns). Crowding: the emitter current profile; Kirk: f_T against I_C; Early: the output "
+                     "curve and V_A; breakdown vs speed: f_T and the open-base BV_CEO. Every cell is solved the way "
+                     "its row measures it."))
+    for r,row in enumerate(BJT_ROWS):
+        for c in range(3):
+            nm=BJT_DESIGNS[(row,c)][0]
+            cell=cmp_put(cmp,r,c,template_device_json(nm,BJT_TEMPLATES[nm]()),nm); cell["bjt"]=[row,c]
+    return cmp
+def bjt_cmp_key(cmp,row,col):
+    for k,cell in cmp["cells"].items():
+        s=cell.get("bjt")
+        if s and s[0]==row and int(s[1])==int(col): return k
+    return None
+def bjt_cmp_panel(c):
+    """A BJT-grid cell as a comparison panel (the numbers for the table and
+    the cell itself for the views)."""
+    m=c["metrics"]
+    return dict(metrics=dict(m,kind="bjt"),static=None,cuts=[],points=[],plane="xy",stale=False,
+                bundled=c.get("bundled",False),path=c.get("path"),light=c.get("light"),created=c.get("created"),
+                program=c.get("program","?"),name=c["name"],bjt_c=c,tr=None)
+
 # ── comparison grid (Analysis → Compare devices; GUI-independent: validate.py runs it) ──
 # A comparison is a table of devices, rows x columns.  Every cell is a whole
 # device file - structure, mesh, models, temperature and its own sweep (the
@@ -7183,6 +7498,41 @@ The trend - more gate around a thinner body, shorter λ, shorter usable channels
 
 Not modelled here: ballistic transport and source/drain tunnelling (important below ~10 nm), the subband quantisation of the wire beyond the MLDA density correction, and the halos, extensions and strain that real planar devices used to push their limit down; the on-currents are drift-diffusion estimates.
 """),
+("BJT design", f"""
+# BJT design: how a bipolar transistor fights its unwanted effects
+Analysis → BJT design (or Compare devices → Examples ▾) opens a 4×3 grid in the Compare devices window. Each row is one effect that limits a bipolar transistor; the first column is a plain design that suffers from it, the other two are the ways designers fight it. The twelve devices are the `BJT design: …` templates (vertical npn silicon transistors, 2-D cross-sections); the grid computed for this release comes with the program and shows at once, ▶ Run missing / Run all again computes them on your computer (all twelve take about eight minutes on two cores, the breakdown row most of it). `Characteristics` shows each row's own measurement, `Inside the devices` a map of the inside; ★ marks the best design of the row by the row's figure of merit. Click a panel and `Open this cell in the main window` to look at the device with every tool of the program.
+
+## Emitter current crowding
+The base current flows sideways under the emitter to reach it from the base contacts; the base's own resistance drops a voltage along the way, so the emitter's centre sees a smaller V_BE than its edges. Since the current grows e-fold every 26 mV, a few tens of mV are enough to push all of the current to the edges: the centre of a wide emitter does nothing while its edges overheat (and in a power transistor hot spots lead to second breakdown).
+- Plain: one 20 µm emitter. The current density in its centre is about 1 % of the edge's at the top of the Gummel plot.
+- Fix 1, emitter fingers: four 5 µm emitters with base contacts between them (interdigitated) - every point of an emitter is near a base contact, the lateral path is four times shorter. Centre/edge ≈ 0.17.
+- Fix 2, fingers with emitter ballast: a lightly doped (3e17) n layer, 0.5 µm thick, between each finger and its contact, and p+ plugs under the base contacts. The ballast resistor gives negative feedback - a part of the finger that takes more current loses more voltage in its own ballast - and the current spreads out: centre/edge ≈ 0.7. The price is a lower current at the same V_BE (the voltage lost in the ballast).
+Figure of merit: J(centre)/J(edge) of the emitter at the top of the sweep (1 = uniform).
+
+## Kirk effect (base push-out)
+At high current densities the electrons crossing the base-collector depletion region carry enough charge to cancel the collector's donors: the field there collapses once J ≈ q v_sat N_C (about 16 kA/cm² for 1e16 cm⁻³), the holes of the base spill into the collector and the base gets effectively wider. The transit time jumps and f_T and β fall past their peaks. The maps show the hole density at the highest current: the base pushed into the collector.
+- Plain: light collector (1e16) - f_T peaks at a few kA/cm² and collapses.
+- Fix 1, heavier collector (1e17): the Kirk current is ten times higher, f_T peaks later and higher - but the collector junction breaks down at a lower voltage (see the last row).
+- Fix 2, selectively implanted collector (SIC): 3e17 only in the active area under the emitter, the collector light elsewhere - the high Kirk current where the current flows, a small collector capacitance everywhere else. The highest f_T of the row. This is what modern SiGe HBTs do.
+Figure of merit: the peak f_T (from the charge-control method: f_T = g_m / (2π dQ/dV_BE)).
+
+## Early effect (base-width modulation)
+The base-collector depletion region grows with V_CE and eats into the neutral base; the narrower base gives more collector current - the output curves slope upwards and seem to meet at −V_A (the Early voltage). The output resistance r_o = V_A/I_C sets the intrinsic gain g_m r_o = V_A/V_T of an amplifier stage.
+- Plain: a light base (5e16) - a high β (88) but V_A only about 6 V.
+- Fix 1, heavier base (2e17): the depletion region hardly reaches into the base, V_A ≈ 42 V - but β falls to about 16 (more base charge to recombine in and inject back into the emitter: the Gummel number goes up).
+- Fix 2, a light collector (1e15) with a moderate base (8e16): the depletion region now spreads mostly into the collector (it holds a fixed charge on both sides, so the lightly doped side takes the width): V_A ≈ 24 V with β ≈ 39. The best V_A·β of the row - the trade-off is moved instead of chosen.
+Figure of merit: V_A·β (both wanted high).
+
+## Breakdown vs speed
+A thin, heavily doped collector is fast (a short transit, a high Kirk current) but breaks down early; a thick, light one holds the voltage but is slow. With the base open the transistor amplifies its own avalanche current, so BV_CEO ≈ BV_CBO / β^(1/n) is several times below the junction's breakdown. The product f_T·BV_CEO is limited by the material: the Johnson limit E_c v_sat / 2π ≈ 480 GHz·V for silicon - none of the designs comes close to it, but the product says how well a design uses it.
+- Plain: thin heavy collector (1e17, 0.5 µm): the fastest (12.5 GHz) but BV_CEO only 3.5 V.
+- Fix 1, thick light collector (1e16, 3 µm): BV_CEO 21.5 V at 5.5 GHz - the product 2.7 times higher.
+- Fix 2, stepped collector (1e16 for 1 µm, then 1e17): the light layer next to the base holds the field, the heavy layer below shortens the path to the contact; almost the same product (BV_CEO 18 V, f_T 6.3 GHz) with twice the Kirk current of fix 1.
+The characteristics show the open-base collector current: it stays at the leakage (below the solver's current resolution) until the avalanche runs away; the red crosses are the voltages where no steady state exists any more, the dashed line BV_CEO from avalanche_bv. The maps show the field just before breakdown.
+Figure of merit: f_T·BV_CEO.
+
+Not modelled: self-heating (thermal runaway is the real danger of crowding in power devices), SiGe bandgap grading and polysilicon emitters, and the parasitic capacitances of the metal; the numbers are drift-diffusion estimates for these idealised 2-D structures.
+"""),
 ("Comparing devices", f"""
 # Comparing devices: your own grid
 Analysis → Compare devices opens a table of up to {CMP_MAX} × {CMP_MAX} devices that you fill yourself - the same kind of grid as the short-channel one, for any devices: doping variants of a power MOSFET, an IGBT next to VDMOS transistors, one structure in Si, 4H-SiC and GaN, the same device at several temperatures.
@@ -8298,6 +8648,7 @@ class App(tk.Tk):
         an.add_command(label="On-resistance by region…",command=self._ron_here)
         an.add_separator()
         an.add_command(label="Short-channel effects: planar, FinFET, GAA…",command=self._cmp_sce_open)
+        an.add_command(label="BJT design: crowding, Kirk, Early, breakdown…",command=self._cmp_bjt_open)
         an.add_command(label="Compare devices (your own grid)…",command=self._cmp_win)
         mb.add_cascade(label="Analysis",menu=an)
         vm=tk.Menu(mb,**mkw)
@@ -13880,6 +14231,229 @@ class App(tk.Tk):
         ax.set_ylabel("I_D (A/µm)",fontsize=7.5,labelpad=1)
         ax.tick_params(labelsize=7)
         if legend: ax.legend(fontsize=7,loc="lower right",framealpha=0.6)
+    # ─── the BJT design grid (Compare devices, kind 'bjt') ──────────
+    BJT_LEGEND={"bjt_char":("Characteristics, each row measured its own way: crowding - the current density under the "
+                            "emitter at the top of the Gummel plot (V_BE 0.98 V), each finger scaled to its own peak; "
+                            "Kirk - f_T against the emitter current density; Early - the output curve and the line "
+                            "giving V_A; breakdown vs speed - the open-base collector current to BV_CEO."),
+                "bjt_maps":("Inside the devices: crowding - the current density |J| at the top of the Gummel plot; "
+                            "Kirk - the holes at the highest current (the base pushed into the collector); Early - the "
+                            "field at V_CE = 5 V (where the depletion region sits); breakdown - the field at the last "
+                            "point before BV_CEO. White lines: the junctions.")}
+    BJT_VERDICT=("Figure of merit per row (★ = the best of the row): crowding J(centre)/J(edge); Kirk peak f_T; "
+                 "Early V_A·β; breakdown vs speed f_T·BV_CEO (the Johnson figure).")
+    def _bjt_title(self,c):
+        m=c["metrics"]; row=c["row"]; f=lambda v,fmt: format(v,fmt) if isinstance(v,(int,float)) and v==v else "–"
+        if row=="crowd": return f"centre/edge {f(m.get('ce'),'.2f')} · I_C {f(m.get('Ic'),'.2e')} A · β {f(m.get('beta'),'.0f')}"
+        if row=="kirk": return (f"f_T,peak {f((m.get('fT') or float('nan'))/1e9,'.1f')} GHz at {f((m.get('JK') or float('nan'))/1e3,'.1f')} "
+                                f"kA/cm² · β {f(m.get('beta'),'.0f')}")
+        if row=="early": return f"V_A {f(m.get('VA'),'.1f')} V · β {f(m.get('beta'),'.0f')} · V_A·β {f(m.get('fom'),'.0f')} V"
+        return (f"BV_CEO {f(m.get('BV'),'.3g')} V · f_T {f((m.get('fT') or float('nan'))/1e9,'.1f')} GHz · "
+                f"{f((m.get('fom') or float('nan'))/1e9,'.0f')} GHz·V")
+    def _bjt_draw_into(self,fig,data,view,keyof=None,sel=None,title=None):
+        """The BJT grid (data: {(row, col): cell}) in one of its views."""
+        fig.clear()
+        gs=fig.add_gridspec(4,3,left=0.075,right=0.93 if view=="bjt_maps" else 0.985,top=0.875,bottom=0.055,
+                            wspace=0.22,hspace=0.78 if view=="bjt_char" else 0.62)
+        for i,row in enumerate(BJT_ROWS):
+            foms={j:data[(row,j)]["metrics"].get("fom") for j in range(3) if (row,j) in data}
+            foms={j:v for j,v in foms.items() if isinstance(v,(int,float)) and v==v}
+            best=max(foms,key=foms.get) if foms else None
+            lims=self._bjt_row_lims(row,[data.get((row,j)) for j in range(3)],view)
+            for j in range(3):
+                ax=fig.add_subplot(gs[i,j]); c=data.get((row,j)); k=keyof(row,j) if keyof else None
+                if k is not None:
+                    ax._cmp_key=k
+                    for sp in ax.spines.values():
+                        sp.set_edgecolor(C["accent"] if k==sel else C["border"]); sp.set_linewidth(2.2 if k==sel else 0.8)
+                if j==0: ax.annotate(BJT_ROW_SHORT[row],xy=(-0.2,0.5),xycoords="axes fraction",rotation=90,
+                                     ha="center",va="center",fontsize=10,color=C["text"],fontweight="bold")
+                if i==0: ax.annotate(BJT_COL_LAB[j],xy=(0.5,1.36),xycoords="axes fraction",ha="center",va="bottom",
+                                     fontsize=11,color=C["accent"],fontweight="bold")
+                nm=BJT_DESIGNS[(row,j)][0].replace("BJT design: ","")
+                if c is None:
+                    ax.set_xticks([]); ax.set_yticks([])
+                    ax.set_title(nm,fontsize=8.5,color=C["text"],loc="left",pad=14)
+                    ax.text(0.5,0.5,"not computed yet\n▶ Run missing",ha="center",va="center",transform=ax.transAxes,
+                            color=C["sub"],fontsize=9)
+                    continue
+                ax.set_title(nm,fontsize=8.5,color=C["text"],loc="left",pad=14)
+                ax.text(0.,1.02,self._bjt_title(c),transform=ax.transAxes,fontsize=7.3,color=C["sub"],va="bottom")
+                if j==best and len(foms)>1:
+                    ax.text(0.985,0.965,"★ best",transform=ax.transAxes,ha="right",va="top",fontsize=8.5,color=C["green"],
+                            fontweight="bold",zorder=20,bbox=dict(boxstyle="round,pad=0.25",facecolor=C["panel"],
+                                                                  edgecolor=C["green"],alpha=0.85))
+                try:
+                    if view=="bjt_maps": self._bjt_map(ax,c,lims,cbar=(j==2),xlabel=(i==3))
+                    else: self._bjt_char(ax,c,lims,legend=(j==0),xlabel=True)
+                except Exception as e:
+                    ax.text(0.5,0.5,f"cannot draw: {e}",ha="center",va="center",transform=ax.transAxes,color=C["red"],fontsize=8)
+        ttl={"bjt_char":"Characteristics","bjt_maps":"Inside the devices"}[view]
+        fig.suptitle((title+"   ·   " if title else "")+ttl+"   ·   rows: the unwanted effect   ·   columns: a plain "
+                     "design and two ways to fight it",color=C["text"],fontsize=10.5 if title else 11,y=0.997)
+    @staticmethod
+    def _bjt_row_lims(row,cells,view):
+        """Shared axis / colour limits of a row (the three designs comparable)."""
+        cs=[c for c in cells if c is not None]; out={}
+        if view=="bjt_maps":
+            qs=[np.asarray(c["cut"]["q"],float) for c in cs if c.get("cut")]
+            qs=[q[np.isfinite(q)] for q in qs]; qs=[q for q in qs if q.size]
+            if qs:
+                hi=max(float(np.percentile(q,99.5)) for q in qs)
+                lo=(hi-6. if row=="crowd" else (hi-8. if row=="kirk" else 0.))
+                out["clim"]=(lo,hi)
+            return out
+        return out
+    def _bjt_char(self,ax,c,lims,legend=False,xlabel=True):
+        row=c["row"]; cur=c["cur"]; m=c["metrics"]; ax.tick_params(labelsize=7)
+        if row=="crowd":
+            u=np.asarray(cur.get("prof_u",[]),float)/1e3; J=np.asarray(cur.get("prof_J",[]),float)
+            if u.size:
+                # the fingers: breaks where the position jumps
+                cutk=np.where(np.diff(u)>0.6)[0]+1; segs=np.split(np.arange(len(u)),cutk)
+                for sg in segs:
+                    if len(sg)<2: continue
+                    ax.fill_between(u[sg],0,J[sg]/max(J.max(),1e-30),color=C["accent"],alpha=0.35,lw=0)
+                    ax.plot(u[sg],J[sg]/max(J.max(),1e-30),color=C["accent"],lw=1.4)
+            ax.set_ylim(0,1.08); ax.set_xlim(0,43)
+            ax.set_ylabel("J / J_max",fontsize=7.5,labelpad=1)
+            if xlabel: ax.set_xlabel("x (µm), at the emitter contacts",fontsize=7.5,labelpad=1)
+        elif row in ("kirk","bv"):
+            if row=="bv":
+                V=np.asarray(cur.get("bV",[]),float); I=np.asarray(cur.get("bIc",[]),float); cv=np.asarray(cur.get("bconv",[]),bool)
+                Fl=np.asarray(cur.get("bF",np.zeros_like(I)),float)
+                if V.size:
+                    fl=float(np.nanmedian(Fl[cv])) if cv.any() and Fl.size==cv.size else 0.
+                    ax.semilogy(V[cv],np.maximum(I[cv],1e-18),color=C["accent"],marker=".",ms=3.5,lw=1.2,label="I_C, base open")
+                    if (~cv).any():
+                        ax.semilogy(V[~cv],np.clip(I[~cv],1e-18,1e-2),color=C["red"],ls="none",marker="x",ms=6,
+                                    label="runaway (no steady state)")
+                    if fl>0:
+                        ax.axhspan(1e-19,fl,color=C["border"],alpha=0.35,lw=0)
+                        ax.text(0.01,0.03,"below the current resolution",transform=ax.transAxes,fontsize=6.5,color=C["sub"])
+                ax.set_ylim(1e-18,1e-2)
+                bv=m.get("BV")
+                if bv is not None and bv==bv: ax.axvline(bv,color=C["red"],ls="--",lw=1.); ax.text(bv,0.55,f" BV_CEO {bv:.3g} V",
+                                                    transform=ax.get_xaxis_transform(),color=C["red"],fontsize=7.5,va="top")
+                ax.set_xlim(0,30); ax.set_ylabel("I_C (A)",fontsize=7.5,labelpad=1)
+                if xlabel: ax.set_xlabel("V_CE (V), base open",fontsize=7.5,labelpad=1)
+            else:
+                g=cur.get("gain")
+                if g and len(g.get("fT",[])):
+                    Ae=float(cur.get("Ae",0.) or 0.); sc=1./(Ae*1e3) if Ae>0 else 1.
+                    x=np.asarray(g["IcT"],float)*sc; y=np.asarray(g["fT"],float)/1e9
+                    ok=np.isfinite(x)&np.isfinite(y)&(x>0)
+                    ax.semilogx(x[ok],y[ok],color=C["accent"],marker=".",ms=3.5,lw=1.4)
+                    if ok.any():
+                        k=int(np.nanargmax(np.where(ok,y,np.nan))); ax.plot(x[k],y[k],"o",color=C["yellow"],ms=6)
+                ax.set_ylim(0,16); ax.set_xlim(0.01,200)
+                ax.set_ylabel("f_T (GHz)",fontsize=7.5,labelpad=1)
+                if xlabel: ax.set_xlabel("J_C over the emitter (kA/cm²)",fontsize=7.5,labelpad=1)
+        elif row=="early":
+            V=np.asarray(cur.get("oV",[]),float); I=np.asarray(cur.get("oIc",[]),float)*1e6
+            ax.plot(V,I,color=C["accent"],marker=".",ms=3.5,lw=1.4,label="I_C")
+            e=cur.get("early")
+            if e and np.isfinite(e.get("VA",np.nan)):
+                vv=np.linspace(-min(e["VA"],10.),5.,50); ax.plot(vv,(e["a"]+e["b"]*vv*e["s"])*1e6*(1 if e["a"]>=0 else -1),
+                                                               color=C["yellow"],ls=":",lw=1.)
+            ax.set_xlim(-2,5.2); ax.set_ylim(0,max(1e-9,np.nanmax(I) if I.size else 1.)*1.15)
+            ax.axvline(0,color=C["border"],lw=0.8)
+            ax.set_ylabel("I_C (µA)",fontsize=7.5,labelpad=1)
+            if xlabel: ax.set_xlabel(f"V_CE (V), V_BE = {BJT_VBE_EARLY:g} V",fontsize=7.5,labelpad=1)
+    def _bjt_map(self,ax,c,lims,cbar=False,xlabel=True):
+        from matplotlib.colors import ListedColormap
+        k=c.get("cut")
+        if not k: ax.text(0.5,0.5,"no map",ha="center",va="center",transform=ax.transAxes,color=C["sub"]); return
+        row=c["row"]; X=np.asarray(k["x"],float)/1e3; Y=np.asarray(k["y"],float)/1e3; kind=np.asarray(k["kind"])
+        bgk=np.ma.masked_where(kind==0,kind.astype(float))
+        ax.pcolormesh(X,Y,bgk,cmap=ListedColormap([C["ins"],C["metal"]]),vmin=1,vmax=2,shading="nearest")
+        q=np.ma.masked_invalid(np.asarray(k["q"],float)); lo,hi=lims.get("clim",(None,None))
+        cm={"crowd":"inferno","kirk":"viridis","early":"magma","bv":"magma"}[row]
+        im=ax.pcolormesh(X,Y,q,cmap=cm,vmin=lo,vmax=hi,shading="nearest")
+        Nn=np.asarray(k["Nnet"],float)
+        if np.isfinite(Nn).any() and np.nanmin(Nn)<0<np.nanmax(Nn):
+            ax.contour(X,Y,np.nan_to_num(Nn),levels=[0.],colors="white",linewidths=0.8)
+        ax.set_xlim(X.min(),X.max()); ax.set_ylim(Y.max(),Y.min())
+        if row in ("early","bv","kirk"): ax.set_ylim(min(Y.max(),{"kirk":1.4,"early":1.4,"bv":3.6}[row]),Y.min())
+        if row=="crowd": ax.set_ylim(min(Y.max(),1.2),Y.min())
+        ax.set_ylabel("depth (µm)",fontsize=7.5,labelpad=1); ax.tick_params(labelsize=7)
+        if xlabel: ax.set_xlabel("x (µm)",fontsize=7.5,labelpad=1)
+        if cbar:
+            _,lab,unit=BJT_MAPQ[row]
+            cb=ax.figure.colorbar(im,ax=ax,fraction=0.05,pad=0.02); cb.ax.tick_params(colors=C["sub"],labelsize=7)
+            short={"crowd":"log₁₀|J|","kirk":"log₁₀ p","early":"|E|","bv":"|E|"}[row]
+            cb.set_label(f"{short} ({unit})",color=C["text"],fontsize=7.5)
+    def _cmp_bjt_open(self):
+        """Analysis → BJT design: Compare devices with the BJT design grid (its
+        results come with the program)."""
+        self._cmp_win()
+        p=os.path.join(CMP_EXAMPLES,"bjt_design_grid.json")
+        if self._cmp.get("kind")=="bjt": return
+        if os.path.isfile(p): self._cmp_example(p)
+        elif self._cmp_keep_going(): self._cmp_set(bjt_comparison())
+    def _cmp_bjt_reload(self):
+        """The BJT grid's cells: the comparison's folder first, then the
+        results that come with the program."""
+        folder=self._cmp_folder(); self._cmp_bjt={}; self._cmp_data={}; bad=[]; nb=0; prog=set()
+        for row in BJT_ROWS:
+            for col in range(3):
+                k=bjt_cmp_key(self._cmp,row,col)
+                if k is None: continue
+                for f,bund in ((folder,False),(BJT_BUNDLED,True)):
+                    if not f: continue
+                    p=bjt_cell_path(f,row,col)
+                    if not os.path.isfile(p): continue
+                    try: c=bjt_load_cell(p)
+                    except Exception as e: bad.append(f"{os.path.basename(p)} ({e})"); continue
+                    if c is None: continue
+                    c["bundled"]=bund; self._cmp_bjt[(row,col)]=c; self._cmp_data[k]=bjt_cmp_panel(c)
+                    if bund: nb+=1; prog.add(c.get("program","?"))
+                    break
+        n=len(self._cmp_bjt)
+        msg=(f"{n} of 12 cells"+(f"; {nb} come with the program (SemiSim {', '.join(sorted(prog))})" if nb else "")
+             +("" if n==12 else " - ▶ Run missing computes the rest (all twelve take ~8 min)")
+             +"   ·   click a panel: open that device in the main window")
+        if bad: msg+="\nUnreadable: "+", ".join(bad)
+        self._cmp_bjt_note=msg; self._cmp_bjt_legend()
+        if self.cmp_view.get() not in ("bjt_char","bjt_maps"): self.cmp_view.set("bjt_char")
+        self._cmp_select(self._cmp_sel); self._cmp_draw(); self._cmp_table()
+    def _cmp_bjt_legend(self):
+        v=self.cmp_view.get()
+        self._cmp_msg(getattr(self,"_cmp_bjt_note","")+"\n"+self.BJT_LEGEND.get(v,"")+"  "+self.BJT_VERDICT)
+    def _cmp_bjt_run(self,mode):
+        """Compute BJT-grid cells into the comparison's folder."""
+        keyed={bjt_cmp_key(self._cmp,r,c):(r,c) for r in BJT_ROWS for c in range(3)}
+        if mode=="sel": cells=[keyed[self._cmp_sel]] if self._cmp_sel in keyed else []
+        elif mode=="all": cells=[(r,c) for r in BJT_ROWS for c in range(3)]
+        else: cells=[(r,c) for r in BJT_ROWS for c in range(3) if (r,c) not in getattr(self,"_cmp_bjt",{})]
+        if not cells:
+            self._cmp_msg("All twelve cells are shown - 'Run all again' computes them anew on this computer."
+                          if mode=="missing" else "Click a cell first."); return
+        if not self._cmp.get("_path"):
+            messagebox.showinfo("Compare devices","Save the comparison first: its results go into a folder next to it.",
+                                parent=self._cmp_top)
+            if not self._cmp_save_as(): return
+        folder=self._cmp_folder()
+        try: os.makedirs(folder,exist_ok=True)
+        except OSError as e: messagebox.showerror("Compare devices",f"Cannot use the folder {folder}:\n{e}",parent=self._cmp_top); return
+        job=Job("sweep",len(cells)); job.nthreads=self._nthreads()
+        self._c_sig=None; self._c_ok=False; self._c_sol=None
+        self._log(f"BJT design grid: computing {len(cells)} cell(s) → {folder}")
+        self._cmp_msg(f"Computing {len(cells)} cell(s)… each is saved as soon as it is done (Stop keeps the finished ones)")
+        def work(job):
+            done=[]
+            for i,(r,c) in enumerate(cells):
+                if job.stop: break
+                job.tag=f"cell {i+1}/{len(cells)} {BJT_DESIGNS[(r,c)][0]} · "
+                cc=bjt_run_cell(r,c,folder=folder,job=job,nthreads=job.nthreads)
+                if cc is None: break
+                self._q.put(("call",lambda cc=cc:self._cmp_bjt_done(cc)))
+                done.append((r,c))
+            return dict(done=done,errs=[],stopped=job.stop,n=len(cells),t0=job.t0)
+        self._start(job,work,self._cmp_run_done)
+    def _cmp_bjt_done(self,c):
+        self._log(f"BJT design grid: {c['name']}: {self._bjt_title(c)} ({c['dt']:.0f} s)")
+        if getattr(self,"_cmp_top",None) is not None and self._cmp_top.winfo_exists(): self._cmp_bjt_reload()
     # ─── COMPARISON GRID (Analysis → Compare devices) ──────────
     CMP_COLS=[("cell","Cell",230),("sweep","Sweep / source",170),("pts","Points",60),("BV","BV (V)",70),
               ("Vlast","V reached (V)",100),("Jlast","J at the end (A/cm²)",140),("Ronsp","R_on,sp (mΩ·cm²)",125),
@@ -13960,15 +14534,21 @@ class App(tk.Tk):
         Tip(cb,"The nine devices solved on a finer mesh, into their own files (the release's come with the\n"
                "program for both meshes).",self.F["small"])
         self._btn(rs,"Why? (help)",lambda:self._help("Short-channel effects"),bg=C["border"]).pack(side=tk.LEFT,padx=(12,2))
+        rb_=tk.Frame(r4p,**pn); self._cmp_bar_bjt=rb_                 # the BJT design grid's extras
+        tk.Label(rb_,text="BJT design grid: every row measured its own way (see the legend above)",**pn,fg=C["sub"],
+                 font=self.F["ui"]).pack(side=tk.LEFT)
+        self._btn(rb_,"Why? (help)",lambda:self._help("BJT design"),bg=C["border"]).pack(side=tk.LEFT,padx=(12,2))
         tk.Label(r4,text="Show",**pn,fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT)
-        self._cmp_sce_rb=[]
+        self._cmp_sce_rb=[]; self._cmp_bjt_rb=[]
         for v,lab in (("maps","Maps"),("curves","Curves (I-V / I(t))"),("depletion","Depletion & potential"),
-                      ("barrier","Barrier along the channel"),("transfer","Transfer curves")):
+                      ("barrier","Barrier along the channel"),("transfer","Transfer curves"),
+                      ("bjt_char","Characteristics"),("bjt_maps","Inside the devices")):
             rb=tk.Radiobutton(r4,text=lab,variable=self.cmp_view,value=v,command=self._cmp_view_changed,**pn,fg=C["text"],
                               selectcolor=C["field"],activebackground=C["panel"],activeforeground=C["text"],
                               font=self.F["ui"])
             rb.pack(side=tk.LEFT,padx=3)
             if v in ("depletion","barrier","transfer"): self._cmp_sce_rb.append(rb)
+            if v in ("bjt_char","bjt_maps"): self._cmp_bjt_rb.append(rb)
         cb=ttk.Combobox(r4,textvariable=self.cmp_qty,values=[q[1] for q in CMP_QTY],state="readonly",width=30,
                         font=self.F["ui"]); cb.pack(side=tk.LEFT,padx=(8,2)); self._cmp_qty_cb=cb
         cb.bind("<<ComboboxSelected>>",lambda e:self._cmp_draw())
@@ -14046,7 +14626,7 @@ class App(tk.Tk):
         try: cmp=cmp_load(p)
         except ValueError as e: messagebox.showerror("Example",str(e),parent=self._cmp_top); return
         self._cmp_set(cmp,None)
-        if cmp.get("kind")=="sce": return                 # (its reload said what is shown)
+        if cmp.get("kind") in ("sce","bjt"): return       # (its reload said what is shown)
         self._cmp_msg(f"Example '{cmp['title']}' - "+("its results come with the program (shown where they match); "
                       if cmp.get("bundled") else "")+"▶ Run missing computes the rest (it asks where to save first).")
     def _cmp_save(self):
@@ -14085,9 +14665,10 @@ class App(tk.Tk):
                     if cmp_key(r,c) not in self._cmp["cells"]: self._cmp_select(cmp_key(r,c)); return self._cmp_sel
         return self._cmp_sel
     def _cmp_sce_fixed(self):
-        if self._cmp_is_sce():
-            messagebox.showinfo("Compare devices","The short-channel grid keeps its nine devices (its own views need them). "
-                                "'New' starts a comparison of your own - put the editor's devices into it.",parent=self._cmp_top)
+        if self._cmp_is_sce() or self._cmp_is_bjt():
+            messagebox.showinfo("Compare devices",f"The {'short-channel' if self._cmp_is_sce() else 'BJT design'} grid keeps "
+                                "its devices (its own views need them). 'New' starts a comparison of your own - put the "
+                                "editor's devices into it.",parent=self._cmp_top)
             return True
         return False
     def _cmp_put_editor(self):
@@ -14265,14 +14846,27 @@ class App(tk.Tk):
         if hit is None or hit[0]!=mt: hit=(mt,cmp_load_cell(p)); cache[p]=hit
         return dict(hit[1]) if hit[1] is not None else None
     def _cmp_is_sce(self): return self._cmp.get("kind")=="sce"
+    def _cmp_is_bjt(self): return self._cmp.get("kind")=="bjt"
     def _cmp_bars(self):
-        """The short-channel grid's own views (radio buttons next to Maps and
-        Curves) and its extras bar: shown only while that grid is loaded."""
-        sce=self._cmp_is_sce()
+        """The short-channel and BJT grids' own views (radio buttons next to
+        Maps and Curves; those two hidden for the BJT grid) and their extras
+        bars: shown only while that grid is loaded."""
+        sce=self._cmp_is_sce(); bjt=self._cmp_is_bjt()
         try:
             for rb in self._cmp_sce_rb:
                 if sce: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
                 else: rb.pack_forget()
+            for rb in self._cmp_bjt_rb:
+                if bjt: rb.pack(side=tk.LEFT,padx=3,before=self._cmp_qty_cb)
+                else: rb.pack_forget()
+            if bjt:
+                self._cmp_bar_sce.pack_forget(); self._cmp_bar_bjt.pack(fill=tk.X,pady=(2,0))
+                for w in (self._cmp_pt_hdr,self._cmp_pt_scale,self._cmp_pt_lbl,self._cmp_qty_cb): w.pack_forget()
+                if self.cmp_view.get() not in ("bjt_char","bjt_maps"): self.cmp_view.set("bjt_char")
+                return
+            self._cmp_bar_bjt.pack_forget()
+            if not self._cmp_qty_cb.winfo_manager(): self._cmp_qty_cb.pack(side=tk.LEFT,padx=(8,2),after=self._cmp_bjt_rb[-1])
+            if self.cmp_view.get() in ("bjt_char","bjt_maps"): self.cmp_view.set("maps")
             if sce:
                 self._cmp_bar_sce.pack(fill=tk.X,pady=(2,0))
                 for w in (self._cmp_pt_hdr,self._cmp_pt_scale,self._cmp_pt_lbl): w.pack_forget()
@@ -14315,6 +14909,7 @@ class App(tk.Tk):
         self._cmp_msg(getattr(self,"_cmp_sce_note","")+"\n"+self.SCE_LEGEND.get(v,"")+"  "+self.SCE_VERDICT)
     def _cmp_view_changed(self):
         if self._cmp_is_sce(): self._cmp_sce_legend()
+        if self._cmp_is_bjt(): self._cmp_bjt_legend()
         self._cmp_draw()
     def _cmp_reload(self):
         """Read every cell's results file: the comparison's own folder first,
@@ -14322,6 +14917,7 @@ class App(tk.Tk):
         was changed since is kept but marked stale."""
         self._cmp_bars()
         if self._cmp_is_sce(): return self._cmp_sce_reload()
+        if self._cmp_is_bjt(): return self._cmp_bjt_reload()
         self._cmp_data={}; folder=self._cmp_folder(); bfold=self._cmp_bundled(); bad=[]
         for k,cell in self._cmp["cells"].items():
             for f,bund in ((folder,False),(bfold,True)):
@@ -14349,6 +14945,7 @@ class App(tk.Tk):
         """Compute cells: 'missing' (no up-to-date result), 'all' or 'sel' (the selected one)."""
         if self.busy: return
         if self._cmp_is_sce(): return self._cmp_sce_run(mode)
+        if self._cmp_is_bjt(): return self._cmp_bjt_run(mode)
         cells=self._cmp["cells"]
         if not cells: messagebox.showinfo("Compare devices","Put devices into the cells first.",parent=self._cmp_top); return
         order=[cmp_key(r,c) for r in range(len(self._cmp["rows"])) for c in range(len(self._cmp["cols"]))]
@@ -14435,7 +15032,7 @@ class App(tk.Tk):
         if r["errs"]: self._log("Comparison: "+"; ".join(r["errs"]))
     def _cmp_open_cell(self):
         d=self._cmp_data.get(self._cmp_sel or "")
-        if self._cmp_is_sce():
+        if self._cmp_is_sce() or self._cmp_is_bjt():
             if d is None or self.busy or not d.get("path"):
                 messagebox.showinfo("Compare devices","Click a computed cell first.",parent=self._cmp_top); return
             self._load_results(d["path"]); self.lift(); return
@@ -14448,6 +15045,7 @@ class App(tk.Tk):
         f=lambda v,fmt: (format(v,fmt) if isinstance(v,(int,float)) and v==v else "–")
         if m.get("kind")=="transient": return tr_summary(m,tiny=True)
         if m.get("kind")=="sce": return f"{m.get('verdict','?')}: SS {f(m.get('SS'),'.0f')} mV/dec, DIBL {f(m.get('DIBL'),'.0f')} mV/V"
+        if m.get("kind")=="bjt": return f"figure of merit {f(m.get('fom'),'.3g')}"
         if m.get("kind")=="transfer": return f"V_th {f(m.get('Vth'),'.3g')} V, SS {f(m.get('SS'),'.0f')} mV/dec"
         if "BV" in m: return f"BV {f(m['BV'],'.4g')} V, E_max {f(m.get('Emax'),'.3g')} MV/cm"
         if "BV_stall" in m: return f"BV ≈ {f(m['BV_stall'],'.4g')} V (solver stall), E_max {f(m.get('Emax'),'.3g')} MV/cm"
@@ -14457,6 +15055,21 @@ class App(tk.Tk):
     def _cmp_rows(self):
         out=[]
         f=lambda v,fmt: (format(v,fmt) if isinstance(v,(int,float)) and v==v else "–")
+        if self._cmp_is_bjt():
+            sw={"crowd":f"Gummel plot to V_BE 0.98 V","kirk":"Gummel plot to V_BE 1.1 V",
+                "early":f"output curve at V_BE {BJT_VBE_EARLY:g} V","bv":"Gummel plot + open-base sweep"}
+            for r in range(len(self._cmp["rows"])):
+                for c in range(len(self._cmp["cols"])):
+                    k=cmp_key(r,c); cell=self._cmp["cells"].get(k)
+                    if cell is None: continue
+                    row=(cell.get("bjt") or ["crowd"])[0]; d=self._cmp_data.get(k)
+                    if d is None: out.append((k,[cell["name"],sw.get(row,"")]+["–"]*13+["not computed"])); continue
+                    cc=d.get("bjt_c") or {}; m=d["metrics"]
+                    st=(self._bjt_title(cc)+" · "+("comes with the program" if d["bundled"] else f"computed {d.get('created','?')}")
+                        +f" (SemiSim {d.get('program','?')})")
+                    out.append((k,[cell["name"],sw.get(row,""),"–",f(m.get("BV"),".3g"),"–","–","–","–","–","–","–","–","–",
+                                   "–",f(m.get("dt"),".0f"),st]))
+            return out
         if self._cmp_is_sce():
             for r in range(len(self._cmp["rows"])):
                 for c in range(len(self._cmp["cols"])):
@@ -14551,6 +15164,11 @@ class App(tk.Tk):
         return lo,(hi if hi>lo else lo+1e-9)
     def _cmp_draw(self):
         if getattr(self,"_cmp_top",None) is None or not self._cmp_top.winfo_exists(): return
+        if self._cmp_is_bjt():
+            self._bjt_draw_into(self._cmp_fig,getattr(self,"_cmp_bjt",{}),
+                                self.cmp_view.get() if self.cmp_view.get() in ("bjt_char","bjt_maps") else "bjt_char",
+                                keyof=lambda r,c:bjt_cmp_key(self._cmp,r,c),sel=self._cmp_sel,title=self._cmp["title"])
+            self._cmp_cv.draw_idle(); return
         if self._cmp_is_sce() and self.cmp_view.get() in ("depletion","barrier","transfer"):
             self._sce_draw_into(self._cmp_fig,getattr(self,"_cmp_sce",{}),self.cmp_view.get(),self.cmp_sce_vd.get(),
                                 keyof=lambda a,L:sce_cmp_key(self._cmp,a,L),sel=self._cmp_sel,title=self._cmp["title"])

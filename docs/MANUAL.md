@@ -262,8 +262,8 @@ View → `WSL: turn maximise into fill screen` switches this off.
   visible plot (PNG/PDF/SVG) are also in the File menu.
 * Analysis → `Capacitances at this bias…` and `On-resistance by region…`
   work on the present solution (see [MOSFET: R_DS(on),
-  capacitances](#mosfet-r_dson-capacitances)); `Short-channel effects…` and
-  `Compare devices…` open the two grids (see below).
+  capacitances](#mosfet-r_dson-capacitances)); `Short-channel effects…`, `BJT design…` and
+  `Compare devices…` open the grids (see below).
 * Options → `Theme` (dark / light) and `Plot colours…` (see [Themes and plot
   colours](#themes-and-plot-colours)).
 
@@ -715,6 +715,36 @@ transport and source-drain tunnelling (important below ~10 nm), the wire's
 subband quantisation beyond the MLDA correction, and the halos, extensions
 and strain that real planar devices used to push their limit down; the
 on-currents are drift-diffusion estimates.
+
+## BJT design: crowding, Kirk, Early, breakdown
+
+Analysis → **BJT design** opens a 4×3 grid in the Compare devices window (also
+one of its Examples): each row is an effect that limits a bipolar transistor,
+the first column a plain design that suffers from it and the other two the
+ways designers fight it. The twelve devices are the `BJT design: …` templates
+(vertical silicon npn, 2-D cross-sections). The grid computed for this release
+comes with the program (`data/bjt_design`, 12 light copies, 0.2 MB); ▶ Run
+missing / Run all again computes the cells on your computer (all twelve about
+eight minutes on two cores, most of it the breakdown row). Two views:
+**Characteristics** (each row's own measurement) and **Inside the devices**
+(a map of the inside); ★ marks the best design of each row.
+
+![BJT design grid](screenshots/bjt_design_grid.png)
+
+| Effect (figure of merit) | Plain | Fix 1 | Fix 2 |
+|---|---|---|---|
+| Emitter crowding (J centre / J edge) | one 20 µm emitter: 0.014 | four 5 µm fingers: 0.17 | fingers + 0.5 µm emitter ballast: 0.69 |
+| Kirk effect (peak f_T) | collector 1e16: 6.3 GHz | collector 1e17: 11.5 GHz | selectively implanted collector 3e17: 13.6 GHz |
+| Early effect (V_A · β) | base 5e16: 5.6 V, β 88 (496 V) | base 2e17: 42 V, β 16 (652 V) | collector 1e15, base 8e16: 24 V, β 39 (951 V) |
+| Breakdown vs speed (f_T · BV_CEO) | thin heavy collector: 12.5 GHz, 3.5 V (44 GHz·V) | thick light: 5.5 GHz, 21.5 V (118 GHz·V) | stepped: 6.3 GHz, 18.2 V (115 GHz·V) |
+
+The maps show the current density under the emitters (crowding), the hole
+density at the highest current - the base pushed into the collector (Kirk) -
+and the electric field at V_CE = 5 V (Early) and just before breakdown. Help →
+*BJT design* explains every design; validation section 28 checks the trends
+against the theory (Kirk current q·v_sat·N_C, V_A rising faster than the base
+doping, f_T·BV_CEO below silicon's Johnson limit ≈ 480 GHz·V). Not modelled:
+self-heating, SiGe grading, polysilicon emitters, metal parasitics.
 
 ## Comparing devices: your own grid
 

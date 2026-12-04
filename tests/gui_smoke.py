@@ -56,7 +56,12 @@ def wait(tmax=300):
     pump(0.8)
 
 
+ONLY = os.environ.get("SEMISIM_SMOKE_ONLY", "")             # run only the steps whose name contains this
+
+
 def step(name, fn):
+    if ONLY and ONLY.lower() not in name.lower():
+        return
     t0 = time.time()
     fn()
     print(f"  ok  {name} ({time.time() - t0:.1f} s)", flush=True)
@@ -355,6 +360,27 @@ try:
         assert "light copy" in app.sv.get() and app.sol is not None, app.sv.get()
         app._cmp_top.destroy(); pump(0.3)
     step("short-channel grid: the bundled results, a light cell opened (solved)", sce_bundled)
+
+    def bjt_grid():                      # the BJT design grid: bundled cells, both views, one cell recomputed, PNG, opened
+        app._cmp_bjt_open(); pump(0.6)
+        assert app._cmp_is_bjt() and len(app._cmp_bjt) == 12 and all(c["bundled"] for c in app._cmp_bjt.values()), \
+            app._cmp_status.cget("text")
+        for v in ("bjt_char", "bjt_maps"):
+            app.cmp_view.set(v); app._cmp_view_changed(); pump(0.4)
+        p = os.path.join(TMP, "bjt", "bjt.json"); os.makedirs(os.path.dirname(p), exist_ok=True)
+        M.filedialog.asksaveasfilename = lambda *a, **k: p
+        app._cmp_select(M.bjt_cmp_key(app._cmp, "early", 0)); app._cmp_bjt_run("sel"); wait()
+        c = app._cmp_bjt[("early", 0)]
+        assert not c.get("bundled") and 3 < c["metrics"]["VA"] < 10, app._cmp_status.cget("text")
+        png = os.path.join(TMP, "bjt.png")
+        M.filedialog.asksaveasfilename = lambda *a, **k: png; app._cmp_png(); pump(0.2)
+        assert os.path.getsize(png) > 10000
+        assert len(app._cmp_rows()) == 12
+        app._cmp_select(M.bjt_cmp_key(app._cmp, "crowd", 2)); app._cmp_open_cell(); wait()
+        assert app.sol is not None, app.sv.get()
+        app._cmp_top.destroy(); pump(0.3)
+        app.nb.select(app.ti); pump(0.6)
+    step("BJT design grid: bundled cells, both views, one cell computed, PNG, a cell opened", bjt_grid)
 
     def transient():                     # Sweep page in Transient mode: run, slider, every tab, GIF, results file
         app._load("Transient: Si PiN reverse recovery (t_rr)"); pump(0.4)

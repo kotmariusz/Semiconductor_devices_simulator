@@ -2169,6 +2169,56 @@ def s27_newton():
         M.api_trmethod(0, M.TR_NEWTON_FLOPS); M.api_nwset(6, 1.); M.api_nwset(0, 1.); M.api_method(0)
 
 
+def s28_bjt_design():
+    print("28. BJT design grid: each fix fights its effect, the numbers follow the theory's trends, "
+          "the bundled results are reproduced")
+    import tempfile
+    d = tempfile.mkdtemp(prefix="semisim_bjt_")
+    got = {}
+    for row, cols in (("crowd", (0, 1, 2)), ("kirk", (0, 1, 2)), ("early", (0, 1, 2)), ("bv", (0,))):
+        for c in cols:
+            got[(row, c)] = M.bjt_run_cell(row, c, folder=d)["metrics"]
+    ce = [got[("crowd", c)]["ce"] for c in range(3)]
+    check(28, "emitter crowding: J(centre)/J(edge) one wide emitter < fingers < fingers + ballast",
+          float(ce[0] < ce[1] < ce[2]), 1., 0., "abs", f"({ce[0]:.3f}, {ce[1]:.3f}, {ce[2]:.3f})")
+    check(28, "... the wide emitter is crowded (its centre carries < 5 % of the edge current density)", ce[0], 0., 0.05,
+          "range")
+    fT = [got[("kirk", c)]["fT"] / 1e9 for c in range(3)]
+    JK = [got[("kirk", c)]["JK"] for c in range(3)]
+    check(28, "Kirk effect: a heavier collector holds f_T to a higher current (J at the f_T peak rises with N_C)",
+          float(JK[0] < JK[1] < JK[2]), 1., 0., "abs", f"({JK[0]:.0f}, {JK[1]:.0f}, {JK[2]:.0f} A/cm2)")
+    check(28, "... and the peak f_T rises with it (1e16 < 1e17 < SIC 3e17)", float(fT[0] < fT[1] < fT[2]), 1., 0., "abs",
+          f"({fT[0]:.1f}, {fT[1]:.1f}, {fT[2]:.1f} GHz)")
+    # Kirk onset q v_sat N_C (1e16 cm-3: 16 kA/cm2) - the f_T peak comes at the same order of magnitude, below it
+    jk0 = 1.602e-19 * 1.0e7 * 1e16
+    check(28, "... the light collector's f_T peaks below its Kirk current q v_sat N_C (16 kA/cm2), within 4x",
+          JK[0] / jk0, 0.25, 1.0, "range")
+    va = [got[("early", c)]["VA"] for c in range(3)]
+    be = [got[("early", c)]["beta"] for c in range(3)]
+    check(28, "Early effect: V_A grows with the base charge at least as fast as the doping (2e17 vs 5e16: x4)",
+          va[1] / va[0], 4., 1e3, "range", f"({va[0]:.1f} -> {va[1]:.1f} V)")
+    check(28, "... the price: beta falls (Gummel number up)", float(be[1] < be[0]), 1., 0., "abs",
+          f"({be[0]:.0f} -> {be[1]:.0f})")
+    check(28, "... a light collector takes the depletion instead of the base: the best V_A x beta of the row",
+          float(va[2] * be[2] > max(va[0] * be[0], va[1] * be[1])), 1., 0., "abs")
+    b = got[("bv", 0)]
+    # Johnson limit of silicon: E_c v_sat / 2 pi ~ 3e5 V/cm x 1e7 cm/s / 2 pi ~ 480 GHz V
+    check(28, "breakdown vs speed: f_T x BV_CEO of the thin heavy collector below silicon's Johnson limit (~480 GHz V)",
+          b["fT"] * b["BV"] / 1e9, 5., 480., "range", f"(BV_CEO {b['BV']:.2g} V, f_T {b['fT']/1e9:.1f} GHz)")
+    bund = {k: M.bjt_load_cell(M.bjt_cell_path(M.BJT_BUNDLED, *k)) for k in got}
+    worst = max(abs(got[k]["fom"] / bund[k]["metrics"]["fom"] - 1.) for k in got if bund[k])
+    check(28, "the results that come with the program are reproduced (figure of merit of 10 cells)", worst, 0., 0.02,
+          "range")
+    fb = {c: bund_c["metrics"] for c, bund_c in ((c, M.bjt_load_cell(M.bjt_cell_path(M.BJT_BUNDLED, "bv", c)))
+                                                  for c in range(3)) if bund_c}
+    if len(fb) == 3:
+        check(28, "... bundled breakdown row: the thick light and the stepped collector beat the thin heavy one on "
+              "f_T x BV_CEO", float(min(fb[1]["fom"], fb[2]["fom"]) > 2 * fb[0]["fom"]), 1., 0., "abs",
+              f"({fb[0]['fom']/1e9:.0f}, {fb[1]['fom']/1e9:.0f}, {fb[2]['fom']/1e9:.0f} GHz V)")
+        check(28, "... and every one stays below the Johnson limit",
+              max(m["fom"] for m in fb.values()) / 1e9, 5., 480., "range")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -2176,7 +2226,7 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             18: s18_parameters_analysis, 19: s19_mosfet_analysis, 20: s20_sic_anisotropy,
             21: s21_sic_channel, 22: s22_incomplete_ionisation, 23: s23_doping_profiles,
             24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient,
-            27: s27_newton}
+            27: s27_newton, 28: s28_bjt_design}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

@@ -261,6 +261,23 @@ def _cmp_sce(r):
     a.cmp_view.set("depletion"); a._cmp_view_changed(); r.pump(1.5)
 
 
+@shot("bjt_design_grid", size=(1720, 1000), window="cmp")
+def _cmp_bjt(r):
+    a = r.app
+    a._cmp_win(); r.pump(0.5)
+    a._cmp_top.geometry("1720x1000+0+0"); r.pump(0.3)
+    a._cmp_bjt_open(); r.pump(1.5)
+
+
+@shot("bjt_design_maps", size=(1720, 1000), window="cmp")
+def _cmp_bjt_maps(r):
+    a = r.app
+    a._cmp_win(); r.pump(0.5)
+    a._cmp_top.geometry("1720x1000+0+0"); r.pump(0.3)
+    a._cmp_bjt_open(); r.pump(1.0)
+    a.cmp_view.set("bjt_maps"); a._cmp_view_changed(); r.pump(1.5)
+
+
 @shot("light_theme", size=(1500, 900))
 def _light(r):
     a = r.app
