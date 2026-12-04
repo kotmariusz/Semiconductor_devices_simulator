@@ -3931,7 +3931,9 @@ api_trmethod= _opt("api3_tr_method",V,I,D)                                  # 0 
 api_method  = _opt("api3_set_method",V,I)                                    # 0 auto (Newton, Gummel where it fails), 1 Newton, 2 Gummel
 api_getmeth = _opt("api3_get_method",I,default=2)
 api_dcused  = _opt("api3_get_dc_used",I,default=2)                           # last step: 1 Newton, 2 Gummel, 4 Gummel after Newton failed
-api_nwinfo  = _opt("api3_nw_info",I,DP,default=0)                            # out[9]: path, z-invariant, flops, bytes, tiny pivots, 4 timers
+api_nwinfo  = _opt("api3_nw_info",I,DP,default=0)                            # out[10]: path, z-invariant, flops, bytes, tiny pivots, 4 timers, factorisations
+api_nwset   = _opt("api3_nw_set",D,I,D,default=0.)                           # tuning knob (see core), returns the old value
+api_nwmob   = _opt("api3_nw_mobcheck",I,D,DP,default=0)                      # Jacobian check incl. the mobility (out[9])
 api_tracc   = _opt("api3_tr_accept",I,D,default=0)                          # keep the level just solved (t)
 api_trback  = _opt("api3_tr_restore",I,default=0)                           # back to the newest held level
 api_trend   = _opt("api3_tr_end",V)

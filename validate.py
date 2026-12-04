@@ -2081,13 +2081,99 @@ def s26_transient():
           0.4, 1.0, "range", f"({est:.3g} V)")
 
 
+def s27_newton():
+    print("27. Coupled Newton (psi, n, p) with the own sparse direct solver: the solver paths agree, "
+          "Newton vs the Gummel loop, 2-D devices, floating regions, a 2-D transient")
+    info = (D3 * 10)()
+
+    def path():
+        M.api_nwinfo(info); return int(info[0])
+    tight = (2000, 1000, 2000, 1e-11, 1e-10, 1.0, 1.0)
+    try:
+        # a) a quasi-1-D p+n diode at 0.6 V: the banded LU, the sparse LU of the whole mesh (the band
+        #    forbidden) and the Gummel loop at tight tolerances give the same current
+        xs = M.graded_grid(2000., 60, [1000.])
+        lay = [(0, 1000, "Si", 0, 1e18), (1000, 2000, "Si", 1e16, 0)]
+
+        def diode(method, flops=None, solver=SOLV):
+            stack1d(lay, xs, [(0, 0, 0.6, 0.), (1, 0, 0., 0.)], solver=solver, models=M.M_BGN | M.M_TAU)
+            M.api_method(method)
+            if flops:                                     # the band forbidden, and the one-layer reduction
+                M.api_trmethod(0, flops); M.api_nwset(6, 0.)
+            ok = L.api3_solve()
+            return bool(ok), M.api_conI(0), path()
+        okb, Ib, pb = diode(1)
+        oks, Is, ps = diode(1, flops=1.)
+        M.api_trmethod(0, M.TR_NEWTON_FLOPS); M.api_nwset(6, 1.)
+        okg, Ig, _ = diode(2, solver=tight)
+        check(27, "p+n diode at 0.6 V: the banded LU (path 1) and the sparse LU (path 2) solve it", float(okb and oks
+              and pb == 1 and ps == 2), 1., 0., "abs", f"(paths {pb}, {ps})")
+        check(27, "... the same current from both", Is, Ib, 1e-9, "rel")
+        check(27, "... Newton = the Gummel loop at tight tolerances", Ib, Ig, 1e-6, "rel")
+        # b) the NMOS template in saturation (velocity saturation on): one z-layer (path 3) = the whole
+        #    mesh (path 2) = the Gummel loop at tight tolerances; Newton converges in few iterations
+        nm = "NMOS"; dv = M.template_device_json(nm, M.TEMPLATES[nm]())
+        t, solver, mdl, T, graded = M.device_from_json(dv)
+        cons = t["cons"]
+        vapp = [1.5 if c.bc == 2 else (1.0 if c.label.startswith("Drain") else 0.) for c in cons]
+        iD = [k for k, c in enumerate(cons) if c.label.startswith("Drain")][0]
+
+        def nmos(method, zred=1., sol=solver):
+            M.api_nwset(6, zred)
+            M.setup_device(t, solver=tuple(sol[:7]) + (M.DC_METHODS[method],), models=mdl, T=T, graded=graded)
+            n0 = M.api_stat(4); ok, _ = M.run_point(cons, None, None, vapp)
+            return bool(ok), M.api_conI(iD), path(), M.api_stat(4) - n0
+        ok3, I3, p3, n3 = nmos(1)
+        ok2, I2, p2, _ = nmos(1, 0.)
+        M.api_nwset(6, 1.)
+        okg, IG, _, _ = nmos(2, sol=tight)
+        check(27, "NMOS at V_GS 1.5 V, V_DS 1 V: one z-layer (path 3) and the whole mesh (path 2)", float(ok3 and ok2
+              and p3 == 3 and p2 == 2), 1., 0., "abs", f"(paths {p3}, {p2}; {n3} Newton iterations in all)")
+        check(27, "... the same drain current", I2, I3, 1e-8, "rel")
+        check(27, "... Newton = the Gummel loop at tight tolerances", I3, IG, 1e-6, "rel")
+        # c) the Jacobian holds the velocity-saturation mobility's dependence on the state: a random
+        #    perturbation changes the residual as J predicts (with the mobility recomputed)
+        nmos(1)
+        out = (D3 * 9)(); M.api_nwset(0, 1.); M.api_nwmob(1e-6, out)
+        e_on = max(out[1], out[2])
+        old = M.api_nwset(0, 0.); M.api_nwmob(1e-6, out); M.api_nwset(0, old)
+        e_off = max(out[1], out[2])
+        check(27, "Jacobian vs residual change, mobility recomputed (max over rows, in units of the scaled "
+              "step): with its derivative", e_on, 0., 0.05, "range", f"(lagged: {e_off:.2e})")
+        check(27, "... far better than with the mobility lagged", float(e_on < 0.1 * e_off), 1., 0., "abs")
+        # d) a floating region: an open-base p+np+ (no contact on the n region) at equilibrium - the
+        #    nearly singular Jacobian turns round-off into large updates; Newton stops at the round-off
+        #    residual instead of stirring
+        lay3 = [(0, 400, "Si", 0, 1e19), (400, 1600, "Si", 1e15, 0), (1600, 2000, "Si", 0, 1e19)]
+        stack1d(lay3, M.graded_grid(2000., 70, [400., 1600.]), [(0, 0, 0., 0.), (1, 0, 0., 0.)],
+                models=M.M_BGN | M.M_TAU)
+        M.api_method(1); ok = L.api3_solve()
+        check(27, "open-base p+np+ at equilibrium: Newton converges", float(bool(ok) and M.api_dcused() == 1), 1., 0.,
+              "abs", f"(solved by {'Newton' if M.api_dcused() == 1 else 'the Gummel loop'})")
+        # e) a 2-D transient by Newton on one z-layer settles where the DC solve is: the NMOS gate stepped
+        #    0 -> 1.5 V in 20 ps through 200 ohm, drain at 1 V
+        M.api_method(0)
+        vg0 = [0. if c.bc == 2 else v for c, v in zip(cons, vapp)]
+        M.setup_device(t, solver=solver, models=mdl, T=T, graded=graded); M.run_point(cons, None, None, vg0)
+        gate = [k for k, c in enumerate(cons) if c.bc == 2]
+        R = M.run_transient(cons, gate, dict(kind="step", v0=0., v1=1.5, td=0., tr=20e-12),
+                            dict(kind="RL", R=200., L=0.), 300e-12, rtol=1e-4, nsnap=0, vapp=vg0)
+        Itr = float(np.asarray(R["I"])[-1, iD])
+        check(27, "NMOS gate step (2-D transient on one z-layer): the coupled Newton solves it",
+              float(bool(R["stats"].get("newton"))), 1., 0., "abs", f"({R['stats'].get('steps')} steps)")
+        check(27, "... the drain current at 300 ps = the DC current at the end bias", Itr, I3, 1e-4, "rel")
+    finally:
+        M.api_trmethod(0, M.TR_NEWTON_FLOPS); M.api_nwset(6, 1.); M.api_nwset(0, 1.); M.api_method(0)
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
             15: s15_defects, 16: s16_amr_predictor, 17: s17_avalanche_bjt,
             18: s18_parameters_analysis, 19: s19_mosfet_analysis, 20: s20_sic_anisotropy,
             21: s21_sic_channel, 22: s22_incomplete_ionisation, 23: s23_doping_profiles,
-            24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient}
+            24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient,
+            27: s27_newton}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

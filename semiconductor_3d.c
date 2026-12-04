@@ -5546,7 +5546,7 @@ static void tr_push(Dev *d, double t){
    too small (a near-singular own block) is replaced by +-SP_TINY and the
    solve refines the solution against the true matrix.  The matrix is the
    scaled one of the banded path: rows / rs, columns * cs. */
-#define SP_LEAF 96           /* nodes in a box that is not cut further */
+static int SP_LEAF = 16;     /* nodes in a box that is not cut further (env SEMISIM_SP_LEAF) */
 #define SP_NB 48             /* panel width of the dense LU */
 #define SP_CB 512            /* column chunk of the trailing update (cache) */
 #define SP_TINY 1e-11        /* relative size below which a pivot is perturbed */
@@ -5629,7 +5629,7 @@ static int sp_nd(Sp *S, const int *lo, const int *hi, int parent, int *npost){
         bn=nb2; memcpy(bn+nb,v,c*sizeof(size_t)); nb+=c; free(v);
     }
     S->f[t].bnd=bn; S->f[t].nbnd=(int)nb;
-    if(cnt<=SP_LEAF || ext[a]<3){
+    if(cnt<=(size_t)SP_LEAF || ext[a]<3){
         size_t c; S->f[t].own=sp_box_nodes(lo,hi,S->nx,S->ny,&c);
         if(!S->f[t].own) return -1;
         S->f[t].nown=(int)c;
@@ -5653,7 +5653,7 @@ static int sp_analyse(Sp *S, int nx, int ny, int nz){
     if(S->ok && S->N==N && S->nx==nx && S->ny==ny && S->nz==nz) return 1;
     sp_free(S);
     S->N=N; S->nx=nx; S->ny=ny; S->nz=nz;
-    size_t maxf=N/8+64;                  /* fronts: at most about 4 N / SP_LEAF */
+    size_t maxf=4*N/(size_t)(SP_LEAF>4?SP_LEAF:4)+64;   /* fronts: at most about 4 N / SP_LEAF */
     S->post=(int*)malloc(maxf*sizeof(int)); S->slot=(int*)malloc(N*sizeof(int));
     S->rhs2=(double*)malloc(3*N*sizeof(double)); S->res=(double*)malloc(3*N*sizeof(double));
     if(!S->post || !S->slot || !S->rhs2 || !S->res){ sp_free(S); return 0; }
@@ -5898,17 +5898,18 @@ typedef struct {
     double *F, *dx, *cs, *rs, *bv, *cv, *y2, *b0, *tb, *yb;
     double *J2, *cs2, *rs2, *y3;     /* one z-layer of a z-invariant device */
     double *bk;                      /* a DC step's start state (psi, phi_n, phi_p) */
+    double *rsf, *csf;               /* the row and column scales of the factorisation in use */
     double *dmu;                     /* velocity-saturation mobility derivatives (g_dmu), 12 per node */
     int dmu_on;                      /* ... in the Jacobian (near the solution; lagged far from it) */
     double w1;                       /* the first update of the last solve (scaled norm) */
     double *tk[2], *tg[2];           /* lagged sinks (tunnelling, metal contacts): electrons, holes */
 } Nw;
 static Nw g_nw;
-static double g_nwt[4];              /* seconds in the coupled Newton: assembly, factorisation, solves, line search */
+static double g_nwt[5];              /* seconds in the coupled Newton: assembly, factorisation, solves, line search; [4] factorisations */
 static void nw_free(void){
     free(g_nw.pos); free(g_nw.AB); free(g_nw.piv); free(g_nw.J); free(g_nw.F); free(g_nw.dx);
     free(g_nw.cs); free(g_nw.rs); free(g_nw.bv); free(g_nw.cv); free(g_nw.y2); free(g_nw.b0); free(g_nw.tb);
-    free(g_nw.yb); free(g_nw.J2); free(g_nw.cs2); free(g_nw.rs2); free(g_nw.y3); free(g_nw.bk);
+    free(g_nw.yb); free(g_nw.J2); free(g_nw.cs2); free(g_nw.rs2); free(g_nw.y3); free(g_nw.bk); free(g_nw.rsf); free(g_nw.csf);
     for(int h=0;h<2;h++){ free(g_nw.tk[h]); free(g_nw.tg[h]); }
     free(g_nw.dmu);
     sp_free_factors(&g_sp); sp_free_factors(&g_sp2);
@@ -5941,6 +5942,7 @@ static int NW_DMU = 1;             /* 0: velocity saturation lagged in the Jacob
 static int NW_ZRED = 1;            /* 0: no one-layer reduction of z-invariant devices (env SEMISIM_NW_ZRED) */
 static double NW_DMU_TOL = 0.02;   /* (V) ... in it from an undamped update this small on (env SEMISIM_NW_DMUTOL) */
 static double NW_FTOL = 1e-12;     /* scaled residual at which the equations hold to round-off */
+static double NW_CHORD = 0.3;      /* reuse the factors while each update shrinks by this (0: never; env SEMISIM_NW_CHORD) */
 /* the solver of the whole mesh: 1 banded, 2 sparse, 0 none (one z-layer may still serve) */
 static int nw_full_kind(const Dev *d){
     if(d->unstr || TR_METHOD==1) return 0;
@@ -5957,6 +5959,8 @@ static void nw_env(void){
     if((e=env_get("SEMISIM_NW_SPARSE"))) NW_SPARSE=atoi(e)!=0;
     if((e=env_get("SEMISIM_NW_DMU")))   NW_DMU=atoi(e)!=0;
     if((e=env_get("SEMISIM_NW_ZRED")))  NW_ZRED=atoi(e)!=0;
+    if((e=env_get("SEMISIM_NW_CHORD"))) NW_CHORD=atof(e);
+    if((e=env_get("SEMISIM_SP_LEAF")))  { int q=atoi(e); SP_LEAF = q<4 ? 4 : q; }
     if((e=env_get("SEMISIM_NW_DMUTOL"))) NW_DMU_TOL=atof(e);
 }
 static int nw_alloc(Dev *d){
@@ -5972,10 +5976,10 @@ static int nw_alloc(Dev *d){
     g_nw.pos=(size_t*)malloc(N*sizeof(size_t));
     if(kind==1){ g_nw.AB=(double*)malloc(nu*(size_t)ld*sizeof(double)); g_nw.piv=(int*)malloc(nu*sizeof(int)); }
     g_nw.J=(double*)malloc(63*N*sizeof(double));
-    double **v[11]={&g_nw.F,&g_nw.dx,&g_nw.cs,&g_nw.rs,&g_nw.bv,&g_nw.cv,&g_nw.y2,&g_nw.b0,&g_nw.tb,&g_nw.yb,
-                    &g_nw.bk};
+    double **v[13]={&g_nw.F,&g_nw.dx,&g_nw.cs,&g_nw.rs,&g_nw.bv,&g_nw.cv,&g_nw.y2,&g_nw.b0,&g_nw.tb,&g_nw.yb,
+                    &g_nw.bk,&g_nw.rsf,&g_nw.csf};
     int ok = g_nw.pos && g_nw.J && (kind!=1 || (g_nw.AB && g_nw.piv));
-    for(int q=0;q<11;q++){ *v[q]=(double*)calloc(nu,sizeof(double)); if(!*v[q]) ok=0; }
+    for(int q=0;q<13;q++){ *v[q]=(double*)calloc(nu,sizeof(double)); if(!*v[q]) ok=0; }
     for(int h=0;h<2;h++){ g_nw.tk[h]=(double*)calloc(N,sizeof(double)); g_nw.tg[h]=(double*)calloc(N,sizeof(double));
                           if(!g_nw.tk[h]||!g_nw.tg[h]) ok=0; }
     if(d->Nz>1){
@@ -6499,12 +6503,12 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
        - make the iteration converge only linearly where they matter) */
     const double itol = d->tol_c>0. ? d->tol_c : 1e-6;
     double Ip[NC_MAX], Ik[NC_MAX], Sk[NC_MAX]; int haveI=0;
-    int conv=0, it, flat=0, weak=0, weakc=0, stag=0; double err=1e300, errp=1e300, fbest=1e300;
+    int conv=0, it, flat=0, weak=0, weakc=0, stag=0; double err=1e300, errp=1e300, fbest=1e300, ebest=1e300;
     const int zsym = g_nw.kind!=1 && g_nw.zinv==1;
     /* the velocity-saturation mobility: lagged while far from the solution
        (a robust, linearly converging start), in the Jacobian once an
        undamped update is below NW_DMU_TOL (quadratic convergence) */
-    int full=0; double lamp=0.;
+    int full=0, refac=1, fullp=0, nfac=0; double lamp=0.;
     for(it=1;it<=maxit;it++){
         if(g_stop) break;
         g_nw.dmu_on=full;
@@ -6521,11 +6525,22 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
         if(circ){ fc=Gc*Vc+nw_current(d,drv)-Sc; dcc=Gc+dIdV; }      /* G V + I = S */
         nw_scales(d);
         double t1=wtime(); g_nwt[0]+=t1-t0;
-        if(!nw_factor(d,circ)){ if(d->verbose) fprintf(stderr,"semisim: Newton: no direct solver for this mesh, or a singular Jacobian\n"); break; }
+        /* a fresh factorisation, or the last one again (a simplified Newton
+           step) while the iteration contracts well: near the solution the
+           Jacobian hardly changes, and a solve costs a fraction of a
+           factorisation */
+        const int fresh = refac || full!=fullp || NW_CHORD<=0. || !g_nw.dc;   /* (a time step: always) */
+        if(fresh){
+            if(!nw_factor(d,circ)){ if(d->verbose) fprintf(stderr,"semisim: Newton: no direct solver for this mesh, or a singular Jacobian\n"); break; }
+            memcpy(g_nw.rsf,rs,nu*sizeof(double)); memcpy(g_nw.csf,cs,nu*sizeof(double)); nfac++; g_nwt[4]+=1.;
+        }
+        fullp=full;
+        const double *rsu=g_nw.rsf, *csu=g_nw.csf;       /* the scales of the factors in use */
+        const int rf = fresh ? 0 : -1;                   /* (refinement against the factorised matrix only) */
         double t2=wtime(); g_nwt[1]+=t2-t1;
         /* dx = -J^-1 F */
         double *y=g_nw.y2, *yb=g_nw.tb, fres=0.;
-        for(size_t q=0;q<nu;q++){ y[q]=-F[q]/rs[q]; if(fabs(y[q])>fres) fres=fabs(y[q]); }
+        for(size_t q=0;q<nu;q++){ double f=F[q]/rs[q]; if(fabs(f)>fres) fres=fabs(f); y[q]=-F[q]/rsu[q]; }
         /* the equations hold to round-off (scaled residual): converged,
            whatever the update - in a floating region (the drift region of
            a blocking IGBT, no contact to its majority carriers) the
@@ -6535,28 +6550,34 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
             if(d->verbose>1) fprintf(stderr,"  newton %2d |F|=%.2e: at round-off\n",it,fres);
             err=0.; conv=1; d->nw_its++; break;
         }
-        /* stagnation: the residual has not reached a new low (0.9 of the
-           best) in 6 iterations - round-off amplified by a nearly singular
-           Jacobian (a floating region) or a lagged term that does not
-           settle (avalanche near breakdown): the Gummel loop does better */
-        if(fres<0.9*fbest){ fbest=fres; stag=0; } else if(++stag>=6 && it>8 && g_nw.dc){
-            if(d->verbose) fprintf(stderr,"semisim: Newton: residual stalled at %.2e - stop\n",fbest);
+        /* stagnation: neither the residual nor the update has reached a
+           new low (0.9 of its best) in 6 iterations - round-off amplified by
+           a nearly singular Jacobian (a floating region) or a lagged term
+           that does not settle (avalanche near breakdown): the Gummel loop
+           does better.  (The scaled residual alone can stall while the
+           update converges: in a depleted region generation balances flux
+           terms that the row's Jacobian entries do not show.) */
+        int nb=0;
+        if(fres<0.9*fbest){ fbest=fres; nb=1; }
+        if(it>1 && err<0.9*ebest){ ebest=err; nb=1; }
+        if(nb) stag=0; else if(++stag>=6 && it>8 && g_nw.dc){
+            if(d->verbose) fprintf(stderr,"semisim: Newton: residual stalled at %.2e, update at %.2e - stop\n",fbest,ebest);
             break;
         }
-        nw_lsolve(d,y,0);
-        for(size_t q=0;q<nu;q++) dx[q]=y[q]*cs[q];
+        nw_lsolve(d,y,rf);
+        for(size_t q=0;q<nu;q++) dx[q]=y[q]*csu[q];
         double dV=0., c2den=1.;
         if(circ){
-            for(size_t q=0;q<nu;q++) yb[q]=g_nw.bv[q]/rs[q];
-            nw_lsolve(d,yb,0);
+            for(size_t q=0;q<nu;q++) yb[q]=g_nw.bv[q]/rsu[q];
+            nw_lsolve(d,yb,rf);
             double c1=0., c2=0.;
             for(size_t q=0;q<nu;q++){
                 double cvu=g_nw.cv[q]; if(cvu==0.) continue;
-                c1+=cvu*dx[q]; c2+=cvu*yb[q]*cs[q];
+                c1+=cvu*dx[q]; c2+=cvu*yb[q]*csu[q];
             }
             double den=dcc-c2; c2den=den;
             dV = den!=0. ? (-fc-c1)/den : 0.;
-            for(size_t q=0;q<nu;q++) dx[q]-=yb[q]*cs[q]*dV;
+            for(size_t q=0;q<nu;q++) dx[q]-=yb[q]*csu[q]*dV;
         }
         /* damping: psi moves by at most psimax per iteration; a large
            correction (a diode turning from conduction to blocking bends I(V)
@@ -6598,22 +6619,22 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
             nw_assemble(d,Va,0u,&dIdVt);
             double fct = circ ? Gc*Vc+nw_current(d,drv)-Sc : 0.;
             double *tb=y;                           /* (free now: dx holds the correction) */
-            for(size_t q=0;q<nu;q++) tb[q]=-F[q]/rs[q];
+            for(size_t q=0;q<nu;q++) tb[q]=-F[q]/rsu[q];
             nw_lsolve(d,tb,-1);
             double dVb=0.;
             if(circ){
                 double c1=0.;
-                for(size_t q=0;q<nu;q++){ double cvu=g_nw.cv[q]; if(cvu!=0.) c1+=cvu*tb[q]*cs[q]; }
+                for(size_t q=0;q<nu;q++){ double cvu=g_nw.cv[q]; if(cvu!=0.) c1+=cvu*tb[q]*csu[q]; }
                 dVb = c2den!=0. ? (-fct-c1)/c2den : 0.;
             }
             double w=fabs(dVb)/0.02585;
             for(size_t k=0;k<N;k++){
-                double xp=(tb[3*k]-(circ?yb[3*k]*dVb:0.))*cs[3*k];
+                double xp=(tb[3*k]-(circ?yb[3*k]*dVb:0.))*csu[3*k];
                 if(!is_dir(d,k)) w=fmax(w,fabs(xp)/0.02585);
                 if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
                 double S=d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl;
                 for(int r=1;r<3;r++){
-                    double xr=(tb[3*k+r]-(circ?yb[3*k+r]*dVb:0.))*cs[3*k+r];
+                    double xr=(tb[3*k+r]-(circ?yb[3*k+r]*dVb:0.))*csu[3*k+r];
                     w=fmax(w,fabs(xr)/S);
                 }
             }
@@ -6632,12 +6653,15 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
                (a saturated channel; elsewhere the lagged iteration converges
                fast enough and is the more robust one) */
             double th = it>1 && errp>0. ? err/errp : 0.;
-            if(!full && lam>=1. && lamp>=1. && err<NW_DMU_TOL && th>0.4) full=1;
+            if(!full && g_nw.dc && lam>=1. && lamp>=1. && err<NW_DMU_TOL && th>0.4) full=1;
             else if(full && lam<0.25) full=0;
         }
         lamp=lam;
+        /* the next iteration reuses the factors after an undamped step that
+           (with reused factors) shrank the update by NW_CHORD */
+        refac = !(lam>=1. && err<NW_DMU_TOL && (fresh || (errp<1e299 && err<=NW_CHORD*errp)));
         if(lam<0.05){ weak++; weakc++; } else weakc=0;
-        if(g_nw.dc && (weakc>=3 || weak>=6)){                /* (a time step: the step control decides) */
+        if(g_nw.dc ? (weakc>=3 || weak>=6) : (weakc>=5 || weak>=10)){   /* (a time step: more patience) */
             if(d->verbose) fprintf(stderr,"semisim: Newton: damped to %.3g (%d of %d its) - stop\n",lam,weak,it);
             break;
         }
@@ -6648,7 +6672,8 @@ static int nw_solve(Dev *d, double *Va, unsigned drv, int circ, double Gc, doubl
             else for(int c=0;c<nc;c++) if(fabs(Ik[c]-Ip[c])>fmax(itol*fabs(Ik[c]),3e-14*Sk[c])) icv=0;
             memcpy(Ip,Ik,sizeof(double)*nc); haveI=1;
         }
-        if(d->verbose>1) fprintf(stderr,"  newton %2d dpsi=%.3e dc=%.3e lam=%.3f |F|=%.2e Vc=%.6g path=%d%s\n",it,ep,ec,lam,fres,Vc,g_nw.path,g_nw.dmu_on?" mu'":"");
+        if(d->verbose>1) fprintf(stderr,"  newton %2d dpsi=%.3e dc=%.3e lam=%.3f |F|=%.2e Vc=%.6g path=%d%s%s\n",it,ep,ec,lam,fres,Vc,g_nw.path,
+                                 g_nw.dmu_on?" mu'":"",fresh?"":" (old LU)");
         if(lam>=1. && err<tol && icv){ conv=1; break; }
         /* round-off floor: the update has stopped shrinking (the scaled system
            resolves ~1e-9 V); accept within 100 tol once it stalls twice */
@@ -6731,7 +6756,10 @@ int api3_get_method(void){ return NW_DC; }
 /* tuning knobs of the coupled Newton (tests, experiments): 0 velocity-
    saturation derivatives on/off, 1 their switch-on update (V), 2 the
    sub-step tolerance (V), 3 the sparse path's flop limit, 4 its memory
-   limit (bytes), 5 sparse paths on/off.  Returns the old value. */
+   limit (bytes), 5 sparse paths on/off, 6 the one-layer reduction of
+   z-invariant devices on/off, 7 the factor-reuse contraction (0: always
+   refactorise), 8 the nested dissection's leaf size (nodes).  Returns the
+   old value. */
 double api3_nw_set(int what, double v){
     double o=0.;
     switch(what){
@@ -6741,6 +6769,9 @@ double api3_nw_set(int what, double v){
     case 3: o=SP_FLOPS_MAX; SP_FLOPS_MAX=v; g_nw.ok=0; break;
     case 4: o=SP_MEM_MAX; SP_MEM_MAX=v; g_nw.ok=0; break;
     case 5: o=NW_SPARSE; NW_SPARSE = v!=0.; g_nw.ok=0; break;
+    case 6: o=NW_ZRED; NW_ZRED = v!=0.; g_nw.ok=0; break;
+    case 7: o=NW_CHORD; NW_CHORD=v; break;
+    case 8: o=SP_LEAF; SP_LEAF = v<4. ? 4 : (int)v; g_nw.ok=0; g_sp.ok=0; g_sp2.ok=0; break;
     }
     return o;
 }
@@ -6751,11 +6782,12 @@ int api3_get_dc_used(void){ return gdev.dc_used; }
    2 sparse, 3 one z-layer, 0 none), [1] z-invariant (1/0/-1), [2] predicted
    flops and [3] factor bytes of the sparse path in use, [4] perturbed pivots
    of the last factorisation, [5..8] seconds spent so far in assembly,
-   factorisation, solves and the line search (out: 9 doubles) */
+   factorisation, solves and the line search, [9] factorisations so far
+   (out: 10 doubles) */
 int api3_nw_info(double *out){
     Dev *d=&gdev;
-    for(int q=0;q<9;q++) out[q]=0.;
-    for(int q=0;q<4;q++) out[5+q]=g_nwt[q];
+    for(int q=0;q<10;q++) out[q]=0.;
+    for(int q=0;q<5;q++) out[5+q]=g_nwt[q];
     if(!d->allocated || d->unstr || !nw_avail(d)) return 0;
     int path = g_nw.kind==1 ? 1 : (g_nw.zinv==1 ? 3 : g_nw.kind);
     const Sp *S = path==3 ? &g_sp2 : &g_sp;
