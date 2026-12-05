@@ -6676,11 +6676,18 @@ def avalanche_bv(V,J,conv,thr=0.,vmin=3.,floor=None):
                     BV=float(x); how+=f"; 1/I extrapolates to zero at {x:.4g} V"
             return BV,how
     # a current only a few floors above the resolution is still mostly round-off (Newton's leakage below
-    # breakdown reaches ~4 floors, more with some compilers): a tenfold rise counts from at least 4 floors
+    # breakdown reaches ~4 floors, more with some compilers): a tenfold rise counts from at least 4 floors.
+    # Every converged point takes part, those below their floor too (reference: 4 floors) - else a stretch
+    # of leakage the solver resolves no better than its floor (macOS: 21-28 V of a 3e16 diode) would make
+    # the jump start at the last resolved point, far below the breakdown
     ref=np.maximum(J,4.*np.asarray(floor,float)) if floor is not None else J
-    for a,b in zip(idx[:-1],idx[1:]):
-        if big[b] and J[b]>=10.*ref[a]:
-            return float(V[a]),f"the current jumps {J[b]/J[a]:.0f}x between {V[a]:.4g} and {V[b]:.4g} V"
+    cidx=np.where(cv&np.isfinite(J))[0]
+    for a,b in zip(cidx[:-1],cidx[1:]):
+        if big[b] and res[b] and ref[a]>0 and J[b]>=10.*ref[a]:
+            if res[a]:
+                return float(V[a]),f"the current jumps {J[b]/J[a]:.0f}x between {V[a]:.4g} and {V[b]:.4g} V"
+            return float(V[a]),(f"the current jumps from below its resolution ({ref[a]:.2g} A/cm²) to {J[b]:.3g} A/cm² "
+                                f"between {V[a]:.4g} and {V[b]:.4g} V")
     return None,"no breakdown in the sweep range"
 
 def early_voltage(V,I,conv):

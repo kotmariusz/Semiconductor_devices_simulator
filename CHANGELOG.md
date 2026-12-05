@@ -178,6 +178,11 @@
   line reproduce a voltage-driven point to 1e-8 V, the trigger equals the
   voltage sweep's breakdown within 1 %, the curve traced back down and by
   arc length is the same (2e-3).
+- Breakdown from a jump in the current: every converged point now takes part,
+  those whose current lies below its resolution too (counted from 4 of
+  their floors). Before, a stretch of such points (macOS: 21-28 V of a
+  3e16 cm⁻³ diode in the comparison grid) made the jump start at the last
+  resolved point: BV 20 V instead of ~28 V.
 - `tools/run_dpt_mosfet.sh`: runs the slow 2-D template `Circuit:
   double-pulse test, Si power MOSFET` (tens of minutes) on Linux or WSL and
   keeps the numbers, waveforms, results file, log and timing in
