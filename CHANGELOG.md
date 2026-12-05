@@ -136,6 +136,9 @@
   now the same to 2e-7 over six bias paths (3e-5 before); a reverse leakage
   of 2e-19 A per cell has a floor of 2e-6 of it (before 0.23); the floors
   of the templates' sweeps fall 100-30000×. Sweeps take 5-25 % longer.
+  Not with impact ionisation or band-to-band tunnelling on (their tiny
+  floors held an open-base transistor's floating base to a balance its
+  solve could not meet: BV_CEO 2.2 V instead of 3.5 V).
   `SEMISIM_WCUR=0` switches it off. Validation section 35.
 - Trap dynamics (0.3 plan D4; Solver page → `Trap dynamics in transients`,
   device files `solver.trapdyn`, core model bit 11; off by default): in a

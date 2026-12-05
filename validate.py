@@ -370,8 +370,22 @@ def s10_cmos_finfet():
     check(10, "VTC: every point solved (floating output, I = 0)", float(R["conv"].all()), 1., 1., "range")
     check(10, "VTC: V_OH at V_in = 0 (V)", Vo[0], 2.499, 2.5 + 1e-9, "range")
     check(10, "VTC: V_OL at V_in = VDD (V)", Vo[-1], -1e-9, 1e-3, "range")
-    bal = np.max(Iout / np.maximum(1e-3 * Isup + 3 * Fl, 1e-300))
-    check(10, "VTC: output current balance |I_out| / tolerance", bal, 0., 1.0 + 1e-9, "range")
+    # the floating solve stops at |I_out| <= max(1e-3 I_max, 3 floors) - or once its bracket is below 1e-9 V:
+    # where the output's conductance g is large and the floors tiny (the logic levels, the weighted currents'
+    # floors since 0.2.9) the current left is what 1e-9 V of output voltage moves.  g by a 1 uV step.
+    gout = np.zeros(len(Vi))
+    for k in range(len(Vi)):
+        if Iout[k] <= 1e-3 * Isup[k] + 3 * Fl[k]:
+            continue
+        for c in vin: M.api_setV(c, float(Vi[k]))
+        Ig = []
+        for dv in (0., 1e-6):
+            for c in out: M.api_setV(c, float(Vo[k]) + dv)
+            M.api_resolve(); Ig.append(sum(M.api_conI(c) for c in out))
+        gout[k] = abs(Ig[1] - Ig[0]) / 1e-6
+    bal = np.max(Iout / np.maximum(1e-3 * Isup + 3 * Fl + 2e-9 * gout, 1e-300))
+    check(10, "VTC: output current balance |I_out| / tolerance (1e-3 of the supply current, 3 floors, or 1e-9 V of "
+          "output voltage)", bal, 0., 1.0 + 1e-9, "range")
     d_ = Vo - Vi; k = np.where(np.diff(np.sign(d_)) != 0)[0]
     VM = Vi[k[0]] + (Vi[k[0] + 1] - Vi[k[0]]) * d_[k[0]] / (d_[k[0]] - d_[k[0] + 1]) if len(k) else np.nan
     # square law with the channel mobilities of 5e17 Si (mu_n/mu_p ~ 2.5): V_M ~ 1.07 V

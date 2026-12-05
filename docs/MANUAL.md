@@ -19,7 +19,7 @@ solution), or triangular prisms (`semimesh.py`) that follow round and sloped
 interfaces. The core (`semiconductor_3d.c`, OpenMP) returns bands, quasi-Fermi
 levels, fields, currents, mobilities, recombination and trapped charge; the
 interface (`main.py`, Python/Tk) builds the device, runs bias points and sweeps
-and draws the results. The 82 templates range from textbook diodes to FinFETs,
+and draws the results. The 86 templates range from textbook diodes to FinFETs,
 a CMOS inverter, SiC/GaN power devices, comb-emitter power BJTs and parts
 modelled on real components (device class only - not their real dies).
 
@@ -1199,8 +1199,8 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 312 checks against closed-form theory (about 17 min
-on two cores); `--templates` adds section 9: all 394 checks in about 20 min.
+`python3 validate.py` runs 363 checks against closed-form theory (about 28 min
+on two cores); `--templates` adds section 9: all 449 checks in about 31 min.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -1215,7 +1215,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 82 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 86 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1236,6 +1236,14 @@ example of driving the core without the interface. The references are in
 | 27 | Coupled Newton (ψ, n, p) with the own sparse direct solver: the banded, sparse and one-z-layer paths agree, Newton = the Gummel loop at tight tolerances, the Jacobian (mobility derivatives) against the residual change, an open-base transistor, a 2-D transient | currents within 1e-9 between paths, 1e-6 against Gummel |
 | 28 | BJT design grid: emitter crowding (one emitter / fingers / ballast), the Kirk effect against q·v_sat·N_C, V_A against the base doping and its price in β, f_T·BV_CEO against silicon's Johnson limit, the bundled results reproduced | centre/edge 0.014 < 0.17 < 0.69; f_T peak 6.3 < 11.5 < 13.6 GHz, light collector at 0.42 J_K; V_A ×7.5 for ×4 doping; 44 / 118 / 115 GHz·V (limit ~480); bundled cells exact |
 | 29 | Circuit netlists: the netlist = the built-in series-R circuit, two ports (R split) and coupled ports (R across the device) = their one-port equivalents, an inductor against the built-in L, energy balance (Tellegen), a PWM motor drive's mean current and ripple, a motor's steady speed (mechanical model), a double-pulse test | 1e-9; 2e-7; 7e-7; I_RM, Q_rr 0.1 %; balance 1e-10; mean −1…+2 %, ripple 0.2 %; speed 1e-11; di/dt exact, Q_rr 91 % of the stored plasma |
+| 30 | Switching with a gate driver (gate and drain both in the circuit): a MOSFET's gate charge and a double pulse against its DC characteristics, energy balance | Q_G = the DC states' difference (1e-6); Miller plateau −1.0 % (gate charge), −2.6 % (double pulse); E_on, E_off > 0; balance 1e-10 |
+| 31 | Stabilized cycles of a netlist (a PWM motor drive) against plain cycling | mean current 2e-5, ripple 1e-6, diode power 2e-5; 11 cycles instead of 76 |
+| 32 | The agent's `tune` (a PiN's drift doping for BV = 200 V) and `calibrate` (a diode's lifetime from its own I-V) | 198.4 V (−0.8 %), −0.17 % against the ionisation integral; τ recovered to 1e-6 |
+| 33 | Band-to-band tunnelling: equilibrium, a uniform field against the closed form, the temperature coefficient of a tunnelling and an avalanche diode | 2e-16; +0.9 % at 2 V, ≤ 0.001 % at 4–8 V; −0.66 mV/K and +10.7 mV/K |
+| 34 | Light: the generation against Beer-Lambert, a photodiode's photocurrent, a light pulse's charge, a solar cell's J_sc, V_oc and fill factor | exact (1e-9); −0.05 %; +0.8 %; −0.5 %; 1.1 mV; +0.002 |
+| 35 | Terminal currents by weight functions: one current whatever the path to the bias point, the current inside the depletion region, a reverse leakage's floor | spread 2.5e-7 (contact flux 4e-5); 1e-7; floor 2e-6 of 2e-19 A |
+| 36 | Trap dynamics: a mid-depletion trap after a filling pulse at 280/300/320 K, Arrhenius plot, the reverse current's DLTS tail, the slow limit, the Gummel path, steady states unchanged | e_n within 0.2 %; E_a 0.400 eV, σ_n +0.2 %; tail +0.5 %; 3e-10; 1e-4; exact |
+| 37 | DC current drive and load lines against voltage-driven points; snapback of the BV_CES transistor by current and by arc length | 1e-8 V; V + RI = V_s to the current's floor; trigger +1 % of the voltage sweep's breakdown; traced back 2.5e-4, arc length 1e-3 |
 
 ## Device templates
 
@@ -1456,7 +1464,10 @@ In short:
   contact-face flux within that one's floor, and keeps the contact flux
   (its floor raised to the disagreement) where it does not - under strong
   generation (light) the solver's residuals at interior nodes outweigh the
-  contact region's round-off. `SEMISIM_WCUR=0` switches it off.
+  contact region's round-off. With impact ionisation or band-to-band
+  tunnelling on, the contact fluxes stay (near breakdown the tiny floors held
+  an open-base transistor's floating base to a balance its solve could not
+  meet). `SEMISIM_WCUR=0` switches it off.
 
 ## Limitations
 

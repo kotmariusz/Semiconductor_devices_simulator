@@ -468,7 +468,8 @@ try:
         assert app.trd and app.trd["R"].get("branches") and "Lload" in app.trd["R"]["branches"], app.sv.get()
         js = app._device_json(); M.check_device_json(js)
         assert js["transient"]["circ"]["kind"] == "net" and "Lload" in js["transient"]["netlist"]
-        app._tr_net_set(M.NL_PRESETS[4][1]); app.tr_tend.set(2e-5); pump(0.2)
+        rect = [txt for name, txt in M.NL_PRESETS if name.startswith("Half-wave rectifier")][0]
+        app._tr_net_set(rect); app.tr_tend.set(2e-5); pump(0.2)
         s_ = app._tr_settings(); assert not M.tr_check(s_, M.con_groups(app._snapshot()[0]["cons"])), M.tr_check(s_, [])
         app.run_mode.set("sweep"); app._run_mode_changed(); pump(0.3)
     step("circuit netlist: the double-pulse template, its views and results file, a preset", circuit)

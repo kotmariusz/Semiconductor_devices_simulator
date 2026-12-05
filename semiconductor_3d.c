@@ -4433,7 +4433,10 @@ static int run_continuation(Dev *d){
 /* the terminal currents of the present state (end of a solve, a set state) */
 static void tr_displacement(Dev *d, double *I, double *fd);
 static int weighted_currents(Dev *d, double *Iw, double *Sw);
-/* the weighted terminal currents are on unless SEMISIM_WCUR=0 (the contact fluxes, as before 0.2.9) */
+/* the weighted terminal currents are on unless SEMISIM_WCUR=0 (the contact fluxes, as before 0.2.9);
+   not with impact ionisation or band-to-band tunnelling on (report_currents): near breakdown their
+   tiny floors held the open-base transistor's floating base to a balance its solve could not meet
+   (BV_CEO 2.2 V instead of 3.5 V) - the breakdown sweeps keep the contact fluxes they were checked on */
 static int wcur_enabled(void){
     static int on=-1;
     if(on<0){ const char *e=getenv("SEMISIM_WCUR"); on = !(e && e[0]=='0'); }
@@ -4475,7 +4478,7 @@ static void report_currents(Dev *d, int ok_all){
        they do not. */
     int need=0;                               /* (every carrier current already to 1e-9: nothing to gain) */
     for(int c=0;c<nc;c++) if(d->cons[c].bc!=2 && !(Fv[c]<=1e-9*fabs(Iv[c]))) need=1;
-    if(!d->tr_on && ok_all && need && wcur_enabled()){
+    if(!d->tr_on && ok_all && need && wcur_enabled() && !(d->models&(256|1024))){
         double Iw[NC_MAX],Sw[NC_MAX];
         if(weighted_currents(d,Iw,Sw))
             for(int c=0;c<nc;c++){
