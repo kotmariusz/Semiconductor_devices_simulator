@@ -2495,6 +2495,30 @@ def _bv_bjt(mode):
                    "ces":"BV_CES: NPN collector sweep, base shorted to the emitter",
                    "ceo":"BV_CEO: NPN collector sweep, base open (floating, I = 0)"}[mode]+" - impact ionisation on")
     return t
+def T_fx_snap_bjt():
+    """Snapback: NPN, base shorted to the emitter (current drive).
+
+    The BV_CES transistor of 'Avalanche: NPN BV_CBO, BV_CES, BV_CEO' (3 um
+    collector at 1e16, base and emitter at 0 V, impact ionisation on) with
+    its collector driven by a current instead of a voltage (Sweep page:
+    Drive = current, 1 pA to 30 uA per cell, 43 log steps; the voltage is
+    solved with the device).  The voltage first rises with the leakage; at
+    34.3 V (0.23 uA per cell) the avalanche holes flowing to the base contact
+    turn the emitter edge on and the transistor takes over: the voltage
+    falls while the current rises - snapback - to a holding voltage of
+    31.9 V at 5.9 uA, then rises again as the electrons crossing the
+    collector's depletion layer add their space charge.  A voltage sweep of
+    the same device runs away at ~34 V and cannot follow this branch.  The
+    base contact sits 0.5 um from the emitter, so the base resistance is low
+    and the snapback shallow; it would fall towards BV_CEO (~21 V, the open
+    base) with a larger one.  Drive = arc length traces the same curve from
+    0 V without a current range.  Isothermal: no second (thermal)
+    breakdown."""
+    t=_bv_bjt("ces")
+    t.update(ivdrive="current",ivI0=1e-12,ivI1=3e-5,ivN=43,ivS=0.,ivE=60.,
+             desc="Snapback: NPN collector driven by a current, base shorted to the emitter - the voltage triggers at "
+                  "~34 V and snaps back (impact ionisation on; Sweep page: Drive = current)")
+    return t
 def T_fx_bv_bjt():
     """Avalanche breakdown: NPN BV_CBO, BV_CES and BV_CEO.
 
@@ -3535,6 +3559,7 @@ TEMPLATES = {
     "BJT effects: Early effect (output curve)":    T_fx_early,
     "Avalanche: Si p+n diode breakdown":           T_fx_avalanche_diode,
     "Avalanche: NPN BV_CBO, BV_CES, BV_CEO":       T_fx_bv_bjt,
+    "Snapback: NPN, base shorted to emitter (current drive)": T_fx_snap_bjt,
     # ── time domain (Sweep page: Transient) ──────────────────────
     "Transient: Si PiN rectifier vs frequency":    T_tr_pin_rectifier,
     "Transient: Si PiN reverse recovery (t_rr)":   T_tr_pin_switching,
@@ -3602,7 +3627,8 @@ TEMPLATE_GROUPS = [
         "RW: Ge photodiode 1550nm","RW: AlGaAs IR LED 870nm","RW: Si PERC solar cell"]),
     ("BJT effects & breakdown (A/B variants)", ["BJT effects: Kirk effect (f_T vs I_C)",
         "BJT effects: emitter current crowding","BJT effects: Early effect (output curve)",
-        "Avalanche: Si p+n diode breakdown","Avalanche: NPN BV_CBO, BV_CES, BV_CEO"]),
+        "Avalanche: Si p+n diode breakdown","Avalanche: NPN BV_CBO, BV_CES, BV_CEO",
+        "Snapback: NPN, base shorted to emitter (current drive)"]),
     ("Time domain (transient)", ["Transient: Si PiN rectifier vs frequency",
         "Transient: Si PiN reverse recovery (t_rr)", "Transient: Si PiN half-wave rectifier with capacitor",
         "Circuit: double-pulse test, PiN as the DUT", "Circuit: PWM motor drive, PiN freewheeling",
@@ -4286,6 +4312,10 @@ api_trvout  = _opt("api3_tr_vout",D,default=0.)                             # th
 api_trsetvo = _opt("api3_tr_setvo",V,D)                                     # set it at every held level (a jump)
 api_trget   = _opt("api3_tr_get",I,DP,DP,DP,default=0)                      # Q, I_cond, I_disp per contact
 api_trinfo  = _opt("api3_tr_info",D,DP,DP,default=0.)                       # t of the newest level; QF range
+api_trapf   = _opt("api3_tr_trap_f",D,I,default=-1.)                         # trap dynamics: occupancy of entry q (-1: none)
+api_dccirc  = _opt("api3_dc_circuit",I,I,D,D,DP,default=-1)                  # DC, terminal in a circuit G V + I = S: mask, G, S, out[4]
+api_nwiij   = _opt("api3_nw_iij",I,I,default=0)                              # exact avalanche derivatives: 0 off, 1 DC circuits, 2 always
+api_trapent = _opt("api3_trap_entries",I,I,I,I,IP,default=-1)               # node (i,j,l): first trap entry, count
 QE=1.602176634e-19                                                          # elementary charge (C)
 
 def carrier_charge():
@@ -4293,12 +4323,13 @@ def carrier_charge():
     q sum p dV) in C per simulated cell - NaN with a core that predates it."""
     b=(D*2)(float("nan"),float("nan")); api_csums(b)
     return b[0]*QE,b[1]*QE
-# model switches (api3_set_models): bit 0..10
+# model switches (api3_set_models): bit 0..11
 M_BGN,M_TAU,M_VSAT,M_QC,M_LB,M_TUN = 1,2,4,8,16,32
 M_TE,M_SBT = 64,128        # metal contacts: thermionic emission + image force; barrier tunnelling
 M_II = 256                 # impact ionisation (avalanche generation, Chynoweth law)
 M_INC = 512                # incomplete ionisation of dopants (materials with level data: 4H-SiC)
 M_BTB = 1024               # band-to-band tunnelling (local Hurkx model): Zener breakdown, GIDL
+M_TRD = 2048               # trap dynamics in transients: deep levels fill and empty at their own rates
 M_DEFAULT = M_BGN|M_TAU|M_VSAT|M_TE|M_SBT|M_INC
 # the c-axis of hexagonal crystals (4H-SiC: anisotropic mobility); "y" = the
 # wafer normal of the templates' vertical devices
@@ -4508,6 +4539,246 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     out["conv"]=out["conv"].astype(bool) if len(out["conv"]) else np.zeros(0,bool)
     out["stop_fail"]=stop_fail
     return out
+
+SWEEP_DRIVES=("voltage","current","load line","arc length")
+def _sweep_drive_t(sw):
+    """The template keys of a device file's sweep drive (none for a voltage sweep)."""
+    dr=sw.get("drive") or "voltage"
+    if dr=="voltage": return {}
+    return dict(ivdrive=dr,ivI0=float(sw.get("I0",1e-12)),ivI1=float(sw.get("I1",1e-5)),ivR=float(sw.get("R",1e6)))
+
+def run_sweep_circuit(cons,tgt,mode,S0,S1,Np,Rload=0.,job=None,on_point=None,vapp=None,log=None,vmax=None,
+                      max_fail=3,v0=None):
+    """A DC sweep with the terminal `tgt` (contact indices, driven together)
+    in a circuit, solved by the coupled Newton with the terminal's voltage as
+    one more unknown (api3_dc_circuit):
+    - mode 'I', a current source: S0 ... S1 in A per simulated cell, into
+      the device; log steps when both have the same sign and span more than
+      a decade (log None: automatic).  The terminal first follows its
+      voltage - steps of growing size from the present state towards the
+      current's sign, up to vmax (default 1000 V) - until its current
+      reaches S0; the current then takes over.  A current sweep goes through
+      snapback (the voltage falls while the current rises: avalanche plus
+      bipolar action, a thyristor's breakover), which a voltage sweep jumps
+      over or cannot converge on;
+    - mode 'R', a load line: a source S0 ... S1 (V) behind Rload (ohm, per
+      simulated cell): the operating point slides along V + R I = V_s.
+    The other contacts stay at vapp (default their Con.V); v0: the
+    terminal's voltage to start from (reached by voltage steps; None: the
+    present state).  A failed point is retried in halves of its step (down
+    to 1/64); max_fail targets in a row that fail end the sweep.  Returns run_sweep's dict in the order of
+    the sweep (V: the terminal's voltage, I: every contact's current, F,
+    conv, Qn, Qp ...) plus Vs (the source: A or V), mode and stop_fail."""
+    nc=len(cons); tgt=[int(c) for c in tgt]; mask=_tr_mask(tgt)
+    vapp=list(vapp) if vapp is not None else [c.V for c in cons]
+    mode=str(mode).upper()[:1]
+    if mode not in ("I","R"): raise ValueError("mode is 'I' (current source) or 'R' (load line)")
+    if mode=="R" and not (Rload>0): raise ValueError("a load line needs a resistance > 0")
+    for c in range(nc):
+        if c not in tgt: api_setV(c,vapp[c])
+    if v0 is not None:
+        for c in tgt: api_setV(c,float(v0))
+    api_resolve()
+    R=dict(V=[],I=[],F=[],conv=[],Vf=[],nev=[],t=[],Qn=[],Qp=[],dcm=[],Vs=[])
+    def record(src):
+        Qn,Qp=carrier_charge()
+        rec=dict(V=float(api_Vsol(tgt[0])),I=[api_conI(c) for c in range(nc)],F=[api_conF(c) for c in range(nc)],
+                 conv=True,Vf=float("nan"),nev=1,t=time.time(),Qn=Qn,Qp=Qp,dcm=int(api_dcused()),Vs=float(src))
+        for kk in R: R[kk].append(rec[kk])
+        if on_point: on_point(len(R["V"])-1,rec)
+        return rec
+    def Iterm(): return sum(api_conI(c) for c in tgt)
+    out=(D*4)()
+    def solve(src):
+        if mode=="I": r=int(api_dccirc(mask,0.,float(src),out))
+        else: r=int(api_dccirc(mask,1./Rload,float(src)/Rload,out))
+        if r<0:
+            raise ValueError("Current drive and load lines need the coupled Newton solver: a device on the box mesh "
+                             "that is quasi-1-D, 2-D (the same along z) or small in 3-D, with the solver method not "
+                             "'gummel'.")
+        return r==1
+    stop_fail=float("nan"); nfail=0
+    if mode=="I":
+        S0=float(S0); S1=float(S1)
+        sg=1. if (S0 if S0!=0 else S1)>=0 else -1.
+        if log is None: log=(S0*S1>0 and max(abs(S0),abs(S1))/max(min(abs(S0),abs(S1)),1e-300)>10.)
+        # 1. follow the voltage until the current reaches S0
+        vlim=float(vmax) if vmax else 1000.
+        dv=0.05*sg; V=float(api_Vsol(tgt[0])); I=Iterm(); guard=0
+        if sg*I<abs(S0): record(float("nan"))
+        while sg*I<abs(S0) and abs(V)<vlim and guard<400:
+            guard+=1
+            if job is not None and job.stop: break
+            st=get_state(); Vt=V+dv
+            for c in tgt: api_setV(c,Vt)
+            if api_resolve():
+                V=Vt; I=Iterm(); dv*=1.5 if abs(dv)<2. else 1.
+                record(float("nan"))
+            else:
+                for c in tgt: api_setV(c,V)
+                set_state(st); dv*=0.25
+                if abs(dv)<1e-3: break
+        # 2. the current: from where the voltage got (S0 if it did not get there)
+        I=Iterm(); st0=sg*max(sg*I,abs(S0)) if S0!=0 else I
+        tg=(np.geomspace(st0,S1,Np) if (log and st0*S1>0) else np.linspace(st0,S1,Np))
+        Ia=I
+    else:
+        tg=np.linspace(float(S0),float(S1),max(1,int(Np)))
+        Ia=float(api_Vsol(tgt[0]))+Rload*Iterm()                  # the source of the present state
+    if job is not None: job.N=len(tg); job.extra=0
+    def mid(a,b):
+        return math.copysign(math.sqrt(a*b),a) if (mode=="I" and log and a*b>0) else 0.5*(a+b)
+    cur=[float(Ia)]                                  # the source value of the present state
+    def reach(b,depth):
+        """solve at b from the present state; on failure halve the step (recursively, every point reached recorded)"""
+        if job is not None and job.stop: return False
+        if solve(b):
+            cur[0]=b; record(b); return True
+        if depth>=6: return False
+        m=mid(cur[0],b)
+        return reach(m,depth+1) and reach(b,depth+1)
+    for k,x in enumerate(tg):
+        if job is not None:
+            if job.stop: break
+            job.k=k; job.ev=0
+        if reach(float(x),0): nfail=0
+        else:
+            nfail+=1
+            if nfail>=max_fail: stop_fail=float(x); break
+    outd={k:np.array(v) for k,v in R.items()}
+    outd["conv"]=outd["conv"].astype(bool) if len(outd["conv"]) else np.zeros(0,bool)
+    outd["stop_fail"]=stop_fail; outd["mode"]=mode
+    return outd
+
+def run_sweep_arclength(cons,tgt,Vs,Ve,Iend,Np,job=None,on_point=None,vapp=None,h0=0.1,hmax=0.5,
+                        max_steps=None):
+    """Trace the I-V curve of terminal `tgt` (contact indices, driven
+    together) by pseudo-arc-length continuation - through folds in voltage
+    and in current alike (snapback, a thyristor's breakover, a curve that
+    turns back in current).  From the present state the first step goes
+    from Vs towards Ve; every next point is the predictor P* = P + h t along
+    the curve's tangent t, corrected on the line through P* perpendicular to
+    t - in the scaled plane (V / V_sc, w), V_sc a tenth of the window |Ve -
+    Vs| (at least 0.1 V), w = asinh(I / I_0) with I_0 a thousand of the
+    current's resolution floors: relative changes of a current well above
+    its floor, voltage steps where the current is at round-off level (a
+    leakage).  Locally that line is a
+    load line G V + I = S through P*, solved by the coupled Newton with the
+    terminal's voltage as an unknown (api3_dc_circuit; a pure voltage step
+    where the curve is flatter than 1:2), well posed wherever the curve
+    goes; a point that lands behind the last one (another branch) is
+    refused.  h adapts
+    (x1.4 after an easy point, /2 after a failure, h0 to hmax).  Stops when
+    |I| reaches |Iend|, V leaves the window by more than 5 %, or after
+    max_steps points (default 8 Np).  The terminal starts at Vs (voltage
+    steps from the present state, as a voltage sweep starts).  Returns
+    run_sweep_circuit's dict (Vs NaN) plus s: the arc length of every
+    point."""
+    nc=len(cons); tgt=[int(c) for c in tgt]; mask=_tr_mask(tgt)
+    vapp=list(vapp) if vapp is not None else [c.V for c in cons]
+    for c in range(nc):
+        if c not in tgt: api_setV(c,vapp[c])
+    for c in tgt: api_setV(c,float(Vs))
+    api_resolve()
+    Vsc=max(abs(float(Ve)-float(Vs)),1.)/10.; lo,hi=min(Vs,Ve),max(Vs,Ve); mg=0.05*abs(Ve-Vs)+1e-9
+    R=dict(V=[],I=[],F=[],conv=[],Vf=[],nev=[],t=[],Qn=[],Qp=[],dcm=[],Vs=[],s=[])
+    sarc=[0.]
+    def Iterm(): return sum(api_conI(c) for c in tgt)
+    def Ifloor(): return sum(abs(api_conF(c)) for c in tgt)
+    def record():
+        Qn,Qp=carrier_charge()
+        rec=dict(V=float(api_Vsol(tgt[0])),I=[api_conI(c) for c in range(nc)],F=[api_conF(c) for c in range(nc)],
+                 conv=True,Vf=float("nan"),nev=1,t=time.time(),Qn=Qn,Qp=Qp,dcm=int(api_dcused()),Vs=float("nan"),
+                 s=sarc[0])
+        for kk in R: R[kk].append(rec[kk])
+        if on_point: on_point(len(R["V"])-1,rec)
+    out=(D*4)()
+    def vstep(V):
+        st=get_state()
+        for c in tgt: api_setV(c,V)
+        if api_resolve(): return True
+        for c in tgt: api_setV(c,float(api_Vsol(tgt[0])))
+        set_state(st); return False
+    def lstep(G,S):
+        r=int(api_dccirc(mask,float(G),float(S),out))
+        if r<0:
+            raise ValueError("Arc-length continuation needs the coupled Newton solver: a device on the box mesh that "
+                             "is quasi-1-D, 2-D (the same along z) or small in 3-D, with the solver method not 'gummel'.")
+        return r==1
+    max_steps=int(max_steps or 8*max(Np,4))
+    if job is not None: job.N=max_steps; job.extra=0
+    # the start and a first voltage step to get a tangent
+    V1=float(api_Vsol(tgt[0])); I1=Iterm(); record()
+    dv=(float(Ve)-float(Vs))/max(Np,4); dv=dv if abs(dv)>1e-6 else 1e-3
+    while not vstep(V1+dv):
+        dv*=0.5
+        if abs(dv)<1e-4*Vsc: return _arc_out(R,"no first step")
+    V2=float(api_Vsol(tgt[0])); I2=Iterm(); sarc[0]+=abs(V2-V1)/Vsc; record()
+    h=h0; nfail=0; why="the step budget"; st_ok=get_state()
+    for k in range(max_steps):
+        if job is not None:
+            if job.stop: why="stopped"; break
+            job.k=k; job.ev=0
+        if abs(I2)>=abs(Iend) and Iend!=0: why="I end reached"; break
+        if V2<lo-mg or V2>hi+mg: why="the voltage window"; break
+        I0=max(1000.*Ifloor(),1e-30)
+        Isc=math.hypot(I2,I0)                                   # 1 / (d asinh(I/I0) / dI) at I2
+        du=(V2-V1)/Vsc; dw=(math.asinh(I2/I0)-math.asinh(I1/I0)); nrm=math.hypot(du,dw)
+        if not nrm>0: why="no tangent"; break
+        tu,tw=du/nrm,dw/nrm
+        Vp=V2+h*tu*Vsc; Ip=I2+h*tw*Isc
+        vs_=abs(tw)<0.5*abs(tu)
+        if vs_: ok=vstep(Vp)              # the curve is flatter than 1:2 here - a voltage step (the line
+                                          # through P* perpendicular to t is near vertical; a load line that
+                                          # steep would turn the current's round-off into voltage noise)
+        else:
+            G=tu*Isc/(tw*Vsc); ok=lstep(G,G*Vp+Ip)
+        if ok:
+            Vn=float(api_Vsol(tgt[0])); In=Iterm()
+            a=(Vn-V2)/Vsc; b=math.asinh(In/I0)-math.asinh(I2/I0)
+            if a*tu+b*tw<=0.2*h:                                # back or sideways: a jump to another branch
+                set_state(st_ok); h*=0.5; nfail+=1
+                if h<1e-4: why="the step fell below 1e-4"; break
+                continue
+            sarc[0]+=math.hypot(a,b)
+            V1,I1,V2,I2=V2,I2,Vn,In; record(); nfail=0; st_ok=get_state()
+            its=out[2] if not vs_ else 0
+            if its<=8: h=min(h*1.4,hmax)
+        else:
+            h*=0.5; nfail+=1
+            if h<1e-4: why="the step fell below 1e-4"; break
+    return _arc_out(R,why)
+
+def _arc_out(R,why):
+    outd={k:np.array(v) for k,v in R.items()}
+    outd["conv"]=outd["conv"].astype(bool) if len(outd["conv"]) else np.zeros(0,bool)
+    outd["stop_fail"]=float("nan"); outd["mode"]="A"; outd["why"]=why
+    return outd
+
+def snapback_points(V,I,tol=0.03,floor=None):
+    """The trigger (V_t1, I_t1) and holding (V_h, I_h) points of an S-shaped
+    I-V curve (snapback: the voltage falls while the current rises), in the
+    order the curve was traced (a current sweep, a load line, arc length) -
+    the first maximum of |V| that |V| later drops below by more than tol of
+    it, and the first minimum after it.  Points whose current lies within
+    100 floors of the resolution (floor: per point; default 1e-9 of the
+    largest current) are left out - a leakage's round-off is no snapback.
+    None without snapback."""
+    V=np.asarray(V,float); I=np.asarray(I,float); ok=np.isfinite(V)&np.isfinite(I)
+    if ok.sum()<4: return None
+    fl=(100.*np.abs(np.asarray(floor,float)) if floor is not None else
+        np.full(len(I),1e-9*np.max(np.abs(I[ok]))))
+    ok&=np.abs(I)>fl
+    V=V[ok]; I=I[ok]
+    if len(V)<4: return None
+    a=np.abs(V); n=len(a)
+    for k in range(1,n-1):
+        if a[k]>=a[k-1] and a[k]>a[k+1] and np.min(a[k+1:])<(1.-tol)*a[k]:
+            j=k+1
+            while j+1<n and a[j+1]<=a[j]+0.2*tol*a[k]: j+=1
+            j=k+1+int(np.argmin(a[k+1:j+1]))
+            return dict(Vt1=float(V[k]),It1=float(I[k]),Vh=float(V[j]),Ih=float(I[j]))
+    return None
 
 # ── transient (time domain; GUI-independent: the Sweep page, the comparison grid, semiagent and validate.py use these) ──
 # The core integrates the carrier continuity equations in time (BDF1/BDF2 storage
@@ -6789,7 +7060,9 @@ def template_device_json(name,t):
            sheets=[obj_dict(s) for s in t.get("sheets",[])],defects=[x.to_dict() for x in (t.get("defects") or [])],
            mesh=dict(type=t.get("mesh","rect"),prism_axis="auto",amr={}),
            sweep=dict(tgt=tgt,flt=t.get("ivfloat"),out=t.get("ivout"),Vs=t["ivS"],Ve=t["ivE"],N=t["ivN"],
-                      bv=t.get("bv_thr",0.),cap=False),
+                      bv=t.get("bv_thr",0.),cap=False,
+                      **({"drive":t["ivdrive"],"I0":t.get("ivI0",1e-12),"I1":t.get("ivI1",1e-5),"R":t.get("ivR",1e6)}
+                         if t.get("ivdrive") not in (None,"voltage") else {})),
            run=t.get("run","sweep"),transient=tr_settings(dict(t.get("tran") or {},tgt=(t.get("tran") or {}).get("tgt") or tgt)),
            **({"light":SO.light_settings(t["light"])} if t.get("light") else {}),
            power=dict(area=float(pw.get("area",0.) or 0.),rsp=float(pw.get("rsp",0.) or 0.),
@@ -6798,6 +7071,7 @@ def template_device_json(name,t):
                        tau=bool(mdl&M_TAU),vsat=bool(mdl&M_VSAT),qc=bool(mdl&M_QC),lombardi=bool(mdl&M_LB),
                        tunnel=bool(mdl&M_TUN),metal_te=bool(mdl&M_TE),metal_tunnel=bool(mdl&M_SBT),
                        avalanche=bool(mdl&M_II),ionisation=bool(mdl&M_INC),btbt=bool(mdl&M_BTB),
+                       trapdyn=bool(mdl&M_TRD),
                        tau0="" if tau is None else ("none" if tau==0 else f"{tau:g}"),caxis=caxis_of(t)))
     if t.get("implants"): d["implants"]=[obj_dict(im) for im in t["implants"]]
     return _jsonable(d)
@@ -6822,12 +7096,14 @@ def device_from_json(d):
            extrude=meta.get("extrude"),tau0=tau0,caxis=caxis_of(so),amr=amr or None,
            ivS=(d.get("sweep") or {}).get("Vs",0.),ivE=(d.get("sweep") or {}).get("Ve",1.),
            ivN=(d.get("sweep") or {}).get("N",11),wl=meta.get("wl"),
+           **_sweep_drive_t(d.get("sweep") or {}),
            light=SO.light_settings(d["light"]) if d.get("light") else None)
     dflt=dict(qc=False,lombardi=False,tunnel=False,avalanche=False,metal_te=True,metal_tunnel=True,ionisation=True,
-              bgn=True,tau=True,vsat=True,btbt=False)
+              bgn=True,tau=True,vsat=True,btbt=False,trapdyn=False)
     models=0
     for k,b in (("bgn",M_BGN),("tau",M_TAU),("vsat",M_VSAT),("qc",M_QC),("lombardi",M_LB),("tunnel",M_TUN),
-                ("metal_te",M_TE),("metal_tunnel",M_SBT),("avalanche",M_II),("ionisation",M_INC),("btbt",M_BTB)):
+                ("metal_te",M_TE),("metal_tunnel",M_SBT),("avalanche",M_II),("ionisation",M_INC),("btbt",M_BTB),
+                ("trapdyn",M_TRD)):
         if so.get(k,dflt[k]): models|=b
     solver=(int(so.get("max_p",2000)),int(so.get("max_c",1000)),int(so.get("max_g",500)),
             float(so.get("tol_p",1e-8)),float(so.get("tol_c",1e-6)),1.,1.,dc_method((0,)*7+(so.get("method","auto"),)))
@@ -7661,7 +7937,16 @@ def cmp_run_cell(cell,folder=None,plane="auto",pos=0.5,job=None,nthreads=None):
         if keep["first"] is None: keep["first"]=st
         keep["last"]=st; keep["lastcut"]=(float(rec["V"]),c); keep["lastpk"]=cmp_peaks(s)
         if k in want and len(keep["cuts"])<CMP_STORE: keep["cuts"].append((float(rec["V"]),c))
-    R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=on_point,vapp=vapp,refine=True,max_fail=2 if models&(M_II|M_BTB) else 0)
+    drive=sw.get("drive") or "voltage"
+    if drive=="current":
+        R=run_sweep_circuit(cons,tgt,"I",float(sw.get("I0",1e-12)),float(sw.get("I1",1e-5)),Np,job=job,on_point=on_point,
+                            vapp=vapp,vmax=max(abs(Vs),abs(Ve)) or None,v0=Vs)
+    elif drive=="load line":
+        R=run_sweep_circuit(cons,tgt,"R",Vs,Ve,Np,Rload=float(sw.get("R",1e6)),job=job,on_point=on_point,vapp=vapp,v0=Vs)
+    elif drive=="arc length":
+        R=run_sweep_arclength(cons,tgt,Vs,Ve,float(sw.get("I1",1e-5)),Np,job=job,on_point=on_point,vapp=vapp)
+    else:
+        R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=on_point,vapp=vapp,refine=True,max_fail=2 if models&(M_II|M_BTB) else 0)
     if job is not None and job.stop: return None
     if keep["last"] is None: raise ValueError(f"'{cell['name']}': no point of the sweep converged")
     cuts=keep["cuts"]
@@ -7671,7 +7956,8 @@ def cmp_run_cell(cell,folder=None,plane="auto",pos=0.5,job=None,nthreads=None):
     A=[api_conA(c) for c in range(nc)]
     info=dict(tkey=tkey,fkey=fkey if flt else None,okey=sw.get("out") or "auto",bv=float(sw.get("bv",0.) or 0.),
               wl=t.get("wl"),models=models,tname=cell["name"],labels=[c.label for c in cons],bcs=[c.bc for c in cons],
-              vapp=vapp,Vs=Vs,Ve=Ve,T=T,cap=None,L=[t["Lx"],t["Ly"],t["Lz"]],power=dev.get("power") or {},A=A)
+              vapp=vapp,Vs=Vs,Ve=Ve,T=T,cap=None,L=[t["Lx"],t["Ly"],t["Lz"]],power=dev.get("power") or {},A=A,
+              drive=drive,Rload=float(sw.get("R",1e6)) if drive=="load line" else None)
     m=cmp_metrics(R,dict(info,groups=groups))
     if keep["lastpk"] is not None:
         Em,Ep,gm=keep["lastpk"]; m.update(Emax=Em,Epos=Ep)
@@ -8613,7 +8899,7 @@ A terminal current is positive when current flows INTO the device through that t
 # Defects
 The `Defects` page puts defects into any device. A defect is a physical effect from the library (literature values, every number editable) placed in a shape.
 ## What a defect does
-- Deep levels (traps): Shockley-Read-Hall recombination through the level - any energy, its own capture cross sections σn and σp, thermal velocities from the effective masses - and the charge the level holds. An acceptor is negative when it holds an electron, a donor positive when it is empty; the occupancy follows the local electron and hole densities (steady state) and enters Poisson's equation, so traps compensate doping, deplete regions and shift thresholds. A neutral level only recombines.
+- Deep levels (traps): Shockley-Read-Hall recombination through the level - any energy, its own capture cross sections σn and σp, thermal velocities from the effective masses - and the charge the level holds. An acceptor is negative when it holds an electron, a donor positive when it is empty; the occupancy follows the local electron and hole densities (steady state) and enters Poisson's equation, so traps compensate doping, deplete regions and shift thresholds. A neutral level only recombines. In a transient with `Trap dynamics` on (Solver page) every level fills and empties at its own capture and emission rates instead (see Trap dynamics).
 - Interface traps, D_it (cm⁻²eV⁻¹): a constant density across the gap at the semiconductor/insulator interfaces inside the shape and under face gates, as 24 levels - acceptor-like above midgap, donor-like below. They add C_it = q²D_it to the subthreshold swing and shift the threshold by the charge they hold.
 - Fixed charge: at interfaces (q/cm², e.g. oxide charge from processing or radiation) or in a volume (q/cm³).
 - Inclusions: the shape becomes another material - a void (ε = 1), SiO2 (an oxide precipitate) or a metal particle (ε → ∞, a floating equipotential) - with interface states on its surface. A metal particle's states (5e13 cm⁻² each side of the pinning level) pin the Fermi level at the metal's Schottky barrier on that semiconductor: it depletes its surroundings like a floating Schottky contact and recombines like one.
@@ -8659,6 +8945,7 @@ The bias is ramped adaptively from the previous state. MOS gates are ramped firs
 - `BV knee`: a current density (A/cm²) for breakdown. With impact ionisation on (Solver page) the breakdown voltage is where the current reaches it - 0: where the current runs away. With impact ionisation off it only places a heuristic knee marker.
 - With impact ionisation on, a sweep ends once two points in a row fail to converge (at and just past avalanche breakdown every point would fail, and each failed point costs the solver its whole step-halving search).
 - `Capacitances (quasi-static C-V)`: at every point also the capacitances (2-4 extra solves per point; see 'MOSFET: R_DS(on), capacitances'). Not with a floating terminal.
+- `Drive`: what drives the swept terminal (since 0.2.9). `voltage` (the default) steps its voltage from Start to End. `current`: a current source - the coupled Newton solves the terminal's voltage together with the device (G V + I = S with G = 0: the voltage is one more unknown). The terminal first follows its voltage, from the present state towards the current's sign (up to the larger of Start and End), until its current reaches `I start`; then the current steps to `I end` (log steps when both have the same sign and span more than a decade). A current sweep goes through snapback - the voltage falls while the current rises: avalanche carriers turning on a bipolar path (BV_CES → BV_CEO of a transistor with its base shorted to the emitter, a grounded-gate NMOS), a thyristor's breakover - where a voltage sweep jumps or stops converging. `load line`: a source from Start to End (V) behind `Load R` (Ω): the operating point slides along V + R·I = V_source, as on a curve tracer with a series resistor. Currents and R are per simulated cell. `arc length`: follows the curve itself, from Start towards End, until the current reaches `I end` - through folds in voltage and in current alike (pseudo-arc-length continuation, Keller 1977). Each point is predicted along the curve's tangent and corrected on the line through the prediction perpendicular to the tangent - in the plane of V over a tenth of the window and asinh(I/I₀), I₀ a thousand current floors, so a step changes a resolved current by a share of itself; that line is a load line, solved like the `load line` drive, or a voltage step where the curve is flatter than 1:2. The step adapts; `Points` sets the start (it takes as many points as the curve needs). All three start at `Start` (voltage steps from the present state). A failed point is retried in halves of its step (down to 1/64). They need the coupled Newton (box mesh: quasi-1-D, 2-D extruded along z, or small 3-D; solver method not `gummel`), and take no floating terminal and no capacitances. The I-V tab then reports the snapback's trigger point (V_t1, I_t1) and holding point (V_h, I_h). The template `Snapback: NPN, base shorted to emitter (current drive)` shows one: 34.3 V at 0.23 µA, back to 31.9 V at 5.9 µA per cell. In these solves the impact ionisation's own dependence on the fields and currents is in the Newton Jacobian: without it the generation is a lagged source, the current does not see the voltage through it, and a current-driven point at breakdown cannot be found. (A voltage sweep keeps it lagged: with it, the iteration reaches points so close to breakdown that a tiny update no longer means a small residual.) Checked in validate.py section 37: a current source and a load line reproduce a voltage-driven point to 1e-8 V; the snapback template's trigger equals the voltage sweep's breakdown within 1 %, the curve traced back down and by arc length is the same.
 ## Power device (die values)
 `Active area` (mm²) turns the simulated cell into a die in the parameter table: R_DS(on) and the capacitances are scaled by the active area over the cell footprint (the x-z face of the cell). `Series outside` (mΩ·cm²) adds what the mesh leaves out, per area - a substrate is ρ·t, 4H-SiC 20 mΩ·cm × 350 µm = 0.70 mΩ·cm², Si 2 mΩ·cm × 100 µm = 0.02 mΩ·cm², plus contact resistivity. `Package` (mΩ) adds bond wires and leads. 0 = per cell only. The values are saved with the device.
 ## Stop (Esc)
@@ -8762,6 +9049,11 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - On the box mesh the photons absorbed in each node's control volume are counted exactly, so the generation adds up to the photons the semiconductor absorbs (contact nodes excluded); on the prism mesh the generation is interpolated from the box-mesh lines.
 - A sweep under light: the I-V tab shows the photocurrent and, for a solar cell, J_sc (per area of the lit face, shaded part included), V_oc, the maximum power point, the fill factor and the efficiency P_max/P_in. A transient can switch the light (Transient page: Light pulse): the Transient tab gives the photocurrent's rise and fall times and the share of the pairs made that the contacts collected. The 3D Slicer shows log10 G light.
 - Checked in validate.py section 34: the generation against Beer-Lambert (1e-6), a p-i-n photodiode's photocurrent against q × the pairs made, a light pulse's collected charge, a silicon cell's J_sc against the pairs AM1.5G makes in it, its V_oc against n kT/q ln(J_sc/J0 + 1) from its own dark I-V, its fill factor against Green's closed form.
+## Trap dynamics (Solver page → Trap dynamics in transients; off by default)
+- In a transient every deep level of the Defects page (interface traps included) fills and empties at its own pace: df/dt = c_n n (1 − f) − e_n f − c_p p f + e_p (1 − f), with c = σ v_th and the emission rates from detailed balance, e_n = c_n n₁ = σ_n v_th N_c exp(−(E_c − E_T)/kT), e_p = c_p p₁. An electron trap 0.4 eV below E_c with σ = 1e-15 cm² in silicon empties in 8 µs at 300 K, in 28 µs at 280 K. Off - and in every steady-state run, C-V and small-signal estimate - the occupancy is the steady state of the local n and p, as before.
+- The occupancy is integrated with the transient's own BDF formula; per node and level it is a closed form of that node's n and p, so it goes straight into Poisson's equation (the trapped charge) and into the continuity equations (an electron captured leaves the conduction band: U_n = N_t (c_n n (1 − f) − e_n f), likewise U_p for holes - in a steady state U_n = U_p = the SRH rate) without new unknowns, in the coupled Newton and in the Gummel loop alike. The step control watches the occupancy too, relative to the smaller of f and 1 − f, so that an emptying level keeps its time constant over many of them.
+- What it shows: DLTS emission transients after a filling pulse, slow recovery after a stress (current collapse and dynamic R_on from buffer or surface traps), threshold drift while switching, hysteresis in slow sweeps.
+- Checked in validate.py section 36: a p+/n diode filled at 0 V and stepped to −5 V - the trap in the middle of its depletion layer empties at e_n + e_p within 0.2 % at 280, 300 and 320 K (BDF2 at the step control's tolerance), the Arrhenius plot of the three rates returns E_a = 0.400 eV and σ_n within 0.2 % (the classic ln(e/T²) plot gives 0.402 eV: silicon's N_c v_th goes as T^2.08, not T²), the reverse current's tail decays at e_n within 0.5 % (DLTS, Lang 1974; traps near the depletion edge, still capturing electrons, empty faster), after 22 emission times the occupancy is the steady state to 3e-10, the Gummel loop agrees to 1e-4, and steady states do not change with the switch.
 ## Quasi-static f_T (I-V tab, BJT panel)
 - Every sweep point stores the electron and hole charge in the device. Along a Gummel sweep (V_CE held) f_T = g_m / (2π C_in), g_m = dI_C/dV_BE, C_in = dQ/dV_BE with Q the base's majority carrier (holes for an NPN): the charge-control estimate of where |h21| falls to 1. It contains the emitter and collector depletion charges and the stored minority charge (base, emitter, and the collector once the base pushes into it - the Kirk effect); it leaves out the non-quasi-static phase delay and every parasitic outside the simulated cell.
 ## Metal contacts (Solver page; on by default)
@@ -8786,7 +9078,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 ("Limitations", """
 # Limitations and troubleshooting
 ## Not modelled
-- impact ionisation is a local-field model (no dead space, no energy relaxation): very short high-field regions (below ~100 nm) break down at too low a voltage; the voltage-driven contacts make snapback and second breakdown out of reach; the runaway shows only when the leakage it multiplies is above the current resolution (in tiny cells with long lifetimes shorten τ0 on the Solver page - it raises the leakage, not BV); no coefficients for Ge, InP and the alloys;
+- impact ionisation is a local-field model (no dead space, no energy relaxation): very short high-field regions (below ~100 nm) break down at too low a voltage; snapback is traced by a current-driven sweep (Sweep page: Drive), but isothermally - no second (thermal) breakdown; the runaway shows only when the leakage it multiplies is above the current resolution (in tiny cells with long lifetimes shorten τ0 on the Solver page - it raises the leakage, not BV); no coefficients for Ge, InP and the alloys;
 - the silicon ionisation coefficients (van Overstraeten & de Man) are fitted for 1.75–6e5 V/cm only - an abrupt Si junction at 1e17 cm⁻³ breaks down at 14 V here against about 11 V measured;
 - band-to-band tunnelling is local (the generation sits at each node's field, not spread along the path), generation only (no forward tunnel current: an Esaki diode has no peak and valley), without phonon- or trap-assisted tunnelling, with silicon's parameters measured and the other materials' scaled; with avalanche on, the local ionisation model (no dead space) multiplies too much in junctions thinner than ~50 nm, so a 2-3 V Zener's temperature coefficient comes out at about −0.03 %/K where real ones show −0.05 to −0.08 %/K;
 - incomplete ionisation of dopants: 4H-SiC only (N, Al), with Boltzmann statistics and in steady state; no Mott transition, so heavily doped n+/p+ SiC stays partly ionised (the level depths fall with doping but not to a metal); p-GaN (Mg) and the other materials are fully ionised - p-GaN is far too conductive;
@@ -8805,7 +9097,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - SiC MOSFET channels: the surface model (Lombardi switch) is checked against measured field-effect mobilities of NO-annealed Si-face devices, not fitted to a process - roughness and the Coulomb parameters vary from oxide to oxide (the thesis's 25.5 nm set gives 3x the mobility); the Coulomb term needs the interface charge to be in the device (band-tail traps, oxide charge) and sees it at the nearest interface only; hole channels and other faces ((11-20) trench sidewalls conduct ~2x better) have no own parameters;
 - anisotropic mobility: only the low-field mobility of 4H-SiC (velocity saturation and impact ionisation stay isotropic, GaN is isotropic), with the c-axis along x, y or z (no 4° off-cut);
 - doping profiles are analytic (Gaussian or erfc through a rectangular mask window on a domain face, added to the regions): no process simulation - no segregation at oxides, no oxidation-enhanced or concentration-dependent diffusion, no channelling tails - and one face per profile;
-- defects: traps are in steady state (no transient trapping, current collapse or hysteresis), without field-enhanced emission (Poole-Frenkel, trap-assisted tunnelling); a metal particle carries no current through itself (a particle spanning a junction does not short it), and dislocations are not conducting pipes;
+- defects: trap dynamics (transients only; steady-state runs, C-V and the small-signal estimates keep the steady-state occupancy, so no trap frequency dispersion or conductance method), without field-enhanced emission (Poole-Frenkel, trap-assisted tunnelling); a metal particle carries no current through itself (a particle spanning a junction does not short it), and dislocations are not conducting pipes;
 - general 3-D (tetrahedral) meshes: the triangular mesh is a 2-D triangulation extruded along one axis, so an outline must be normal to the prism axis (others fall back to a staircase), and geometry along the axis stays blocky;
 - gate tunnelling through a curved stack uses the planar WKB barrier along each normal path (the field is exact, the barrier shape ignores the film's curvature).
 ## If a solve does not converge
@@ -9229,6 +9521,7 @@ class App(tk.Tk):
         self.m_te=tk.BooleanVar(value=True); self.m_sbt=tk.BooleanVar(value=True)
         self.m_ii=tk.BooleanVar(value=False)          # impact ionisation (avalanche)
         self.m_btb=tk.BooleanVar(value=False)         # band-to-band tunnelling (Zener)
+        self.m_trd=tk.BooleanVar(value=False)         # trap dynamics in transients
         # light (Solver page): semioptics' settings
         self.lt_on=tk.BooleanVar(value=False); self.lt_spec=tk.StringVar(value="AM1.5G")
         self.lt_suns=tk.DoubleVar(value=1.0); self.lt_wl=tk.DoubleVar(value=850.); self.lt_P=tk.DoubleVar(value=10.)
@@ -9245,6 +9538,8 @@ class App(tk.Tk):
         self.bv_thr=tk.DoubleVar(value=0.); self.iv_refine=tk.BooleanVar(value=True)
         self.iv_live=tk.BooleanVar(value=True)
         self.iv_cap=tk.BooleanVar(value=False)        # quasi-static C-V at every sweep point
+        self.iv_drive=tk.StringVar(value="voltage")   # what drives the swept terminal: voltage, current, load line
+        self.iv_I0=tk.DoubleVar(value=1e-12); self.iv_I1=tk.DoubleVar(value=1e-5); self.iv_R=tk.DoubleVar(value=1e6)
         # power device: active area (mm2, 0 = none) and the series resistances
         # outside the simulated cell (mOhm cm2: substrate, contacts; mOhm: package)
         self.pw_area=tk.DoubleVar(value=0.); self.pw_rsp=tk.DoubleVar(value=0.); self.pw_rpkg=tk.DoubleVar(value=0.)
@@ -10806,6 +11101,7 @@ class App(tk.Tk):
                                       ("Tunnelling through Schottky barriers (field emission)",self.m_sbt),
                                       ("Impact ionisation (avalanche breakdown)",self.m_ii),
                                       ("Band-to-band tunnelling (Zener breakdown, GIDL; Hurkx)",self.m_btb),
+                                      ("Trap dynamics in transients (deep levels fill and empty at their own rates)",self.m_trd),
                                       ("Incomplete ionisation of dopants (4H-SiC: N, Al)",self.m_inc)]):
             ttk.Checkbutton(fm,text=txt,variable=var).grid(row=1+k,column=0,columnspan=3,sticky="w",padx=4,pady=1)
         self._hint(fr,"MLDA, Lombardi and gate tunnelling matter for thin-oxide MOS devices: MLDA pushes the "
@@ -10845,6 +11141,11 @@ class App(tk.Tk):
                       "gate-induced drain leakage of MOSFETs. Local Hurkx model (A 4e14 cm⁻³s⁻¹, B 1.9e7 V/cm, "
                       "P 2.5 for Si; other materials: B scaled with the gap), generation only, with the occupation "
                       "at the two ends of the tunnelling path. See the Help: Band-to-band tunnelling.")
+        self._hint(fr,"Trap dynamics: in a transient the deep levels of the Defects page (interface traps "
+                      "included) fill and empty at their own capture and emission rates - an electron trap "
+                      "0.4 eV below E_c in silicon empties in ~10 µs at 300 K - instead of following the "
+                      "carriers at once: DLTS emission transients, slow recovery after a stress (current "
+                      "collapse), hysteresis. Steady-state runs are unchanged. See the Help: Trap dynamics.")
         fr=self._sec(p,"Light")
         fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
         ttk.Checkbutton(fm,text="Light on (optical generation)",variable=self.lt_on).grid(row=0,column=0,columnspan=3,
@@ -10929,6 +11230,21 @@ class App(tk.Tk):
                "a diode or a MOS capacitor gives C(V).  Exact in the off state (no DC current\n"
                "between the terminals); with a channel on the split of the channel charge\n"
                "between source and drain is an approximation (the I-V tab says so).",self.F["small"])
+        self._L(fm,"Drive",9,0); cbd=self._CB(fm,self.iv_drive,list(SWEEP_DRIVES),9,1,w=10)
+        self._L(fm,"I start (A)",10,0); self._E(fm,self.iv_I0,10,1,9)
+        self._L(fm,"I end (A)",10,2); self._E(fm,self.iv_I1,10,3,9)
+        self._L(fm,"Load R (Ω)",11,0); self._E(fm,self.iv_R,11,1,9); self._L(fm,"per cell",11,2)
+        Tip(cbd,"voltage: the swept terminal's voltage steps from V start to V end.\n"
+                "current: a current source - the voltage is solved; it first follows the voltage\n"
+                "until the current reaches I start, then steps the current (log steps) to I end:\n"
+                "snapback (V falls as I rises: BV_CES → BV_CEO, a thyristor's breakover) is traced\n"
+                "instead of jumped over.  load line: a source from V start to V end behind Load R -\n"
+                "the operating point slides along V + R·I = V_source.  arc length: follows the curve\n"
+                "itself from V start towards V end until the current reaches I end - through folds in\n"
+                "voltage and in current alike (Points: the resolution; it takes as many as it needs).\n"
+                "Currents and R per simulated cell (A, Ω); all three need the coupled Newton (box mesh,\n"
+                "quasi-1-D, 2-D or small 3-D).",
+            self.F["small"])
         self._hint(self.sw_box,"The swept terminal may be a whole net (all members move together). A floating "
                       "terminal is solved for zero current at every point - e.g. an inverter output - which "
                       "turns the sweep into a transfer curve. All other contacts stay at the voltages in the "
@@ -11959,6 +12275,8 @@ class App(tk.Tk):
         self.dense_x=list(t.get("dense_x",[])); self.dense_y=list(t.get("dense_y",[])); self.dense_z=list(t.get("dense_z",[]))
         self.ivS.set(t["ivS"]); self.ivE.set(t["ivE"]); self.ivN.set(t["ivN"])
         self.bv_thr.set(t.get("bv_thr",0.))
+        self.iv_drive.set(t.get("ivdrive") or "voltage"); self.iv_I0.set(t.get("ivI0",1e-12))
+        self.iv_I1.set(t.get("ivI1",1e-5)); self.iv_R.set(t.get("ivR",1e6))
         self.tau0.set("" if t.get("tau0") is None else ("none" if t["tau0"]==0 else f"{t['tau0']:g}"))
         self.caxis.set(caxis_of(t))
         pw=t.get("power") or {}                       # die scaling (Sweep page): the template's, else none
@@ -11967,7 +12285,7 @@ class App(tk.Tk):
         mdl=int(t.get("models",M_DEFAULT))
         for v,b in ((self.m_bgn,M_BGN),(self.m_tau,M_TAU),(self.m_vsat,M_VSAT),(self.m_qc,M_QC),
                     (self.m_lb,M_LB),(self.m_tun,M_TUN),(self.m_te,M_TE),(self.m_sbt,M_SBT),
-                    (self.m_ii,M_II),(self.m_inc,M_INC),(self.m_btb,M_BTB)): v.set(bool(mdl&b))
+                    (self.m_ii,M_II),(self.m_inc,M_INC),(self.m_btb,M_BTB),(self.m_trd,M_TRD)): v.set(bool(mdl&b))
         self._light_set(t.get("light"))
         groups=con_groups(self.cons)
         tgt=t.get("ivnet")
@@ -12450,7 +12768,7 @@ class App(tk.Tk):
                 (M_LB if self.m_lb.get() else 0)|(M_TUN if self.m_tun.get() else 0)|
                 (M_TE if self.m_te.get() else 0)|(M_SBT if self.m_sbt.get() else 0)|
                 (M_II if self.m_ii.get() else 0)|(M_INC if self.m_inc.get() else 0)|
-                (M_BTB if self.m_btb.get() else 0))
+                (M_BTB if self.m_btb.get() else 0)|(M_TRD if self.m_trd.get() else 0))
     def _forget(self):
         self._c_sig=None; self._c_ok=False; self._log("Solution forgotten - next run starts from equilibrium")
 
@@ -12761,6 +13079,15 @@ class App(tk.Tk):
         flt=group_of(cons,fkey) if fkey!="(none)" else []
         if set(flt)&set(tgt): messagebox.showerror("Cannot sweep","The floating terminal cannot be the swept one."); return
         okey=self._gmap.get(self.iv_out.get(),"auto")
+        drive=self.iv_drive.get() if self.iv_drive.get() in SWEEP_DRIVES else "voltage"
+        if drive!="voltage":
+            try: I0=float(self.iv_I0.get()); I1=float(self.iv_I1.get()); Rl=float(self.iv_R.get())
+            except Exception: messagebox.showerror("Cannot sweep","I start, I end and Load R must be numbers."); return
+            if flt or self.iv_cap.get():
+                messagebox.showerror("Cannot sweep",f"A {drive} sweep has no floating terminal and no capacitances: clear "
+                                     "them, or drive the terminal by its voltage."); return
+            if drive=="load line" and not Rl>0: messagebox.showerror("Cannot sweep","Load R must be > 0."); return
+            if drive=="current" and (I0==0 and I1==0): messagebox.showerror("Cannot sweep","Set I start and I end."); return
         cap=None
         if self.iv_cap.get():
             if flt: messagebox.showerror("Cannot sweep","Capacitances need every terminal driven: clear the floating terminal "
@@ -12775,14 +13102,27 @@ class App(tk.Tk):
                                             okey=okey,bv=bv,Vs=Vs,Ve=Ve,wl=self.tmeta.get("wl"),models=models,T=T,
                                             cap=cap,L=(t["Lx"],t["Ly"],t["Lz"]),power=self._power(),vapp=vapp,
                                             light=t.get("light") if (t.get("light") or {}).get("on") else None)
-        self.sv.set(f"Sweeping {tkey}: {Vs:g} → {Ve:g} V, {Np} points"+(f", {fkey} floating" if flt else "")+"…")
-        self._log(f"Sweep {self.tname}: {tkey} {Vs:g}→{Ve:g} V ({Np} pts)"+(f", floating {fkey}" if flt else ""))
+        what=(f"{Vs:g} → {Ve:g} V" if drive=="voltage" else f"current {I0:g} → {I1:g} A" if drive=="current"
+              else f"load line {Vs:g} → {Ve:g} V behind {Rl:g} Ω" if drive=="load line"
+              else f"arc length {Vs:g} → {Ve:g} V, up to {I1:g} A")
+        self._live_meta["drive"]=drive; self._live_meta["Rload"]=Rl if drive=="load line" else None
+        self.sv.set(f"Sweeping {tkey}: {what}, {Np} points"+(f", {fkey} floating" if flt else "")+"…")
+        self._log(f"Sweep {self.tname}: {tkey} {what} ({Np} pts)"+(f", floating {fkey}" if flt else ""))
         refine=bool(self.iv_refine.get()); reuse=bool(self.reuse_sol.get())
         if self.iv_live.get(): self.nb.select(self.ti)
         def work(job):
             fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
-            R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=lambda k,rec:self._q.put(("point",rec)),
-                        vapp=vapp,refine=refine,max_fail=2 if models&(M_II|M_BTB) else 0,cap=cap)
+            pt=lambda k,rec:self._q.put(("point",rec))
+            if drive=="current":
+                R=run_sweep_circuit(cons,tgt,"I",I0,I1,Np,job=job,on_point=pt,vapp=vapp,vmax=max(abs(Vs),abs(Ve)) or None,
+                                    v0=Vs)
+            elif drive=="load line":
+                R=run_sweep_circuit(cons,tgt,"R",Vs,Ve,Np,Rload=Rl,job=job,on_point=pt,vapp=vapp,v0=Vs)
+            elif drive=="arc length":
+                R=run_sweep_arclength(cons,tgt,Vs,Ve,I1,Np,job=job,on_point=pt,vapp=vapp)
+            else:
+                R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=pt,
+                            vapp=vapp,refine=refine,max_fail=2 if models&(M_II|M_BTB) else 0,cap=cap)
             self._c_ok=True
             A=np.array([api_conA(c) for c in range(len(cons))])
             s=pull()
@@ -12809,7 +13149,7 @@ class App(tk.Tk):
                       okey=m["okey"],bv=m["bv"],labels=[c.label for c in cons],bcs=[c.bc for c in cons],
                       vapp=r["vapp"],tname=self.tname,wl=m.get("wl"),models=m.get("models"),
                       Vs=m.get("Vs"),Ve=m.get("Ve"),T=m.get("T"),cap=m.get("cap"),L=m.get("L"),power=m.get("power"),
-                      light=m.get("light"))
+                      light=m.get("light"),drive=m.get("drive") or "voltage",Rload=m.get("Rload"))
         n=len(R["V"]); nc=int(np.sum(R["conv"])) if n else 0
         state="STOPPED" if r["stopped"] else "done"
         sf=R.get("stop_fail",float("nan"))
@@ -12838,7 +13178,8 @@ class App(tk.Tk):
                   models=d.get("models"),tname=d.get("tname",""),labels=list(d.get("labels") or []),
                   bcs=list(d.get("bcs") or [c.bc for c in d["cons"]]),vapp=list(d.get("vapp") or []),
                   Vs=d.get("Vs"),Ve=d.get("Ve"),T=d.get("T"),cap=copy.deepcopy(d.get("cap")),L=d.get("L"),
-                  power=dict(d.get("power") or {}),light=copy.deepcopy(d.get("light")))
+                  power=dict(d.get("power") or {}),light=copy.deepcopy(d.get("light")),
+                  drive=d.get("drive") or "voltage",Rload=d.get("Rload"))
         if s is not None and s.get("nodes",0)>self.PIN_FIELDS_MAX: s=None
         if color is None:
             used={p["color"] for p in self.pins}
@@ -12960,7 +13301,7 @@ class App(tk.Tk):
     # ─── A/B COMPARE ───────────────────────────────────────────
     MODEL_NAMES={M_BGN:"BGN",M_TAU:"τ(N)",M_VSAT:"v_sat",M_QC:"MLDA",M_LB:"Lombardi",M_TUN:"tunnelling",
                  M_TE:"TE",M_SBT:"barrier tunnelling",M_II:"avalanche",M_INC:"incomplete ionisation",
-                 M_BTB:"band-to-band tunnelling"}
+                 M_BTB:"band-to-band tunnelling",M_TRD:"trap dynamics"}
     def _ab_win(self):
         top=self._ab_top
         if top is not None and top.winfo_exists():
@@ -14646,7 +14987,7 @@ class App(tk.Tk):
                     groups=groups,R=R,models=d.get("models"),bv=d.get("bv",0.),wl=d.get("wl"),
                     tname=d.get("tname",""),vtc=bool(fkey) and okey!=tkey,T=d.get("T"),vapp=d.get("vapp"),
                     cap=d.get("cap"),L=d.get("L"),power=d.get("power") or {},bcs=bcs,cons=d.get("cons"),
-                    light=d.get("light"))
+                    light=d.get("light"),drive=d.get("drive") or "voltage",Rload=d.get("Rload"))
 
     @staticmethod
     def _bjt_roles(P):
@@ -14821,6 +15162,22 @@ class App(tk.Tk):
         a=np.abs(Io); okp=good&(a>0)
         box=lambda ax,txt: ax.text(0.03,0.97,txt,transform=ax.transAxes,va="top",fontsize=8,color=C["yellow"],
                                    bbox=dict(boxstyle="round,pad=0.4",facecolor=C["panel"],edgecolor=C["border"],alpha=0.9))
+        if P.get("drive") in ("current","load line","arc length") and tkey in gI:
+            if P["drive"]=="load line" and P.get("Rload"):
+                par.append(f"Load line: V + R·I = V_source, R = {P['Rload']:.4g} Ω per cell")
+            sb=snapback_points(V[cv],gI[tkey][cv],floor=gF[tkey][cv])
+            if sb:
+                par.append(f"Snapback: trigger V_t1 = {sb['Vt1']:.4g} V at I_t1 = {sb['It1']:.3g} A per cell; "
+                           f"holding V_h = {sb['Vh']:.4g} V at I_h = {sb['Ih']:.3g} A per cell")
+                put("Trigger voltage V_t1",sb["Vt1"],"V","d"); put("Holding voltage V_h",sb["Vh"],"V","d")
+                put("Trigger current I_t1 (per cell)",sb["It1"],"A","r")
+                if draw:
+                    for x,y,lab in ((sb["Vt1"],sb["It1"],"V_t1"),(sb["Vh"],sb["Ih"],"V_h")):
+                        aL.plot([x],[y/aL._iv_sc] if hasattr(aL,"_iv_sc") else [y],marker="D",ms=7,mfc="none",
+                                color=C["yellow"],ls="none")
+                        aL.annotate(f" {lab} {x:.3g} V",(x,y/getattr(aL,"_iv_sc",1.)),color=C["yellow"],fontsize=8)
+            elif P["drive"] in ("current","arc length"):
+                par.append(f"{P['drive'].capitalize()}: no snapback in the traced range (the voltage rises with the current)")
         lt=P.get("light")
         if (lt or {}).get("on") and P.get("L") and tkey in gI and not gate.get(tkey,False):
             sm=solar_metrics(V,gI[tkey],lt,P["L"],conv=cv)
@@ -15505,7 +15862,9 @@ class App(tk.Tk):
                    mesh=dict(type=self.mesh_type.get(),prism_axis=self.prism_ax.get(),amr=self.amr_nodes or {}),
                    sweep=dict(tgt=self._gmap.get(self.iv_tgt.get()),flt=self._gmap.get(self.iv_flt.get()),
                               out=self._gmap.get(self.iv_out.get()),Vs=self.ivS.get(),Ve=self.ivE.get(),
-                              N=self.ivN.get(),bv=self.bv_thr.get(),cap=bool(self.iv_cap.get())),
+                              N=self.ivN.get(),bv=self.bv_thr.get(),cap=bool(self.iv_cap.get()),
+                              **({"drive":self.iv_drive.get(),"I0":self._fnum(self.iv_I0),"I1":self._fnum(self.iv_I1),
+                                  "R":self._fnum(self.iv_R)} if self.iv_drive.get()!="voltage" else {})),
                    power=dict(area=self._fnum(self.pw_area),rsp=self._fnum(self.pw_rsp),rpkg=self._fnum(self.pw_rpkg)),
                    run=self.run_mode.get(),transient=self._tr_settings(strict=False),light=self._light(),
                    solver=dict(T=self.T.get(),max_p=self.max_p.get(),max_c=self.max_c.get(),max_g=self.max_g.get(),
@@ -15514,7 +15873,7 @@ class App(tk.Tk):
                                lombardi=self.m_lb.get(),tunnel=self.m_tun.get(),
                                metal_te=self.m_te.get(),metal_tunnel=self.m_sbt.get(),
                                avalanche=self.m_ii.get(),ionisation=self.m_inc.get(),btbt=self.m_btb.get(),
-                               tau0=self.tau0.get(),caxis=self.caxis.get()))
+                               trapdyn=self.m_trd.get(),tau0=self.tau0.get(),caxis=self.caxis.get()))
     def _open_device(self):
         if self.busy: return
         p=filedialog.askopenfilename(filetypes=[("SemiSim device","*.json"),("All files","*")])
@@ -17042,6 +17401,8 @@ class App(tk.Tk):
         sw=d.get("sweep",{})
         self.ivS.set(sw.get("Vs",0.)); self.ivE.set(sw.get("Ve",1.)); self.ivN.set(sw.get("N",11)); self.bv_thr.set(sw.get("bv",0.))
         self.iv_cap.set(bool(sw.get("cap",False)))
+        self.iv_drive.set(sw.get("drive") or "voltage"); self.iv_I0.set(float(sw.get("I0",1e-12)))
+        self.iv_I1.set(float(sw.get("I1",1e-5))); self.iv_R.set(float(sw.get("R",1e6)))
         pw=d.get("power") or {}
         self.pw_area.set(float(pw.get("area",0.) or 0.)); self.pw_rsp.set(float(pw.get("rsp",0.) or 0.))
         self.pw_rpkg.set(float(pw.get("rpkg",0.) or 0.))
@@ -17050,8 +17411,8 @@ class App(tk.Tk):
                     (self.tol_p,"tol_p"),(self.tol_c,"tol_c"),(self.m_bgn,"bgn"),(self.m_tau,"tau"),(self.m_vsat,"vsat"),
                     (self.m_qc,"qc"),(self.m_lb,"lombardi"),(self.m_tun,"tunnel"),
                     (self.m_te,"metal_te"),(self.m_sbt,"metal_tunnel"),(self.m_ii,"avalanche"),
-                    (self.m_inc,"ionisation"),(self.m_btb,"btbt")):
-            v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche","btbt") else
+                    (self.m_inc,"ionisation"),(self.m_btb,"btbt"),(self.m_trd,"trapdyn")):
+            v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche","btbt","trapdyn") else
                                          True if k in ("metal_te","metal_tunnel","ionisation") else v.get()))
         self.tau0.set(str(so.get("tau0","") or ""))
         self.caxis.set(caxis_of(so))

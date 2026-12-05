@@ -113,6 +113,30 @@ MATERIALS = {
                   ((1.5e7, 0.), (1e7, 0.)), (1e-9, 1e-9)),
 }
 INSULATOR_EPS = dict(M.EPS_R)
+# thermal-velocity masses (m0) of the deep-level capture rates, c = sigma v_th (mirror of mat_init)
+THERMAL_MASS = {"Si": (0.26, 0.39), "Ge": (0.12, 0.28), "GaAs": (0.067, 0.45), "InP": (0.08, 0.60),
+                "4H-SiC": (0.33, 0.80), "GaN": (0.22, 0.80), "AlGaAs": (0.092, 0.50), "AlGaN": (0.25, 1.0)}
+
+
+def trap_emission(level, mat, T=300.):
+    """Thermal emission rates (e_n, e_p) in 1/s of a deep level (semidefects
+    Level: ref Ec / Ev / Ei, E in eV, sigma in cm^2) in a semiconductor at T:
+    e_n = sigma_n v_th N_c exp(-(E_c - E_T)/kT), e_p likewise - the rates the
+    core's trap dynamics uses (detailed balance with its capture rates)."""
+    m = MATERIALS[mat]; VT = KQ * T
+    eg0, a, b = m["eg"]; Eg = eg0 - a * T * T / (T + b)
+    Nc = m["nc"] * (T / 300.) ** m["ncx"]; Nv = m["nv"] * (T / 300.) ** m["nvx"]
+    ni = math.sqrt(Nc * Nv) * math.exp(-Eg / (2. * VT))
+    me, mh = THERMAL_MASS.get(mat, (0.3, 0.5))
+    m0 = 9.1093837015e-31
+    vn = math.sqrt(3. * KB * T / (me * m0)) * 100.; vp = math.sqrt(3. * KB * T / (mh * m0)) * 100.
+    if level.ref == "Ec":
+        n1 = Nc * math.exp(-level.E / VT); p1 = ni * ni / n1
+    elif level.ref == "Ev":
+        p1 = Nv * math.exp(-level.E / VT); n1 = ni * ni / p1
+    else:
+        n1 = ni * math.exp(level.E / VT); p1 = ni * math.exp(-level.E / VT)
+    return level.sn * vn * n1, level.sp * vp * p1
 CORE_MATERIAL_SOURCE = "mat_init() in semiconductor_3d.c (see docs/SOURCES.md)"
 
 
@@ -578,7 +602,7 @@ MODEL_NAMES = [(M.M_BGN, "bgn", "band-gap narrowing"), (M.M_TAU, "tau", "lifetim
                (M.M_TE, "metal_te", "metal contacts: thermionic emission"),
                (M.M_SBT, "metal_tunnel", "metal contacts: barrier tunnelling"),
                (M.M_II, "avalanche", "impact ionisation (avalanche)"), (M.M_INC, "ionisation", "incomplete ionisation"),
-               (M.M_BTB, "btbt", "band-to-band tunnelling")]
+               (M.M_BTB, "btbt", "band-to-band tunnelling"), (M.M_TRD, "trapdyn", "trap dynamics in transients")]
 
 
 def models_text(models):
@@ -1285,6 +1309,75 @@ def _junction_axis(S, R, jp, ax, name, VRmax, VRmin, cname, floating, shorted, a
     return rec
 
 
+def _deep_levels(t, S):
+    """[(host material, Level)] of the device's deep-level defects (interface
+    trap bands left out): the host is the defect's own filter, else the
+    semiconductor at its centre, else the device's main one."""
+    out, seen = [], set()
+    semis = [m for m in S.mat.ravel() if is_semi(m)]
+    main_semi = max(set(semis), key=semis.count) if semis else None
+    xs, ys, zs = S.lines
+    for df in (t.get("defects") or []):
+        try:
+            lvs = df.levels() if (df.density or 0.) > 0. else []
+        except Exception:
+            lvs = []
+        if not lvs:
+            continue
+        host = df.host if is_semi(df.host or "") else None
+        if host is None:
+            i = int(np.argmin(np.abs(xs - df.x))); j = int(np.argmin(np.abs(ys - df.y))); k = int(np.argmin(np.abs(zs - df.z)))
+            m = S.mat[k, j, i]
+            host = m if (is_semi(m) and df.shape != "everywhere") else main_semi
+        if host is None or host not in MATERIALS:
+            continue
+        for lv in lvs:
+            key = (host,) + lv.key()
+            if key not in seen:
+                seen.add(key); out.append((host, lv))
+    return out
+
+
+def _check_traps(d, S, R, t, T, models):
+    deep = _deep_levels(t, S)
+    run = str(d.get("run") or "sweep")
+    dyn = bool(models & M.M_TRD)
+    if not deep:
+        if dyn:
+            R.add("info", "traps.dynamics_unused", "Trap dynamics is on, but the device has no deep levels (Defects "
+                  "page): it changes nothing.")
+        return
+    trs = M.tr_settings(d.get("transient"))
+    P = M.wave_period(trs["wave"])
+    te = float(trs.get("t_end") or 0.) or (float(trs.get("periods") or 0.) * P if P else 0.)
+    rows, slow = [], []
+    for host, lv in deep:
+        en, ep = trap_emission(lv, host, T)
+        tau = 1. / max(en + ep, 1e-300)
+        rows.append(dict(level=lv.text(), host=host, e_n=en, e_p=ep, tau_s=tau))
+        if te > 0 and tau > 0.01 * te:
+            slow.append(f"{lv.text()} in {host} (empties in ~{_si(tau, 's')})")
+    R.facts["deep_levels"] = rows
+    tl = "; ".join(f"{r['level']} in {r['host']}: τ_e ≈ {_si(r['tau_s'], 's')}" for r in rows[:4]) \
+        + (f"; +{len(rows) - 4} more" if len(rows) > 4 else "")
+    if run != "transient":
+        if dyn:
+            R.add("info", "traps.dynamics_dc", f"Trap dynamics is on, but this run is a {run}: it acts in transients "
+                  "only - here the traps keep their steady-state occupancy.")
+        return
+    if dyn:
+        R.add("info", "traps.dynamics", f"Trap dynamics on: the deep levels fill and empty at their own rates at "
+              f"{T:g} K ({tl}); the transient lasts {_si(te, 's') if te else '(open end)'}"
+              + (" - the slowest levels barely move in that time." if te and max(r['tau_s'] for r in rows) > 10 * te
+                 else "."))
+    elif slow:
+        R.add("info", "traps.static", f"Trap dynamics is off: in this transient ({_si(te, 's')}) the traps follow the "
+              f"carriers at once, but {', '.join(slow[:3])}{' and more' if len(slow) > 3 else ''} would lag in "
+              "reality (emission e = σ v_th N exp(−E/kT)).",
+              "Switch on 'trapdyn' (Solver page: Trap dynamics / solver.trapdyn) for emission transients, current "
+              "collapse or hysteresis.")
+
+
 def check_device(spec):
     """Physics check of a device before it is run.  Returns a Report."""
     d, src = load_device(spec)
@@ -1414,6 +1507,8 @@ def check_device(spec):
                   + (f" ({(1 - le['lit']) * 100:.0f} % of the face shaded)" if le["lit"] < 0.999 else "")
                   + f": at most {le['Jmade'] * 1e3:.4g} mA/cm² of photocurrent (q × the pairs made, per area of the lit "
                   "face)." + (f" No absorption data for {', '.join(le['mats'])}: dark there." if le["mats"] else ""))
+    # ---- deep levels: their emission times, trap dynamics ------------------------
+    _check_traps(d, S, R, t, T, models)
     # ---- junctions ----------------------------------------------------------
     conds = S.conditions()
     carrier_v = [vs[c] for _, vs in conds for c in range(len(cons)) if cons[c].bc != 2 and vs[c] is not None]
@@ -2368,6 +2463,14 @@ def analyse_sweep(t, d, R, info, groups, S=None):
         # current density at the end of the sweep
         if Ar > 0 and cv.any():
             j = int(np.where(cv)[0][-1]); ex["J_end_A_cm2"] = float(Io[j] / Ar)
+    # current drive / load line: snapback
+    if info.get("drive") in ("current", "load line", "arc length") and len(R.get("V", [])):
+        cvv = np.asarray(R["conv"], bool); Vv = np.asarray(R["V"], float); grp = M.group_of(t["cons"], info["tkey"])
+        It = np.asarray(R["I"], float)[:, grp].sum(axis=1); Ft = np.abs(np.asarray(R["F"], float)[:, grp]).sum(axis=1)
+        sb = M.snapback_points(Vv[cvv], It[cvv], floor=Ft[cvv])
+        ex["drive"] = info["drive"]
+        if sb:
+            ex["snapback"] = sb
     # C-V
     capd = info.get("cap")
     if capd and R.get("K") is not None and len(R["K"]):
@@ -2466,18 +2569,34 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
                 keep["first"] = snap
             keep["last"] = snap
         t0 = time.time()
-        log(f"sweep {tkey}: {Vs:g} → {Ve:g} V, {Np} points{' with C-V' if capd else ''} ...")
-        R = M.run_sweep(cons, tgt, Vs, Ve, Np, flt, None, on_point=on_point, vapp=vapp, refine=True,
-                        max_fail=2 if models & (M.M_II | M.M_BTB) else 0, cap=capd)
+        drive = sw.get("drive") or "voltage"
+        if drive == "current":
+            I0, I1 = float(sw.get("I0", 1e-12)), float(sw.get("I1", 1e-5))
+            log(f"sweep {tkey}: current {I0:g} → {I1:g} A per cell, {Np} points ...")
+            R = M.run_sweep_circuit(cons, tgt, "I", I0, I1, Np, on_point=on_point, vapp=vapp,
+                                    vmax=max(abs(Vs), abs(Ve)) or None, v0=Vs)
+        elif drive == "load line":
+            Rl = float(sw.get("R", 1e6))
+            log(f"sweep {tkey}: load line {Vs:g} → {Ve:g} V behind {Rl:g} Ω per cell, {Np} points ...")
+            R = M.run_sweep_circuit(cons, tgt, "R", Vs, Ve, Np, Rload=Rl, on_point=on_point, vapp=vapp, v0=Vs)
+        elif drive == "arc length":
+            I1 = float(sw.get("I1", 1e-5))
+            log(f"sweep {tkey}: arc length {Vs:g} → {Ve:g} V, up to {I1:g} A per cell ...")
+            R = M.run_sweep_arclength(cons, tgt, Vs, Ve, I1, Np, on_point=on_point, vapp=vapp)
+        else:
+            log(f"sweep {tkey}: {Vs:g} → {Ve:g} V, {Np} points{' with C-V' if capd else ''} ...")
+            R = M.run_sweep(cons, tgt, Vs, Ve, Np, flt, None, on_point=on_point, vapp=vapp, refine=True,
+                            max_fail=2 if models & (M.M_II | M.M_BTB) else 0, cap=capd)
         dt = time.time() - t0
         A = [M.api_conA(c) for c in range(nc)]
         info = dict(tkey=tkey, fkey=fkey if flt else None, okey=sw.get("out") or "auto", bv=float(sw.get("bv", 0.) or 0.),
                     wl=t.get("wl"), models=models, tname=name, labels=[c.label for c in cons], bcs=[c.bc for c in cons],
-                    vapp=vapp, Vs=Vs, Ve=Ve, T=T, cap=capd, L=[t["Lx"], t["Ly"], t["Lz"]], power=d.get("power") or {}, A=A)
+                    vapp=vapp, Vs=Vs, Ve=Ve, T=T, cap=capd, L=[t["Lx"], t["Ly"], t["Lz"]], power=d.get("power") or {}, A=A,
+                    drive=drive, Rload=float(sw.get("R", 1e6)) if drive == "load line" else None)
         met = analyse_sweep(t, d, R, info, groups, S)
         cvf = np.asarray(R["conv"], bool)
         fails = [float(v) for v, c in zip(R["V"], cvf) if not c]
-        P["sweep"] = dict(terminal=tkey, Vs=Vs, Ve=Ve, points=int(len(R["V"])), converged=int(cvf.sum()),
+        P["sweep"] = dict(terminal=tkey, drive=drive, Vs=Vs, Ve=Ve, points=int(len(R["V"])), converged=int(cvf.sum()),
                           failed_at_V=fails, stopped_early_at=(None if R.get("stop_fail") != R.get("stop_fail") else
                                                                float(R["stop_fail"])), seconds=dt,
                           peak_field=[dict(V=v, Emax_MVcm=e, at_nm=p, Gii_log10=g) for v, e, p, g in keep["peaks"]])
@@ -2802,6 +2921,15 @@ def assess(spec):
     # ---- device-class physics --------------------------------------------------------
     semis = sorted(set(r.mat for r in t["regs"] if is_semi(r.mat)))
     mat = semis[0] if semis else "Si"
+    sb = ex.get("snapback")
+    if sb:
+        R.add("info", "sweep.snapback", f"Snapback ({ex.get('drive', 'current')} drive): the voltage triggers at "
+              f"{sb['Vt1']:.4g} V ({sb['It1']:.3g} A per cell) and falls back to a holding voltage of {sb['Vh']:.4g} V "
+              f"({sb['Ih']:.3g} A per cell) - avalanche carriers turn on a bipolar path (or a thyristor latches): "
+              "a voltage-driven sweep jumps over this branch.")
+    elif ex.get("drive") in ("current", "arc length"):
+        R.add("info", "sweep.no_snapback", f"{str(ex.get('drive')).capitalize()}: the voltage rises with the current "
+              "over the whole traced range (no snapback there).")
     lx = ex.get("light")
     if lx:
         sol = ex.get("solar"); ph = ex.get("photo")

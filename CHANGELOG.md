@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.9 (2026-12-04) - circuit netlists (several terminals, a double-pulse test, a motor drive); the BJT design grid
+## 0.2.9 (2026-12-05) - circuit netlists (several terminals, a double-pulse test, a motor drive); the BJT design grid; switching and gate charge; band-to-band tunnelling; light; trap dynamics; current drive and snapback
 
 - Circuit netlists (Sweep page → Transient → Circuit `circuit netlist
   (several terminals)`; device files: `transient.circ.kind = "net"` and
@@ -137,13 +137,57 @@
   of 2e-19 A per cell has a floor of 2e-6 of it (before 0.23); the floors
   of the templates' sweeps fall 100-30000×. Sweeps take 5-25 % longer.
   `SEMISIM_WCUR=0` switches it off. Validation section 35.
+- Trap dynamics (0.3 plan D4; Solver page → `Trap dynamics in transients`,
+  device files `solver.trapdyn`, core model bit 11; off by default): in a
+  transient every deep level (Defects page, interface traps included)
+  fills and empties at its own capture and emission rates, df/dt = c_n n
+  (1 − f) − e_n f − c_p p f + e_p (1 − f), e = σ v_th N exp(−E/kT) by
+  detailed balance. The occupancy follows the transient's BDF formula,
+  local per node, so it enters Poisson's equation and the continuity
+  equations (capture rates U_n, U_p) without new unknowns - coupled Newton
+  and Gummel loop alike - and the step control watches it (relative to
+  min(f, 1 − f)). Steady states are unchanged. The agent's check lists
+  every deep level's emission rates and time, and notes a level slower than
+  the transient when the switch is off. Validation section 36: after a
+  filling pulse a p+/n diode's mid-depletion trap empties at e_n + e_p
+  within 0.2 % at 280, 300 and 320 K, the Arrhenius plot returns E_a and
+  σ_n (Lang 1974), the reverse current's DLTS tail decays at e_n within
+  0.5 %, the occupancy ends at the steady state, Gummel = Newton.
+- DC current drive, load lines and arc length (0.3 plan B4; Sweep page →
+  `Drive`, device files `sweep.drive` = "current" | "load line" | "arc
+  length" with `I0`, `I1`, `R`): the swept terminal's voltage becomes an
+  unknown of the coupled Newton with the circuit equation G V + I = S (new
+  `api3_dc_circuit`): a current source (it first follows the voltage from
+  V start until the current reaches I start, then steps the current, log
+  steps), a source behind a resistor, or pseudo-arc-length continuation
+  (Keller 1977) that follows the curve itself through folds in voltage and
+  current (a load line perpendicular to the tangent at every step, voltage
+  steps where the curve is flat). Snapback is traced instead of jumped
+  over; the I-V tab and `assess` report the trigger point (V_t1, I_t1) and
+  the holding point (V_h, I_h). In these solves the avalanche generation's
+  exact derivatives (fields and currents of the node and its six
+  neighbours) are in the Newton Jacobian - without them a current-driven
+  point at breakdown cannot be found; voltage sweeps keep it lagged (with
+  it they would accept states ever closer to breakdown that are not
+  solutions). Template `Snapback: NPN, base shorted to emitter (current
+  drive)`: 34.3 V at 0.23 µA per cell (the voltage sweep's breakdown), back
+  to 31.9 V at 5.9 µA. Validation section 37: a current source and a load
+  line reproduce a voltage-driven point to 1e-8 V, the trigger equals the
+  voltage sweep's breakdown within 1 %, the curve traced back down and by
+  arc length is the same (2e-3).
+- `tools/run_dpt_mosfet.sh`: runs the slow 2-D template `Circuit:
+  double-pulse test, Si power MOSFET` (tens of minutes) on Linux or WSL and
+  keeps the numbers, waveforms, results file, log and timing in
+  `dpt_mosfet_run/`.
 - `tests/gui_smoke.py`: `SEMISIM_SMOKE_ONLY=text` runs only the steps
   whose name contains the text (`a|b` for several); errors are reported
   with the step they came from. New steps: light on a solar cell, the
-  Zener's breakdown, a gate charge in a netlist. `tests/test_agent.py`
-  section 12: tune and calibrate from the command line, light (check, run,
-  assess, a light pulse), tunnelling in the check, a netlist with
-  stabilized cycles.
+  Zener's breakdown, a gate charge in a netlist, the snapback template
+  (current drive, arc length, a load line), the trap-dynamics switch.
+  `tests/test_agent.py` section 12: tune and calibrate from the command
+  line, light (check, run, assess, a light pulse), tunnelling in the check,
+  a netlist with stabilized cycles, deep-level emission rates and the
+  trap-dynamics notes, snapback points.
 
 ## 0.2.8 (2026-12-04) - coupled Newton for 2-D devices with the program's own sparse direct solver; parameter table under the plots; PI step control
 

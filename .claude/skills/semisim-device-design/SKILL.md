@@ -31,7 +31,7 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
    what the user wants to learn (an I-V curve, breakdown, a comparison, a trend). Ask only
    when a wrong guess is expensive; otherwise state your reading and proceed.
 2. **Start from the closest thing that already works.**
-   - `python3 semiagent.py templates --search "<words>"` - 85 tested templates (diodes,
+   - `python3 semiagent.py templates --search "<words>"` - 86 tested templates (diodes,
      a Zener, BJTs, MOSFETs, FinFET/GAA, CMOS, JFET, HEMTs, VDMOS/LDMOS/trench/superjunction/IGBT,
      SiC/GaN power, solar cells and photodiodes under light, LEDs, defects, circuits);
      `show "<name>"` explains one.
@@ -47,7 +47,7 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
      gate then loses control - `check` reports L/λ)
    - `derive "RW: Si MOSFET 55V (IRLZ44N)" --set "regs[n epi (55V)].doping=5e15" --sweep "tgt=Drain,Vs=0,Ve=80,N=81" --set solver.avalanche=true -o blocking.json`
    - Paths: `regs[i|label].field`, `cons[label].V|metal|stack|tox`, `implants[i].peak`,
-     `sweep.tgt|Vs|Ve|N|cap|flt|out`, `solver.T|avalanche|btbt|qc|lombardi|tunnel|tau0|...`,
+     `sweep.tgt|Vs|Ve|N|cap|flt|out|drive|I0|I1|R`, `solver.T|avalanche|btbt|trapdyn|qc|lombardi|tunnel|tau0|...`,
      `light.on|spectrum|suns|wl|P|face|R|shade`,
      `Nx|Ny|Nz|Lx...`, `regs[*].mat=4H-SiC` (all semiconductor regions). `--bias "Gate=1,Drain=0.05"`,
      `--scale-mesh 1.5`, `--material Si=4H-SiC`. Format details: [references/device-format.md](references/device-format.md).
@@ -103,6 +103,7 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
 | `tunnel` (gate tunnelling) | EOT < ~2 nm, Fowler-Nordheim studies | thick oxides (zero leakage is fine) |
 | `ionisation` (incomplete, 4H-SiC) | p-type SiC (Al ~few % ionised) | Si/GaN (no data; no effect) |
 | `metal_te`, `metal_tunnel` | real metal contacts (Schottky, ohmic on n⁺) | ideal contacts wanted |
+| `trapdyn` (trap dynamics) | transients with deep levels slower than the run (DLTS, current collapse, recovery after a stress); `check` lists each level's emission time | steady states (no effect), fast levels |
 | `tau0` (background lifetime) | leakage below the resolution floor, floating regions | default material lifetimes |
 | temperature `T` | 250-450 K is the fitted range | - |
 
@@ -116,6 +117,11 @@ stabilized cycles; or a circuit netlist with up to four device nodes: R, L, C, s
 diodes, switches, a DC motor; a light pulse). Not modelled: small-signal AC, self-heating,
 Fermi-Dirac statistics, ballistic transport, field plates, light trapping and reflections
 inside the device, forward (Esaki) tunnel currents.
+
+Sweeps can drive the terminal by a current (`sweep.drive=current`, `I0`, `I1` in A per cell),
+through a load line (`drive="load line"`, `R`) or along the curve (`drive="arc length"`,
+`I1`): snapback, a thyristor's breakover - `run` reports the trigger and holding points.
+They need the coupled Newton (box mesh, 1-D/2-D or small 3-D).
 
 ## Light: solar cells and photodiodes
 

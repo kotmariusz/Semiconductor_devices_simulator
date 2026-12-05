@@ -472,6 +472,34 @@ avalanche carriers; the solver may converge again on that high-current
 branch (a jump in the curve). With impact ionisation on, a sweep ends after
 two failed points in a row. Checked in validate.py section 17.
 
+**Current drive, load lines and arc length (snapback).** Sweep page →
+`Drive` (device files `sweep.drive`, `I0`, `I1`, `R`). `current`: a
+current source on the swept terminal; its voltage becomes one more unknown
+of the coupled Newton (the circuit equation G V + I = S with G = 0). The
+terminal first follows its voltage, from `Start`, until its current reaches
+`I start`; then the current steps to `I end` (log steps). `load line`: a
+source from Start to End behind `Load R` (V + R I = V_source). `arc length`:
+the curve itself, from Start towards End until the current reaches `I end`,
+by pseudo-arc-length continuation (Keller 1977) - each point predicted along
+the curve's tangent and corrected on the line through it perpendicular to
+the tangent (in V over a tenth of the window against asinh(I/I₀), I₀ a
+thousand current floors), which is a load line, or a voltage step where the
+curve is flat; it goes through folds in voltage and in current alike.
+Currents and R are per simulated cell. A current sweep goes through snapback,
+where the voltage falls while the current rises - avalanche carriers turning
+on a bipolar path, a thyristor's breakover - which a voltage sweep jumps over
+or cannot converge on; the I-V tab reports the trigger point (V_t1, I_t1)
+and the holding point (V_h, I_h). In these solves the avalanche
+generation's derivatives with respect to the fields and currents are in the
+Newton Jacobian (without them it is a lagged source, the current does not
+see the voltage through it, and a current-driven point at breakdown cannot
+be found); voltage sweeps keep it lagged. The template `Snapback: NPN, base
+shorted to emitter (current drive)` (the BV_CES transistor above) triggers
+at 34.3 V (0.23 µA per cell), the voltage sweep's breakdown, and holds at
+31.9 V (5.9 µA): with the base contact 0.5 µm from the emitter the base
+resistance is low and the snapback shallow. Checked in validate.py section
+37.
+
 **Band-to-band tunnelling (Zener breakdown).** Solver page → `Band-to-band
 tunnelling`. In a field above ~0.7 MV/cm (silicon) an electron tunnels from
 the valence band straight into the conduction band: Zener breakdown of
@@ -518,6 +546,31 @@ the photocurrent's rise and fall times and the share of the pairs made that
 the contacts collected); the 3D Slicer shows `log10 G light`. The
 solar-cell and photodiode templates have it on. Checked in validate.py
 section 34.
+
+**Trap dynamics.** Solver page → `Trap dynamics in transients` (off by
+default; device files `solver.trapdyn`). In a transient every deep level of
+the Defects page - interface traps included - fills and empties at its own
+pace, df/dt = c_n n (1 − f) − e_n f − c_p p f + e_p (1 − f), with c = σ v_th
+and the emission rates of detailed balance, e_n = σ_n v_th N_c exp(−(E_c −
+E_T)/kT): an electron trap 0.4 eV below E_c (σ = 1e-15 cm²) in silicon
+empties in 8 µs at 300 K. Off, and in every steady state, the occupancy
+follows the local n and p at once (the steady state), as before. The
+occupancy is integrated with the transient's own BDF formula; per node it is
+a closed form of that node's n and p, so it enters Poisson's equation (the
+trapped charge) and the continuity equations (the capture rates U_n, U_p,
+equal to the SRH rate in a steady state) without new unknowns, in the
+coupled Newton and the Gummel loop alike, and the step control watches it
+(relative to the smaller of f and 1 − f, so an emptying level keeps its time
+constant). Uses: DLTS emission transients, slow recovery after a stress
+(current collapse, dynamic R_on), threshold drift while switching,
+hysteresis. The agent's check lists each level's emission time and notes a
+level slower than the transient when the switch is off. Checked in
+validate.py section 36: after a filling pulse the trap in the middle of a
+p+/n diode's depletion layer empties at e_n + e_p within 0.2 % at 280, 300
+and 320 K; their Arrhenius plot returns E_a = 0.400 eV and σ_n within 0.2 %
+(Lang 1974; the classic ln(e/T²) plot gives 0.402 eV, as silicon's N_c v_th
+goes as T^2.08); the reverse current's tail decays at e_n within 0.5 %; the
+occupancy ends at the steady state (3e-10); the Gummel loop agrees to 1e-4.
 
 **Gain and f_T (BJT panel).** Every sweep point stores the electron and hole
 charge in the device. For a Gummel sweep - the base swept, the collector
@@ -604,6 +657,7 @@ variants)`, 2-D sections, seconds per bias point):
 | BJT effects: Early effect (output curve) | base 5e16 / 2e17 cm⁻³ | Collector 0 → 5 V at V_BE = 0.75 V | V_A = 5.6 V (light base) / 42 V (heavy base, lower β) |
 | Avalanche: Si p+n diode breakdown | impact ionisation on / off | Anode 0 → −56 V | BV ≈ 52 V (ionisation integral 51.9 V, Baliga 53.4 V); with impact ionisation off no breakdown at all |
 | Avalanche: NPN BV_CBO, BV_CES, BV_CEO | base shorted to the emitter / base open / emitter left out (pick two) | Collector 0 → 60 V | BV_CBO ≈ 56 V > BV_CES ≈ 34 V (the avalanche holes flowing to the base contact turn the emitter edge on) > BV_CEO ≈ 21 V (open base: M = 1 + 1/β; Miller's BV_CBO/β^(1/4) gives 22 V) |
+| Snapback: NPN, base shorted to emitter (current drive) | - | Collector current 1 pA → 30 µA per cell (Drive = current) | the voltage triggers at 34.3 V (0.23 µA, the voltage sweep's breakdown) and snaps back to 31.9 V (5.9 µA), then rises again; Drive = arc length traces the same curve from 0 V |
 
 ## MOSFET: R_DS(on), capacitances
 
@@ -1239,7 +1293,8 @@ meaningful; switch on impact ionisation (Solver page) for the breakdown
 voltage itself.
 
 The group `BJT effects & breakdown (A/B variants)` - Kirk effect, emitter
-current crowding, Early effect, Si avalanche diode, NPN BV_CBO / BV_CES / BV_CEO - is
+current crowding, Early effect, Si avalanche diode, NPN BV_CBO / BV_CES / BV_CEO,
+snapback - is
 described in [BJT effects, breakdown and comparing designs](#bjt-effects-breakdown-and-comparing-designs).
 
 ## How the core works
@@ -1332,6 +1387,22 @@ In short:
   `api3_set_light` scales it (a transient's light pulse). It is a fixed
   source in the same generation array, left out of the avalanche
   convergence test.
+* **Trap dynamics** (model bit 11): every trap entry keeps its occupancy at
+  the held time levels; at the new level f = (dt (c_n n + e_p) − a₁ f₀ −
+  a₂ f₁)/(a₀ + dt S), S = c_n n + e_n + c_p p + e_p - the BDF formula, local
+  per node - with its n and p derivatives in the node's Poisson and
+  continuity rows (`trap_dyn`, both solver paths); the accepted level's f is
+  kept (`trap_push`), and its error, relative to min(f, 1 − f) (floor
+  0.01), joins the step control's.
+* **DC with a circuit.** `api3_dc_circuit(drv, G, S)` solves the device with
+  the terminal's voltage as an unknown and G V + I = S (the transient's
+  bordered Newton, DC): current sources (G = 0), load lines, and the
+  perpendicular lines of arc-length continuation (`run_sweep_circuit`,
+  `run_sweep_arclength`). There the avalanche generation's derivatives
+  (`ii_node_d`: α(F)|J| per node, through the face fluxes of the node and
+  its six neighbours and the field along J) are in the Jacobian, and the
+  terminal's voltage counts as converged to the resolution its current's
+  floor allows.
 * **Stored charge.** `api3_carrier_sums` returns Σn dV and Σp dV; every sweep
   point records them (the quasi-static f_T).
 * **Transient.** The time derivatives of the carrier densities by BDF1/BDF2
@@ -1392,8 +1463,10 @@ In short:
 * **Impact ionisation is local** (the field at each node - no dead space, no
   energy relaxation): high-field regions shorter than ~100 nm break down at
   too low a voltage. Near breakdown the Gummel iteration fails, so the
-  breakdown voltage comes from the current's runaway; snapback, second
-  breakdown and avalanche ruggedness are out of reach. The runaway shows only
+  breakdown voltage comes from the current's runaway; snapback is traced by
+  driving the terminal with a current or along the curve (Sweep page →
+  `Drive`), but isothermally - no second (thermal) breakdown, no avalanche
+  ruggedness. The runaway shows only
   when the leakage it multiplies lies above the current resolution: in very
   small cells with long lifetimes, shorten the background lifetime (Solver
   page, τ0) - it raises the leakage, not the breakdown voltage. No
@@ -1444,8 +1517,9 @@ In short:
   barriers vary by ±0.1 eV with preparation - override with φm); no
   interfacial layer, no thermionic emission at heterointerfaces (an abrupt
   HBT therefore has a low β).
-* **Defects:** traps are in steady state - no transient trapping, current
-  collapse or hysteresis; no field-enhanced emission (Poole-Frenkel,
+* **Defects:** trap dynamics in transients only (steady states, C-V and the
+  small-signal estimates keep the steady-state occupancy: no trap frequency
+  dispersion, no conductance method); no field-enhanced emission (Poole-Frenkel,
   trap-assisted tunnelling); a metal particle carries no current through
   itself (one spanning a junction does not short it); dislocations are not
   conducting pipes. Capture cross sections are literature values with large

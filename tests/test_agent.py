@@ -8,7 +8,7 @@ command line.  No display needed; about a minute and a half on two cores.
 
     python3 tests/test_agent.py
 """
-import os, sys, json, time, shutil, tempfile, subprocess
+import os, sys, json, time, shutil, tempfile, subprocess, math, copy
 
 for _s in (sys.stdout, sys.stderr):        # a Windows console may not be UTF-8
     try:
@@ -381,6 +381,31 @@ def t_029():
         ok = False; m = {}
     check("transient --netlist --stabilize: the cycles compared, the run stops when they repeat", ok,
           f"cycles {m.get('cycles')} " + r.stderr.strip()[-200:])
+    # trap dynamics: the emission rate, and the check's notes on a transient with deep levels
+    import semidefects as SD
+    lv = SD.Level("A", "Ec", 0.40, 1e-15, 1e-15)
+    en, ep = SA.trap_emission(lv, "Si", 300.)
+    ref = 1e-15 * math.sqrt(3 * 1.380649e-23 * 300 / (0.26 * 9.1093837015e-31)) * 100 * 2.86e19 * \
+        math.exp(-0.40 / (1.380649e-23 * 300 / 1.602176634e-19))
+    check("trap_emission: e_n of Si Ec - 0.40 eV, 1e-15 cm^2 at 300 K (sigma v_th N_c exp(-E/kT))", rel(en, ref) < 1e-9,
+          f"{en:.4g} vs {ref:.4g} /s")
+    dd, _ = SA.derive("PN Diode", sets=["run=transient", "transient.t_end=1e-6"])
+    dd["defects"] = [SD.Defect("Deep trap (custom)", shape="everywhere", density=1e14,
+                               level=("A", "Ec", 0.40, 1e-15, 1e-15)).to_dict()]
+    p_off = os.path.join(TMP, "trap_off.json"); SA.save_device(dd, p_off)
+    dd2 = copy.deepcopy(dd); dd2["solver"]["trapdyn"] = True
+    p_on = os.path.join(TMP, "trap_on.json"); SA.save_device(dd2, p_on)
+    lo = {f["code"]: f["level"] for f in SA.check_device(p_off).findings}
+    ln = {f["code"]: f["level"] for f in SA.check_device(p_on).findings}
+    check("check: a slow deep level in a 1 us transient - a note with trap dynamics off, its emission time with it on",
+          lo.get("traps.static") == "info" and ln.get("traps.dynamics") == "info" and "trapdyn" in
+          SA.models_text(M.M_TRD), f"{lo} / {ln}")
+    # snapback: the trigger and holding points of an S-shaped curve
+    Ii = np.geomspace(1e-12, 1e-4, 40)
+    Vv = np.where(Ii < 1e-8, 30. + 4. * (np.log10(Ii) + 12.) / 4., 34. - 13. * np.tanh((np.log10(Ii) + 8.) / 1.5))
+    sb = M.snapback_points(Vv, Ii)
+    check("snapback_points: the trigger and holding points of an S-curve", sb is not None and abs(sb["Vt1"] - 34.) < 0.5
+          and sb["Vh"] < 22., str(sb))
 
 
 if __name__ == "__main__":

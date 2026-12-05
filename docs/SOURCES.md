@@ -72,6 +72,7 @@ The same list is in the program under Help → Sources.
 - T. Hatakeyama, T. Watanabe, T. Shinohe, K. Kojima, K. Arai and N. Sano, "Impact ionization coefficients of 4H silicon carbide," Appl. Phys. Lett., vol. 85, no. 8, pp. 1380-1382, 2004 - 4H-SiC (field along the c axis).
 - D. Ji, B. Ercan and S. Chowdhury, "Experimental determination of impact ionization coefficients of electrons and holes in gallium nitride using homojunction structures," Appl. Phys. Lett., vol. 115, no. 7, 073503, 2019 - GaN.
 - S. L. Miller, "Avalanche breakdown in germanium," Phys. Rev., vol. 99, no. 4, pp. 1234-1241, 1955 - the multiplication law M = 1/(1 − (V/BV)^n), and with it BV_CEO ≈ BV_CBO/β^(1/n) (the open-base template).
+- A. Amerasekera and C. Duvvury, ESD in Silicon Integrated Circuits, 2nd ed., Wiley, 2002 - snapback of an avalanching bipolar path, its trigger point (V_t1, I_t1) and holding point (V_h, I_h) (Sweep page → Drive = current; the snapback template).
 
 ### Band-to-band tunnelling (Zener breakdown)
 
@@ -144,6 +145,7 @@ The same list is in the program under Help → Sources.
 - G. M. Martin, A. Mitonneau and A. Mircea, "Electron traps in bulk and epitaxial GaAs crystals," Electron. Lett., vol. 13, no. 7, pp. 191-193, 1977 - EL2.
 - J. Y. W. Seto, "The electrical properties of polycrystalline silicon films," J. Appl. Phys., vol. 46, no. 12, pp. 5247-5254, 1975 - grain boundaries.
 - Voids, oxide precipitates, COPs, dislocations in silicon, platinum capture cross sections: representative values from the literature above (no single source); the description of each library defect in the program gives the numbers used.
+- D. V. Lang, "Deep-level transient spectroscopy: A new method to characterize traps in semiconductors," J. Appl. Phys., vol. 45, no. 7, pp. 3023-3032, 1974 - the thermal emission rate e_n = σ_n v_th N_c exp(−E_a/kT), the emission transient after a filling pulse and its Arrhenius plot (trap dynamics, validation section 36); the occupancy's rate equation is Shockley and Read's (Recombination, above).
 
 ## Numerical methods
 
@@ -166,6 +168,7 @@ The same list is in the program under Help → Sources.
 - C.-W. Ho, A. E. Ruehli and P. A. Brennan, "The modified nodal approach to network analysis," IEEE Trans. Circuits Syst., vol. 22, no. 6, pp. 504-509, 1975 - modified nodal analysis of the circuit netlists (node voltages plus the branch currents of voltage sources, inductors and controlled sources).
 - L. W. Nagel, SPICE2: A Computer Program to Simulate Semiconductor Circuits, Memo ERL-M520, University of California, Berkeley, 1975 - the netlist conventions, the diode's companion model and the limiting of its voltage update (pnjlim).
 - B. D. H. Tellegen, "A general network theorem, with applications," Philips Res. Rep., vol. 7, pp. 259-269, 1952 - the energy balance of a circuit run (the absorbed energies of all elements, the device included, sum to zero).
+- H. B. Keller, "Numerical solution of bifurcation and nonlinear eigenvalue problems," in Applications of Bifurcation Theory, P. H. Rabinowitz, Ed., Academic Press, New York, 1977, pp. 359-384 - pseudo-arc-length continuation (Sweep page → Drive = arc length: a step along the curve's tangent, corrected on the line perpendicular to it).
 
 - P. D. Yoder, K. Gärtner and W. Fichtner, "A generalized Ramo-Shockley theorem for classical to quantum transport at arbitrary frequencies," J. Appl. Phys., vol. 79, no. 4, pp. 1951-1954, 1996 - terminal currents by weight (test) functions over the whole device instead of at the contacts, I_c = Σ J_ab (w_a − w_b) (section 35).
 

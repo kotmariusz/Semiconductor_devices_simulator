@@ -76,7 +76,11 @@ failed).
 `sweep.Ve=-600`, `sweep.N=121`, `sweep.cap=true`, `solver.avalanche=true`, `solver.btbt=true`
 (band-to-band tunnelling), `solver.T=400`, `solver.tau0=1e-7`, `Nx=80`, `light.on=true`,
 `light.spectrum=mono`, `light.wl=850`, `light.P=10` (W/m²), `light.suns=1`, `light.face=y-`,
-`light.R=0.03`, `light.shade=false`. Shortcuts: `--bias "Gate=1,Drain=0.05"`,
+`light.R=0.03`, `light.shade=false`, `solver.trapdyn=true` (trap dynamics in transients),
+`sweep.drive=current` with `sweep.I0=1e-12`, `sweep.I1=3e-5` (a current source on the swept
+terminal, A per cell: snapback), `sweep.drive="load line"` with `sweep.R=1e6` (Ω per cell),
+`sweep.drive="arc length"` with `sweep.I1=…` (the curve itself, through folds in V and I).
+Shortcuts: `--bias "Gate=1,Drain=0.05"`,
 `--sweep "tgt=Gate,Vs=0,Ve=1.2,N=49"`, `--material Si=4H-SiC`, `--scale-mesh 1.5`.
 
 ## What `check` computes
@@ -104,6 +108,11 @@ From the device file alone (no solving), with the solver's own material paramete
 - **Gates** (oxide boundary conditions): V_FB, long-channel V_th, maximum depletion, the
   oxide field over the bias conditions, the channel length and natural length λ (L/λ),
   whether the gate sweep reaches V_th; model advice (MLDA, Lombardi, tunnelling).
+- **Deep levels** (Defects): each level's thermal emission rates e_n = σ_n v_th N_c
+  exp(−E/kT), e_p and emission time at the device's temperature (`deep_levels` in the
+  facts); in a transient, a note when a level is slower than a hundredth of the run and
+  `trapdyn` is off (it would lag in reality), or its emission times when it is on; a note
+  when `trapdyn` is on without deep levels or outside a transient.
 - **Contacts**: metal "ohmic" contacts on light doping (they rectify), Schottky contacts on
   heavy doping (they tunnel), contacts touching no semiconductor, shorts.
 - **Mesh and cost**: node count and memory; **sweep**: terminal, range and steps.
@@ -124,7 +133,9 @@ curve, I_on/I_off; β, collector ideality, f_T and the Kirk current of a BJT; C_
 C_ox. Under light: J_sc, V_oc, FF and the efficiency (AM1.5G), the fill factor against
 Green's closed form for an ideal diode with that V_oc, the share of the pairs made that the
 contacts collect; a photodiode's responsivity and external quantum efficiency (monochromatic
-light). It ends with the mesh-confidence advice.
+light). With a current, load-line or arc-length sweep (`sweep.drive`): snapback - the
+trigger point (V_t1, I_t1) and the holding point (V_h, I_h). It ends with the
+mesh-confidence advice.
 
 ## Time domain: `transient`
 

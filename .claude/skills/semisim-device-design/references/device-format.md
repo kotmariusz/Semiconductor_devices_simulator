@@ -83,13 +83,19 @@ spread under a mask edge as a fraction of Lv (0.7-0.85 Si diffusion; 0 SiC impla
 terminal solved for zero current at every point (inverter output, open base) or null,
 `out` observed terminal ("auto"), `bv` current density (A/cm²) that defines BV (0 = runaway),
 `cap` true = quasi-static capacitance matrix at every point (C-V; MOSFET set C_iss/C_oss/C_rss).
+`drive` (absent = "voltage"): "current" - a current source on `tgt`, its voltage solved; it
+follows the voltage from `Vs` until the current reaches `I0`, then steps the current to `I1`
+(A per simulated cell, log steps) - snapback; "load line" - a source `Vs` → `Ve` behind `R`
+(Ω per cell); "arc length" - the curve itself from `Vs` towards `Ve` until |I| reaches `I1`,
+through folds in voltage and current. These need the coupled Newton and take no `flt`/`cap`.
 Non-swept contacts stay at their `V`. ▶ Run solves the contacts' `V` (the bias point).
 
 ## Solver (`solver`)
 
 `T` (K), `max_p`, `max_c`, `max_g` (iteration limits), `tol_p`, `tol_c` (1e-8, 1e-6),
 switches `bgn`, `tau` (lifetime vs doping), `vsat`, `qc`, `lombardi`, `tunnel`, `metal_te`,
-`metal_tunnel`, `avalanche`, `ionisation`; `tau0` background SRH lifetime ("" = material
+`metal_tunnel`, `avalanche`, `ionisation`, `btbt`, `trapdyn` (deep levels fill and empty at
+their own rates in transients); `tau0` background SRH lifetime ("" = material
 default, `1e-7` s, `none`); `caxis` x | y | z | off (4H-SiC c-axis, default y).
 
 ## Results file (`.npz`)

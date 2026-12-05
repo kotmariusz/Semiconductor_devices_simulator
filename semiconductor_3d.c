@@ -391,6 +391,9 @@ typedef struct {
     double tr_lo, tr_hi;           /* quasi-Fermi range of the levels used (clamp, V) */
     double tr_t[3], tr_h[3], tr_V[3][NC_MAX], tr_Q[3][NC_MAX], tr_I[3][NC_MAX];
     double *tr_x[3][5];
+    double *trf[4];                /* trap dynamics (models bit 11): the occupancy of every
+                                      trap entry at the held levels 0, 1, 2 (as tr_x); 3 scratch */
+    int     trf_n;                 /* entries allocated (tr_rp[N]) */
     double tr_Qn[NC_MAX], tr_Cab[NC_MAX];  /* electrode charge of the present state, its coupling (F) */
     double tr_Ic[NC_MAX], tr_Id[NC_MAX];   /* conduction and displacement current of the last solve (A) */
     double tr_Sfl;                 /* density floor of the error norm (m^-3) */
@@ -758,6 +761,13 @@ static inline double B(double x){                 /* Bernoulli x/(e^x-1) */
     if(x<-700.) return -x;
     return x/expm1(x);
 }
+/* d B(x)/dx */
+static inline double dB(double x){
+    if(fabs(x)<1e-4) return -0.5+x/6.;
+    if(x>700.) return 0.;
+    if(x<-700.) return -1.;
+    double b=B(x); return b*(1.-b-x)/x;
+}
 
 static inline double clampe(double e){ return e<LN_MIN?LN_MIN:(e>LN_MAX?LN_MAX:e); }
 static inline double n_of(const Mat *m, double phi, double phin){
@@ -921,6 +931,92 @@ static inline void recombKnp(const Dev *d, size_t k, double n, double p, double 
     }
 }
 static inline double nikf(const Dev *d, size_t k){ return niK(d,k); }
+/* ---- Trap dynamics in transients (models bit 11).
+   Every trap level of every node fills and empties at its own rates,
+       df/dt = c_n n (1 - f) - e_n f - c_p p f + e_p (1 - f),
+   e_n = c_n n_1, e_p = c_p p_1 (detailed balance).  With the transient's BDF
+   formula the occupancy at the new level is a local function of that node's
+   n and p, f = (dt (c_n n + e_p) - a1 f_0 - a2 f_1) / (a0 + dt S),
+   S = c_n n + e_n + c_p p + e_p, so it enters the node's rows directly (the
+   coupled Newton and the Gummel maps alike): the
+   electron equation loses U_n = N_t (c_n n (1 - f) - e_n f), the hole
+   equation U_p = N_t (c_p p f - e_p (1 - f)) - U_n - U_p = N_t df/dt, the
+   carriers held in the traps - and Poisson sees the charge of that f.  No
+   new unknowns; DC solves keep the steady-state occupancy (the limit of
+   long steps).  The occupancy of the accepted level is stored (trap_push). */
+static inline int trap_dyn_on(const Dev *d){
+    return (d->models&2048) && d->tr_on && d->tr_rp && d->trf[0] && d->trf_n>0;
+}
+static inline void trap_coef(const Dev *d, size_t k, int q, double *cn, double *cp, double *en, double *ep){
+    const Mat *m=&d->mats[d->mat_idx[k]]; double VT=m->VT, ni=nikf(d,k), ni2=ni*ni;
+    const TrapSp *s=&d->tsp[d->tr_s[q]]; double n1,p1;
+    if(s->ref==0){ n1=m->Nc*exp(-s->E/VT); p1=ni2/n1; }
+    else if(s->ref==1){ p1=m->Nv*exp(-s->E/VT); n1=ni2/p1; }
+    else { n1=ni*exp(s->E/VT); p1=ni*exp(-s->E/VT); }
+    *cn=d->tr_cn[q]; *cp=d->tr_cp[q]; *en=*cn*n1; *ep=*cp*p1;
+}
+static inline double trap_f_new(const Dev *d, int q, double cn, double cp, double en, double ep,
+                                double n, double p, double *dfn, double *dfp){
+    const double a0=d->tr_a[0], a1=d->tr_a[1], a2=d->tr_a[2], dt=d->tr_dt;
+    const double S=cn*n+en+cp*p+ep, den=a0+dt*S;
+    const double f=(dt*(cn*n+ep)-a1*d->trf[0][q]-(a2!=0.?a2*d->trf[1][q]:0.))/den;
+    *dfn=dt*cn*(1.-f)/den; *dfp=-dt*cp*f/den;
+    return f;
+}
+/* node k at densities n, p: the capture rates U_n, U_p (m^-3 s^-1) and the
+   trapped charge rho (m^-3, signed), each with its n and p derivatives */
+static void trap_dyn(const Dev *d, size_t k, double n, double p, double *U, double *rho){
+    for(int q=0;q<9;q++) U[q]=0.;
+    rho[0]=rho[1]=rho[2]=0.;
+    int q0=d->tr_rp[k], q1=d->tr_rp[k+1];
+    for(int q=q0;q<q1;q++){
+        double cn,cp,en,ep,fn_,fp_; trap_coef(d,k,q,&cn,&cp,&en,&ep);
+        const double Nt=d->tr_N[q], f=trap_f_new(d,q,cn,cp,en,ep,n,p,&fn_,&fp_);
+        U[0]+=Nt*(cn*n*(1.-f)-en*f); U[1]+=Nt*(cn*(1.-f)-(cn*n+en)*fn_); U[2]-=Nt*(cn*n+en)*fp_;
+        U[3]+=Nt*(cp*p*f-ep*(1.-f)); U[4]+=Nt*(cp*p+ep)*fn_;               U[5]+=Nt*(cp*f+(cp*p+ep)*fp_);
+        const TrapSp *s=&d->tsp[d->tr_s[q]];
+        if(s->type){ rho[0]+= s->type<0 ? -Nt*f : Nt*(1.-f); rho[1]-=Nt*fn_; rho[2]-=Nt*fp_; }
+    }
+}
+/* the recombination of node k at densities n, p for the electron (hole = 0)
+   or hole (hole = 1) equation: with trap dynamics the traps' capture rate of
+   that carrier (U_n, U_p) replaces their steady-state SRH rate */
+static inline void recombKc(const Dev *d, size_t k, int hole, double n, double p, double *R, double *dRn, double *dRp){
+    if(!(trap_dyn_on(d) && d->tr_rp[k]<d->tr_rp[k+1])){ recombKnp(d,k,n,p,R,dRn,dRp); return; }
+    recomb(MK(d,k),niK(d,k),tauf(d,k),n,p,R,dRn,dRp);
+    double U[9],rh[3]; trap_dyn(d,k,n,p,U,rh);
+    const double *u=U+(hole?3:0);
+    *R+=u[0]; *dRn+=u[1]; *dRp+=u[2];
+}
+/* the trapped charge (m^-3) of node k at n, p, with d rho / d psi at fixed
+   quasi-Fermi potentials (VT: thermal voltage) */
+static inline void trap_rho_psi(const Dev *d, size_t k, double n, double p, double VT, double *rho, double *drho){
+    if(trap_dyn_on(d)){ double U[9],rh[3]; trap_dyn(d,k,n,p,U,rh); *rho=rh[0]; *drho=(rh[1]*n-rh[2]*p)/VT; return; }
+    double r,a,b; trap_eval(d,k,n,p,&r,&a,&b,rho,drho);
+}
+/* the trapped charge of node k in its present state (a transient with trap
+   dynamics: the occupancy of the newest held level) */
+static double trap_rho_now(const Dev *d, size_t k){
+    if(trap_dyn_on(d)){
+        double s=0.;
+        for(int q=d->tr_rp[k];q<d->tr_rp[k+1];q++){
+            const TrapSp *t=&d->tsp[d->tr_s[q]]; if(!t->type) continue;
+            double f=d->trf[0][q]; s += t->type<0 ? -d->tr_N[q]*f : d->tr_N[q]*(1.-f);
+        }
+        return s;
+    }
+    double r,a,b,rho,drho; trap_eval(d,k,d->n[k],d->p[k],&r,&a,&b,&rho,&drho); return rho;
+}
+/* the net recombination of node k for display: with trap dynamics the mean
+   of the electron and hole rates */
+static inline double recomb_show(const Dev *d, size_t k){
+    double R,a,b; recombK(d,k,&R,&a,&b);
+    if(trap_dyn_on(d) && d->tr_rp[k]<d->tr_rp[k+1]){
+        double Rn,Rp; recombKc(d,k,0,d->n[k],d->p[k],&Rn,&a,&b); recombKc(d,k,1,d->n[k],d->p[k],&Rp,&a,&b);
+        R=0.5*(Rn+Rp);
+    }
+    return R;
+}
 static double bgn_half(const Mat *m, double N){       /* dEg/(2 VT) */
     if(!(m->bgn_E>0.) || N<1.) return 0.;
     double L=log(N/m->bgn_N);
@@ -1004,7 +1100,8 @@ static void coul_free(Dev *d);
 static void nw_free(void);
 static void tr_free(Dev *d){
     for(int a=0;a<3;a++) for(int b=0;b<5;b++){ free(d->tr_x[a][b]); d->tr_x[a][b]=NULL; }
-    d->tr_on=0; d->tr_nh=0;
+    for(int a=0;a<4;a++){ free(d->trf[a]); d->trf[a]=NULL; }
+    d->trf_n=0; d->tr_on=0; d->tr_nh=0;
 }
 static void free_dev(Dev *d){
     tr_free(d); nw_free(); d->nw_fails=d->nw_skip=0;
@@ -2857,7 +2954,7 @@ static double poisson_eval(Dev *d, const double *phi, const double *Vapp,
                 dg+=vol*Q*(n+p)/m->VT;
             }
             if(d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]){       /* charge in deep traps */
-                double r,a,b,rho,drho; trap_eval(d,k,n,p,&r,&a,&b,&rho,&drho);
+                double rho,drho; trap_rho_psi(d,k,n,p,m->VT,&rho,&drho);
                 f+=vol*Q*rho; dg-=vol*Q*drho;
             }
         } else f+=vol*Q*d->Nf[k];
@@ -3251,7 +3348,7 @@ static void cont_assemble(Dev *d, int hole){
             if(car_fix(d,kb)) b+=nb*car[kb];
             else off[dir]=-nb*fmax(car[kb],NFLOOR);
         }
-        double R,dRn,dRp; recombK(d,k,&R,&dRn,&dRp);
+        double R,dRn,dRp; recombKc(d,k,hole,d->n[k],d->p[k],&R,&dRn,&dRp);
         double dR = hole?dRp:dRn; if(dR<0.) dR=0.;
         double vol=volume(d,i,j,l);
         dg+=vol*dR; b+=vol*(dR*car[k]-R);
@@ -3366,7 +3463,7 @@ static int float_fix(Dev *d, int hole){
             for(size_t t=0;t<tail;t++){
                 size_t k=q[t]; int i,j,l; unidx(d,k,&i,&j,&l);
                 double c=lam*s[k]*u[k], R,dRn,dRp;
-                recombKnp(d,k, hole?oth[k]:c, hole?c:oth[k], &R,&dRn,&dRp);
+                recombKc(d,k,hole, hole?oth[k]:c, hole?c:oth[k], &R,&dRn,&dRp);
                 double vol=volume(d,i,j,l);
                 G+=vol*R; dG+=vol*(hole?dRp:dRn)*c;
                 G+=d->tk[k]*c-d->tg[k]-d->gii[k]; dG+=d->tk[k]*c;
@@ -3804,8 +3901,7 @@ static void upd_J(Dev *d){
                 face_flux(d,k,kb,h,ar,&Jn,&Jp,&Sn,&Sp); s+=(Jn+Jp)/ar; cnt++; }
             Jo[ax][k]= cnt? s/cnt : 0.;
         }
-        double R,a,b; recombK(d,k,&R,&a,&b);
-        d->R_tot[k]=R;
+        d->R_tot[k]=recomb_show(d,k);
     }
     /* gate tunnelling current density at the interface nodes (A/m^2, into
        the device through the gate) - kept in tg until the next solve */
@@ -4430,7 +4526,7 @@ static void poisson_core_g(Dev *d, const double *phi, int build, double *F){
                 dg+=vol*Q*(n+p)/m->VT;
             }
             if(d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]){       /* charge in deep traps */
-                double r,a,b,rho,drho; trap_eval(d,k,n,p,&r,&a,&b,&rho,&drho);
+                double rho,drho; trap_rho_psi(d,k,n,p,m->VT,&rho,&drho);
                 f+=vol*Q*rho; dg-=vol*Q*drho;
             }
         } else f+=vol*Q*d->Nf[k];
@@ -4559,7 +4655,7 @@ static void cont_assemble_g(Dev *d, int hole){
             if(car_fix(d,kb)) b+=nb*car[kb];
             else d->gval[e]=-nb*fmax(car[kb],NFLOOR);
         }
-        double R,dRn,dRp; recombK(d,k,&R,&dRn,&dRp);
+        double R,dRn,dRp; recombKc(d,k,hole,d->n[k],d->p[k],&R,&dRn,&dRp);
         double dR = hole?dRp:dRn; if(dR<0.) dR=0.;
         double vol=d->gvol[k];
         dg+=vol*dR; b+=vol*(dR*car[k]-R);
@@ -4616,7 +4712,7 @@ static int float_fix_g(Dev *d, int hole){
             for(size_t t=0;t<tail;t++){
                 size_t k=q[t];
                 double c=lam*s[k]*u[k], R,dRn,dRp;
-                recombKnp(d,k, hole?oth[k]:c, hole?c:oth[k], &R,&dRn,&dRp);
+                recombKc(d,k,hole, hole?oth[k]:c, hole?c:oth[k], &R,&dRn,&dRp);
                 double vol=d->gvol[k];
                 G+=vol*R; dG+=vol*(hole?dRp:dRn)*c;
                 G+=d->tk[k]*c-d->tg[k]-d->gii[k]; dG+=d->tk[k]*c;
@@ -4820,8 +4916,7 @@ static void upd_J_g(Dev *d){
         if(d->kind[k]!=K_SEMI){ d->Jx[k]=d->Jy[k]=d->Jz[k]=0.; d->R_tot[k]=0.; continue; }
         double J[3]; g_node_J(d,k,0,J);
         d->Jx[k]=J[0]; d->Jy[k]=J[1]; d->Jz[k]=J[2];
-        double R,a,b; recombK(d,k,&R,&a,&b);
-        d->R_tot[k]=R;
+        d->R_tot[k]=recomb_show(d,k);
     }
 }
 
@@ -4846,6 +4941,92 @@ static inline double ii_alpha(const Mat *m, double F, int c){
     if(x>700.) return 0.;
     return m->ii_g*m->ii_a[c][r]*exp(-x);
 }
+/* ii_alpha and d alpha / dF */
+static inline double ii_alpha_d(const Mat *m, double F, int c, double *dal){
+    *dal=0.;
+    if(!(F>1e5)) return 0.;
+    int r = F>=m->ii_E0[c];
+    double x = m->ii_g*m->ii_b[c][r]/F, mm=m->ii_m[c];
+    if(mm!=1.) x=pow(x,mm);
+    if(x>700.) return 0.;
+    double a=m->ii_g*m->ii_a[c][r]*exp(-x);
+    *dal=a*mm*x/F;
+    return a;
+}
+/* The avalanche generation of node (i,j,l) of the tensor mesh exactly as
+   ii_update makes it (pairs/s: alpha(F) |J| vol / q for each carrier, J the
+   mean of the face current densities along each axis, F the field along J),
+   with its derivatives with respect to psi, n and p of the node (slot 0) and
+   of its six neighbours (slot 1 + dir): dG[3 slot + (0 psi, 1 n, 2 p)].  The
+   face mobilities are held (velocity saturation stays lagged here).  The
+   coupled Newton puts them into its Jacobian: without them the generation
+   is a lagged source, the terminal current does not see the voltage through
+   it, and a current-driven or load-line point at breakdown cannot be found. */
+static double ii_node_d(const Dev *d, int i, int j, int l, double *dG){
+    const size_t k=IDX(i,j,l,d->Nx,d->Ny); const Mat *m=MK(d,k);
+    double J[2][3], dJ[2][3][21], E[3], dE[3][21];
+    memset(dJ,0,sizeof dJ); memset(dE,0,sizeof dE);
+    for(int q=0;q<21;q++) dG[q]=0.;
+    for(int ax=0;ax<3;ax++){
+        double sn=0., sp=0., tn[21], tp[21]; int cnt=0;
+        for(int q=0;q<21;q++){ tn[q]=0.; tp[q]=0.; }
+        for(int side=0;side<2;side++){
+            const int dir=2*ax+side; size_t kb; double h,ar;
+            if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
+            const size_t ka_ = side ? k : kb, kb_ = side ? kb : k;      /* (the face as ii_update takes it) */
+            const int sa = side ? 0 : 1+dir, sb = side ? 1+dir : 0;
+            const double VT=MK(d,ka_)->VT, dps=(d->phi[kb_]-d->phi[ka_])/VT;
+            const double Dn=dps+dlnc(d,ka_,kb_), Dp=dps-dlnv(d,ka_,kb_);
+            const size_t kl= ka_<kb_ ? ka_ : kb_;
+            const double gn=Q*(double)d->fmu[ax][kl]*VT/h, gp=Q*(double)d->fmu[3+ax][kl]*VT/h;
+            const double na=d->n[ka_], nb=d->n[kb_], pa=d->p[ka_], pb=d->p[kb_];
+            sn+=gn*(nb*B(Dn)-na*B(-Dn)); sp+=gp*(pa*B(Dp)-pb*B(-Dp)); cnt++;
+            const double un=gn*(nb*dB(Dn)+na*dB(-Dn))/VT, up=gp*(pa*dB(Dp)+pb*dB(-Dp))/VT;
+            tn[3*sb]+=un; tn[3*sa]-=un; tn[3*sb+1]+=gn*B(Dn); tn[3*sa+1]-=gn*B(-Dn);
+            tp[3*sb]+=up; tp[3*sa]-=up; tp[3*sa+2]+=gp*B(Dp); tp[3*sb+2]-=gp*B(-Dp);
+        }
+        J[0][ax]= cnt ? sn/cnt : 0.; J[1][ax]= cnt ? sp/cnt : 0.;
+        if(cnt) for(int q=0;q<21;q++){ dJ[0][ax][q]=tn[q]/cnt; dJ[1][ax][q]=tp[q]/cnt; }
+        size_t km=0,kp=0; double hm=1.,hp=1.,ar;                     /* E = -grad_semi */
+        const int a = nbr(d,i,j,l,2*ax,&km,&hm,&ar) && d->kind[km]==K_SEMI;
+        const int b = nbr(d,i,j,l,2*ax+1,&kp,&hp,&ar) && d->kind[kp]==K_SEMI;
+        const int sm=1+2*ax, sl=2+2*ax;
+        if(a&&b){ E[ax]=-(d->phi[kp]-d->phi[km])/(hm+hp); dE[ax][3*sl]=-1./(hm+hp); dE[ax][3*sm]=1./(hm+hp); }
+        else if(b){ E[ax]=-(d->phi[kp]-d->phi[k])/hp; dE[ax][3*sl]=-1./hp; dE[ax][0]=1./hp; }
+        else if(a){ E[ax]=-(d->phi[k]-d->phi[km])/hm; dE[ax][0]=-1./hm; dE[ax][3*sm]=1./hm; }
+        else E[ax]=0.;
+    }
+    double G=0.;
+    for(int c=0;c<2;c++){
+        const double *Jc=J[c];
+        const double jj=sqrt(Jc[0]*Jc[0]+Jc[1]*Jc[1]+Jc[2]*Jc[2]);
+        if(!(jj>0.)) continue;
+        const double EJ=E[0]*Jc[0]+E[1]*Jc[1]+E[2]*Jc[2], F=fabs(EJ)/jj, sg = EJ>=0. ? 1. : -1.;
+        double dal, al=ii_alpha_d(m,F,c,&dal);
+        if(al==0.) continue;
+        G+=al*jj;
+        for(int q=0;q<21;q++){
+            const double JdJ=Jc[0]*dJ[c][0][q]+Jc[1]*dJ[c][1][q]+Jc[2]*dJ[c][2][q];
+            if(JdJ==0. && dE[0][q]==0. && dE[1][q]==0. && dE[2][q]==0.) continue;
+            const double dEJ=dE[0][q]*Jc[0]+dE[1][q]*Jc[1]+dE[2][q]*Jc[2]
+                            +E[0]*dJ[c][0][q]+E[1]*dJ[c][1][q]+E[2]*dJ[c][2][q];
+            const double dF=sg*(dEJ/jj-EJ*JdJ/(jj*jj*jj));
+            dG[q]+=dal*jj*dF+al*JdJ/jj;
+        }
+    }
+    const double v=volume(d,i,j,l)/Q;
+    for(int q=0;q<21;q++) dG[q]*=v;
+    return G*v;
+}
+/* the exact avalanche derivatives in the Newton Jacobian: 0 off (lagged, as
+   before 0.2.9), 1 in DC circuit solves (current drive, load lines), 2 always.
+   Default 1: with them in a voltage-driven sweep the iteration reaches points
+   ever closer to breakdown, where the system is so ill-conditioned that a
+   tiny update no longer means a small residual - it would accept states that
+   are not solutions (a PiN's current dropping to 1e-22 A at 96 V); with the
+   current or a load line driving, the same point is well posed. */
+static int NW_IIJ = 1;
+static int g_iij_dc = 0;                   /* (a DC circuit solve is running) */
 static void ii_update(Dev *d){
     size_t N=NN(d);
     const int av=(d->models&256)!=0, bt=(d->models&1024)!=0;
@@ -5542,7 +5723,7 @@ static double node_val(const Dev *d, int which, size_t k){
         if(d->kind[k]!=K_SEMI) return NAN;
         if(!d->tr_rp || d->tr_rp[k]>=d->tr_rp[k+1]) return 0.;
         if(which==32){ double s=0.; for(int e=d->tr_rp[k];e<d->tr_rp[k+1];e++) s+=d->tr_N[e]; return s; }
-        double r,a,b,rho,drho; trap_eval(d,k,d->n[k],d->p[k],&r,&a,&b,&rho,&drho); return rho; }
+        return trap_rho_now(d,k); }
     case 33: case 36: {                                            /* generation (m^-3 s^-1): 33 impact ionisation
                                                                       and band-to-band tunnelling, 36 light */
         if(d->kind[k]!=K_SEMI || !d->gii) return 0.;
@@ -6588,13 +6769,6 @@ static void band_solve(const double *AB, size_t n, int kl, int ku, int ld, const
         if(bj!=0.) for(size_t i=i0;i<j;i++) b[i]-=AB[j*ld+kv+i-j]*bj;
     }
 }
-/* d B(x)/dx */
-static inline double dB(double x){
-    if(fabs(x)<1e-4) return -0.5+x/6.;
-    if(x>700.) return 0.;
-    if(x<-700.) return -1.;
-    double b=B(x); return b*(1.-b-x)/x;
-}
 /* trapped charge rho (q/m^3) of node k and its derivatives by n and p */
 static inline void trap_rho_np(const Dev *d, size_t k, double n, double p, double *rho, double *drn, double *drp){
     *rho=*drn=*drp=0.;
@@ -6651,6 +6825,8 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
     const int st = !g_nw.dc;                            /* storage terms (a transient level) */
     const double a0=st?d->tr_a[0]:0., a1=st?d->tr_a[1]:0., a2=st?d->tr_a[2]:0., idt=st?1./d->tr_dt:0.;
     const double *n0=st?d->tr_x[0][3]:NULL, *p0=st?d->tr_x[0][4]:NULL, *n1=st?d->tr_x[1][3]:NULL, *p1=st?d->tr_x[1][4]:NULL;
+    const int tdyn = st && trap_dyn_on(d);
+    const int iij = (d->models&256) && (NW_IIJ==2 || (NW_IIJ==1 && g_iij_dc));   /* exact avalanche derivatives */
     const double *dmu = g_nw.dmu_on ? g_nw.dmu : NULL;
     memset(J,0,63*N*sizeof(double)); memset(F,0,3*N*sizeof(double));
     for(int j=0;j<np;j++){ memset(nw_bvp(j),0,3*N*sizeof(double)); memset(nw_cvp(j),0,3*N*sizeof(double)); }
@@ -6659,6 +6835,7 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
     for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
         size_t k=IDX(i,j,l,Nx,Ny); double *Fk=F+3*k;
         int semi = d->kind[k]==K_SEMI, dirk=is_dir(d,k), fixc = !semi || car_fix(d,k);
+        const int tdn = st && semi && tdyn && d->tr_rp[k]<d->tr_rp[k+1];   /* trap dynamics here */
         double vol=volume(d,i,j,l);
         /* ---- Poisson */
         if(dirk) JB(k,0,0,0)=1.;
@@ -6679,7 +6856,9 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
                     double VT=MK(d,k)->VT;
                     dNpn = n>0. ? dNp*VT/n : 0.; dNmp = p>0. ? -dNm*VT/p : 0.;
                 }
-                double rho,drn,drp; trap_rho_np(d,k,n,p,&rho,&drn,&drp);
+                double rho,drn,drp;
+                if(tdn){ double U[9],rh[3]; trap_dyn(d,k,n,p,U,rh); rho=rh[0]; drn=rh[1]; drp=rh[2]; }
+                else trap_rho_np(d,k,n,p,&rho,&drn,&drp);
                 g-=vol*Q*(p-n+Np-Nm+d->Nf[k]+rho);
                 JB(k,0,0,1)= vol*Q*(1.-dNpn-drn);
                 JB(k,0,0,2)=-vol*Q*(1.-dNmp+drp);
@@ -6720,11 +6899,36 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
             else if(drv && pc[d->con_mask[kb]]>=0){ double *bp=nw_bvp(pc[d->con_mask[kb]]); bp[3*k+1]+=sn; bp[3*k+2]+=sp; }
             if(!car_fix(d,kb)){ JB(k,1+dir,1,1)-=gn*Bpn; JB(k,1+dir,2,2)-=gp*Bmp; }
         }
-        double R,dRn,dRp; recombK(d,k,&R,&dRn,&dRp);
+        double R,dRn,dRp;
+        if(tdn){                                            /* traps at their own pace: U_n, U_p */
+            recomb(MK(d,k),niK(d,k),tauf(d,k),n,p,&R,&dRn,&dRp);
+            double U[9],rh[3]; trap_dyn(d,k,n,p,U,rh);
+            fn+=vol*(R+U[0])-d->gii[k]+g_nw.tk[0][k]*n-g_nw.tg[0][k];
+            fp+=vol*(R+U[3])-d->gii[k]+g_nw.tk[1][k]*p-g_nw.tg[1][k];
+            JB(k,0,1,1)+=vol*(dRn+U[1])+g_nw.tk[0][k]; JB(k,0,1,2)+=vol*(dRp+U[2]);
+            JB(k,0,2,1)+=vol*(dRn+U[4]);                JB(k,0,2,2)+=vol*(dRp+U[5])+g_nw.tk[1][k];
+        } else {
+        recombK(d,k,&R,&dRn,&dRp);
         fn+=vol*R-d->gii[k]+g_nw.tk[0][k]*n-g_nw.tg[0][k];
         fp+=vol*R-d->gii[k]+g_nw.tk[1][k]*p-g_nw.tg[1][k];
         JB(k,0,1,1)+=vol*dRn+g_nw.tk[0][k]; JB(k,0,1,2)+=vol*dRp;
         JB(k,0,2,1)+=vol*dRn;                JB(k,0,2,2)+=vol*dRp+g_nw.tk[1][k];
+        }
+        if(iij && MK(d,k)->ii_on){                          /* - dG/dx of the avalanche pairs (both rows) */
+            double dG[21]; ii_node_d(d,i,j,l,dG);
+            for(int sl=0;sl<7;sl++){
+                size_t kb=k; double h,ar;
+                if(sl && (!nbr(d,i,j,l,sl-1,&kb,&h,&ar) || d->kind[kb]!=K_SEMI)) continue;
+                const double *g=dG+3*sl;
+                if(g[0]!=0.){
+                    if(!sl || !is_dir(d,kb)){ JB(k,sl,1,0)-=g[0]; JB(k,sl,2,0)-=g[0]; }
+                    else if(drv && pc[d->con_mask[kb]]>=0){ double *bp=nw_bvp(pc[d->con_mask[kb]]); bp[3*k+1]-=g[0]; bp[3*k+2]-=g[0]; }
+                }
+                if(sl && car_fix(d,kb)) continue;
+                JB(k,sl,1,1)-=g[1]; JB(k,sl,2,1)-=g[1];
+                JB(k,sl,1,2)-=g[2]; JB(k,sl,2,2)-=g[2];
+            }
+        }
         if(st && !d->con_mask[k]){                          /* storage */
             double cs=vol*idt;
             fn+=cs*(a0*n+a1*n0[k]+(a2!=0.?a2*n1[k]:0.)); JB(k,0,1,1)+=cs*a0;
@@ -6795,7 +6999,9 @@ static void nw_qf(Dev *d){
 static double nw_current(Dev *d, unsigned drv){
     double I[NC_MAX],S[NC_MAX],Qc[NC_MAX],Cab[NC_MAX],tot=0.;
     int nc=d->n_cons;
-    terminal_currents(d,I,S); contact_charges(d,Qc,Cab);
+    terminal_currents(d,I,S);
+    if(g_nw.dc){ for(int c=0;c<nc;c++) if((drv>>c)&1u) tot+=I[c]; return tot; }   /* DC: conduction only */
+    contact_charges(d,Qc,Cab);
     for(int c=0;c<nc;c++){
         if(!((drv>>c)&1u)) continue;
         double dq=d->tr_a[0]*Qc[c]+d->tr_a[1]*d->tr_Q[0][c];
@@ -6878,7 +7084,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
     if(!nw_alloc(d) || !nw_ports_alloc(np)) return 0;
     if(np>NPM) return 0;
     const int circ = np>0;
-    double Vc[NPM]={0.}, dV[NPM]={0.}, Vc0[NPM], fc[NPM], dcc[NPM*NPM], Gd[NPM*NPM], M[NPM*NPM]; int pv[NPM];
+    double Vc[NPM]={0.}, dV[NPM]={0.}, Vc0[NPM], fc[NPM], dcc[NPM*NPM], Gd[NPM*NPM], M[NPM*NPM], Md[NPM]={0.}; int pv[NPM];
     for(int j=0;j<np;j++) for(int c=0;c<nc;c++) if((pm[j]>>c)&1u){ Vc[j]=Va[c]; break; }
     double *F=g_nw.F, *dx=g_nw.dx, *cs=g_nw.cs, *rs=g_nw.rs;
     double span=0.; for(int c=0;c<nc;c++) for(int e=0;e<nc;e++) span=fmax(span,fabs(Va[c]-Va[e]));
@@ -6973,6 +7179,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
                 c1[j]=a;
                 for(int i=0;i<np;i++) M[j*np+i]=dcc[j*np+i]-c2[i];
             }
+            for(int j=0;j<np;j++) Md[j]=M[j*np+j];        /* (the port's G + dI/dV, before LU) */
             sm_lu(M,np,pv);
             for(int j=0;j<np;j++) dV[j]=-fc[j]-c1[j];
             sm_solve(M,np,pv,dV);
@@ -7021,6 +7228,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
             if(w0<=1. || ls==7) break;
             /* simplified correction at the trial point */
             double dIdVt;
+            if((d->models&256) && (NW_IIJ==2 || (NW_IIJ==1 && g_iij_dc))){ nw_qf(d); ii_update(d); }  /* (its own generation) */
             nw_assemble(d,Va,0u,&dIdVt);
             double *tb=y;                           /* (free now: dx holds the correction) */
             for(size_t q=0;q<nu;q++) tb[q]=-F[q]/rsu[q];
@@ -7082,13 +7290,28 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
         int icv=1;
         if(g_nw.dc && g_nw.dcI){                    /* the terminal currents must have settled too */
             nw_qf(d); terminal_currents(d,Ik,Sk);
+            double Smx=0.; if(circ) for(int c=0;c<nc;c++) Smx=fmax(Smx,Sk[c]);   /* (a port: its voltage's
+                                                        noise moves every terminal's current alike) */
             if(!haveI) icv=0;
-            else for(int c=0;c<nc;c++) if(fabs(Ik[c]-Ip[c])>fmax(itol*fabs(Ik[c]),3e-14*Sk[c])) icv=0;
+            else for(int c=0;c<nc;c++) if(fabs(Ik[c]-Ip[c])>fmax(itol*fabs(Ik[c]),3e-14*fmax(Sk[c],Smx))) icv=0;
             memcpy(Ip,Ik,sizeof(double)*nc); haveI=1;
         }
         if(d->verbose>1) fprintf(stderr,"  newton %2d dpsi=%.3e dc=%.3e lam=%.3f |F|=%.2e Vc=%.6g path=%d%s%s\n",it,ep,ec,lam,fres,Vc[0],g_nw.path,
                                  g_nw.dmu_on?" mu'":"",fresh?"":" (old LU)");
-        if(lam>=1. && err<tol && icv){
+        /* a DC solve with a circuit: the port voltage resolves only to its
+           current's floor over the port's G + dI/dV (a load line through a
+           diode at nA: 1e-7 V) - accept there, up to 1e-4 of the voltage */
+        double tolc=tol;
+        if(circ && g_nw.dc && haveI){
+            double vfl=0.;
+            for(int j=0;j<np;j++){
+                double Sj=0.; for(int c=0;c<nc;c++) if((pm[j]>>c)&1u) Sj+=Sk[c];
+                vfl=fmax(vfl,3e-14*Sj/fmax(fabs(Md[j]),1e-300));
+            }
+            double vm=0.; for(int j=0;j<np;j++) vm=fmax(vm,fabs(Vc[j]));
+            tolc=fmax(tol,fmin(10.*vfl,1e-4*fmax(vm,1.)));
+        }
+        if(lam>=1. && err<tolc && icv){
             /* a steady state reached by steps with reused factors still has
                the residual of that linear convergence (~1e-9): one fresh
                Newton step takes it to round-off (the terminal currents to
@@ -7350,6 +7573,82 @@ int api3_nw_mobcheck(double eps, double *out){
 
 /* Start a transient from the present (converged) state, at t = 0: it is the
    first held level.  1 = ready. */
+/* A DC solve with one terminal (the contacts of bit mask drv) in a circuit:
+   G V + I = S, I the terminal's current into the device (A per simulated
+   cell) and V its voltage - a current source (G = 0, S = I) or a source V_s
+   behind a resistor R (G = 1/R, S = V_s/R: a load line).  The coupled
+   Newton solves the device with V as one more unknown, from the present
+   state; the caller steps S (a sweep through snapback: V falls while I
+   rises).  The other contacts stay at their present voltages.  Returns 1
+   converged, 0 not (the state is put back), -1 no coupled Newton for this
+   mesh (a prism mesh, a large 3-D mesh, method gummel).  out[4]: V, I,
+   Newton iterations, residual. */
+int api3_dc_circuit(int drv, double G, double S, double *out){
+    Dev *d=&gdev;
+    if(out) for(int q=0;q<4;q++) out[q]=0.;
+    if(!d->allocated || !d->have_solution || d->tr_on) return 0;
+    if(!prepare(d)) return 0;
+    if(!nw_dc_on(d)) return -1;
+    const int nc=d->n_cons; unsigned m=(unsigned)drv; if(nc<32) m&=(1u<<nc)-1u;
+    if(!m) return 0;
+    size_t N=NN(d); double Va[NC_MAX], V0[NC_MAX], nm=0.;
+    for(int c=0;c<nc;c++){ V0[c]=d->cons[c].Vprev; d->cons[c].V=V0[c]; Va[c]=V0[c]; }
+    for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI){ double D=fabs(d->Nd[k]-d->Na[k]); if(D>nm) nm=D; }
+    d->tr_Sfl=1e-6*nm+1e6;
+    mob0_init(d); upd_mob(d);
+    nw_keep(d,g_nw.bk);
+    if(g_nw.kind!=1 && g_nw.zinv==1) nw_zsym(d);
+    set_vrange(d,Va); rebuild_np(d);
+    g_nw.dc=1; g_nw.dcI=1; g_iij_dc=1;
+    int its=0; double res=0.;
+    int ok=nw_solve(d,Va,m,1,G,S,NW_DC_MAXIT,gummel_tol(d),&its,&res);
+    g_nw.dc=0; g_nw.dcI=0; g_iij_dc=0;
+    if(!ok){
+        nw_back(d,g_nw.bk);
+        for(int c=0;c<nc;c++) d->cons[c].V=V0[c];
+        upd_mob(d);
+    } else {
+        for(int c=0;c<nc;c++){ d->cons[c].Vprev=d->cons[c].V; Va[c]=d->cons[c].V; }
+        set_vrange(d,Va);
+        d->e_n=0;                                   /* (no sweep predictor across this solve) */
+    }
+    ii_update(d);
+    report_currents(d,ok);
+    upd_J(d); mob_display(d);
+    d->converged=ok; d->conv_iter=its; d->conv_res=res; d->dc_used=1;
+    if(out){
+        double I=0.; int c0=-1;
+        for(int c=0;c<nc;c++) if((m>>c)&1u){ I+=d->cons[c].I; if(c0<0) c0=c; }
+        out[0]=d->cons[c0].V; out[1]=I; out[2]=its; out[3]=res;
+    }
+    return ok;
+}
+/* the exact avalanche derivatives in the Newton Jacobian (0 lagged, 1 in DC
+   circuit solves, 2 always); returns the old setting */
+int api3_nw_iij(int mode){ int o=NW_IIJ; if(mode>=0 && mode<=2) NW_IIJ=mode; return o; }
+/* the occupancy of every trap entry at the present state into fo: a
+   transient's start (start = 1) the steady state, else the BDF value of the
+   level just solved */
+static void trap_fill(const Dev *d, int start, double *fo){
+    const size_t N=NN(d);
+    for(size_t k=0;k<N;k++){
+        int q0=d->tr_rp[k], q1=d->tr_rp[k+1]; if(q0>=q1) continue;
+        const double n=d->n[k], p=d->p[k];
+        for(int q=q0;q<q1;q++){
+            double cn,cp,en,ep,a,b; trap_coef(d,k,q,&cn,&cp,&en,&ep);
+            fo[q] = (start || !(d->tr_dt>0.)) ? (cn*n+ep)/(cn*n+en+cp*p+ep+1e-300)
+                                             : trap_f_new(d,q,cn,cp,en,ep,n,p,&a,&b);
+        }
+    }
+}
+/* keep the occupancy of the newest level as level 0 (the older ones move
+   down, as tr_push moves the carriers); a start fills every level */
+static void trap_push(Dev *d, int start){
+    if(!d->trf[0] || d->trf_n<=0 || !d->tr_rp) return;
+    trap_fill(d,start,d->trf[3]);
+    double *o=d->trf[2]; d->trf[2]=d->trf[1]; d->trf[1]=d->trf[0]; d->trf[0]=d->trf[3]; d->trf[3]=o;
+    if(start) for(int a=1;a<3;a++) memcpy(d->trf[a],d->trf[0],(size_t)d->trf_n*sizeof(double));
+}
 int api3_tr_begin(void){
     Dev *d=&gdev;
     if(!d->allocated || !d->have_solution) return 0;
@@ -7369,6 +7668,14 @@ int api3_tr_begin(void){
     d->tr_Sfl=1e-6*nm+1e6;
     for(int c=0;c<d->n_cons;c++) d->cons[c].V=d->cons[c].Vprev;   /* the voltages of the present state */
     d->tr_Vo[0]=d->tr_Vo[1]=d->tr_Vo[2]=d->tr_Vo_new=0.;           /* a load capacitor starts discharged */
+    /* trap dynamics: the occupancy history, from the steady state of the start */
+    for(int a=0;a<4;a++){ free(d->trf[a]); d->trf[a]=NULL; } d->trf_n=0;
+    if(d->tr_rp && d->tr_rp[N]>0){
+        int ne=d->tr_rp[N]; int okf=1;
+        for(int a=0;a<4;a++){ d->trf[a]=(double*)calloc((size_t)ne,sizeof(double)); if(!d->trf[a]) okf=0; }
+        if(okf){ d->trf_n=ne; d->tr_dt=0.; trap_push(d,1); }
+        else { for(int a=0;a<4;a++){ free(d->trf[a]); d->trf[a]=NULL; } }
+    }
     tr_push(d,0.);
     return 1;
 }
@@ -7498,6 +7805,23 @@ static int tr_solve(double dt, int order, int guess, double vscale, unsigned drv
                 sv+=v; sc+=v*0.5*(en*en+ep*ep); sp+=v*es*es;
                 mx=fmax(mx,fmax(fabs(es),fmax(fabs(en),fabs(ep))));
             }
+            if(trap_dyn_on(d)){                      /* trap dynamics: the occupancy's own error, relative to
+                                                        the smaller of f and 1 - f (floor 0.01), so that an
+                                                        emptying or filling level keeps its time constant
+                                                        while it decays over many of them */
+                double *fn_=d->trf[3]; trap_fill(d,0,fn_);
+                for(size_t k=0;k<N;k++){
+                    if(d->kind[k]!=K_SEMI || d->con_mask[k] || d->tr_rp[k]>=d->tr_rp[k+1]) continue;
+                    double S=d->n[k]+d->p[k]+fabs(d->Nd[k]-d->Na[k])+d->tr_Sfl, ef=0.;
+                    for(int q=d->tr_rp[k];q<d->tr_rp[k+1];q++){
+                        if(d->tr_N[q]<1e-5*S) continue;   /* (a trap that holds no charge worth noting) */
+                        double pf=0.; for(int j=0;j<mp;j++) pf+=w[j]*d->trf[j][q];
+                        double sc_=fmax(fmin(fn_[q],1.-fn_[q]),0.01);
+                        ef=fmax(ef,fabs(K*(fn_[q]-pf))/sc_);
+                    }
+                    sc+=nvol(d,k)*ef*ef; mx=fmax(mx,ef);
+                }
+            }
             if(sv>0.){ out[0]=sqrt(sc/sv); out[1]=sqrt(sp/sv); out[2]=mx; }
         }
         out[3]=tot; out[4]=ord; out[5]=res; out[6]=newton;
@@ -7553,7 +7877,21 @@ int api3_tr_step2(double dt, int order, int guess, double vscale, int drv, int m
    levels held. */
 int api3_tr_accept(double t){
     Dev *d=&gdev; if(!d->allocated || d->tr_nh<1) return 0;
+    if(d->models&2048) trap_push(d,0);         /* (the traps' occupancy of the accepted level) */
     tr_push(d,t); return d->tr_nh;
+}
+/* trap dynamics: the occupancy of trap entry q at the newest level (-1: none) */
+double api3_tr_trap_f(int q){
+    Dev *d=&gdev; if(!d->trf[0] || q<0 || q>=d->trf_n) return -1.;
+    return d->trf[0][q];
+}
+/* the trap entries of node (i,j,l): the first index (and *n the count; -1: none) */
+int api3_trap_entries(int i, int j, int l, int *n){
+    Dev *d=&gdev; if(n) *n=0;
+    if(!d->allocated || !d->tr_rp || i<0 || j<0 || l<0 || i>=d->Nx || j>=d->Ny || l>=d->Nz) return -1;
+    size_t k=IDX(i,j,l,d->Nx,d->Ny);
+    if(n) *n=d->tr_rp[k+1]-d->tr_rp[k];
+    return d->tr_rp[k];
 }
 /* Back to the newest held level (after a failed or rejected step). */
 int api3_tr_restore(void){

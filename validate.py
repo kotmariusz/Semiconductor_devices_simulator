@@ -2649,6 +2649,184 @@ def s35_weighted_currents():
           0.0, 1e-3, "range", f"(raw contact fluxes {L.api3_get_contact_Iraw(0):+.3g} / {L.api3_get_contact_Iraw(1):+.3g} A)")
 
 
+def s36_trap_dynamics():
+    print("36. Trap dynamics: emission after a filling pulse (DLTS), Arrhenius plot, the slow limit, both solver paths")
+    import ctypes
+    m0 = 9.1093837015e-31
+    E, sig, Nt, Nd = 0.40, 1e-15, 1e13, 1e16            # electron trap Ec - 0.40 eV, cm^2, cm^-3 (Nt/Nd 1e-3)
+    Wp, Wn = 300., 3000.; Ly = Wp + Wn
+    plain = (M.M_DEFAULT & ~(M.M_BGN | M.M_TAU))       # one Si, no band-gap narrowing, no lifetime(N)
+
+    def dev():
+        """1-D p+ (300 nm, 1e19) / n (3 um, 1e16) Si diode along y, an acceptor-like electron trap everywhere,
+        no background SRH (the trap alone recombines)."""
+        regs = [M.Reg("Si", 0, 0, 0, 1000., Ly, 1000., "n", Nd, "n"), M.Reg("Si", 0, 0, 0, 1000., Wp, 1000., "p", 1e19, "p+")]
+        cons = [M.con_full(2, 0, 0., "Anode"), M.con_full(3, 0, 0., "Cathode")]
+        return dict(Lx=1000., Ly=Ly, Lz=1000., Nx=2, Ny=260, Nz=2, regs=regs, cons=cons, dense_x=[], dense_y=[Wp],
+                    dense_z=[], sheets=[], tau0=0.,
+                    defects=[SD.Defect("Deep trap (custom)", shape="everywhere", density=Nt, level=("A", "Ec", E, sig, sig))])
+
+    def vth(T, mt): return math.sqrt(3 * KB * T / (mt * m0)) * 100.
+
+    def e_n(T):                                          # sigma_n v_th N_c exp(-E/kT): the textbook emission rate
+        return sig * vth(T, 0.26) * 2.86e19 * (T / 300.) ** 1.58 * math.exp(-E * Q / (KB * T))
+
+    def e_np(T, ni):                                     # e_n + e_p (p_1 = n_i^2 / n_1): where n, p ~ 0
+        n1 = 2.86e19 * (T / 300.) ** 1.58 * math.exp(-E * Q / (KB * T))
+        return e_n(T) + sig * vth(T, 0.39) * (ni * 1e-6) ** 2 / n1
+
+    def dlts(T, models, gummel=False, keep=None):
+        """Filled at 0 V (the DC state), the anode stepped to -5 V in 10 ns.  Returns the decay rate (1/s) of
+        the occupancy of the trap in the middle of the depletion layer (700 nm: n ~ 0 there, so e_n + e_p),
+        fitted over 1-4 time constants; that of the reverse current's tail (1-5 time constants); the steps;
+        the current's tail one time constant after the step.  keep: the occupancy and n, p at the end."""
+        t = dev(); M.setup_device(t, models=models, T=T); M.api_resolve()
+        en = e_n(T); t0 = 2e-8; te = t0 + 22. / en
+        s0 = M.pull(); jm = int(np.argmin(np.abs(s0["y"] - 700.))); nf = ctypes.c_int(0)
+        qm = M.api_trapent(0, jm, 0, ctypes.byref(nf))
+        if gummel:
+            M.api_trmethod(1, M.TR_NEWTON_FLOPS)
+        rec = {}; tf = []; ff = []
+
+        def on_step(k, r):
+            if models & M.M_TRD:
+                tf.append(r["t"]); ff.append(M.api_trapf(qm))
+            if keep is not None and r["t"] >= te * (1 - 1e-9):
+                st = M.pull(); fs = []
+                for j in range(st["Ny"]):
+                    q0 = M.api_trapent(0, j, 0, ctypes.byref(nf))
+                    fs.append(M.api_trapf(q0) if q0 >= 0 and nf.value > 0 else float("nan"))
+                rec["f"] = np.array(fs); rec["s"] = st; rec["ni"] = L.api3_mat_ni(0)
+        try:
+            R = M.run_transient(t["cons"], [0], dict(kind="step", v0=0., v1=-5., td=1e-8, tr=1e-8), dict(kind="V"),
+                                te, rtol=1e-4, nsnap=0, on_step=on_step)
+        finally:
+            if gummel:
+                M.api_trmethod(0, M.TR_NEWTON_FLOPS)
+        tt = np.asarray(R["t"]); I = -np.asarray(R["I"])[:, 0]    # the reverse current, positive
+        dI = I - I[-1]
+        sel = (tt >= t0 + 1. / en) & (tt <= t0 + 5. / en) & (np.abs(dI) > 0)
+        rI = -np.polyfit(tt[sel], np.log(np.abs(dI[sel])), 1)[0] if sel.sum() >= 3 else 0.
+        rf = 0.
+        if ff:
+            tf_ = np.asarray(tf); f_ = np.asarray(ff) - ff[-1]
+            sel = (tf_ >= t0 + 1. / en) & (tf_ <= t0 + 4. / en) & (f_ > 0)
+            rf = -np.polyfit(tf_[sel], np.log(f_[sel]), 1)[0] if sel.sum() >= 3 else 0.
+        if keep is not None:
+            keep.update(rec, I=I, t=tt)
+        return rf, rI, R["stats"]["steps"], np.interp(t0 + 1. / en, tt, I) - I[-1], L.api3_mat_ni(0)
+    mdl = plain | M.M_TRD
+    Ts = (280., 300., 320.); rates = []
+    for T in Ts:
+        kp = {} if T == 300. else None
+        rf, rI, n, a1, ni = dlts(T, mdl, keep=kp)
+        rates.append(rf)
+        check(36, f"{T:g} K: a trap in the middle of the depletion layer empties at e_n + e_p, e_n = sigma_n v_th N_c "
+              f"exp(-E/kT) (Ec - {E} eV, {sig:g} cm^2)", rf, e_np(T, ni), 0.005, "rel",
+              f"({n} steps; tau_e {1e6 / e_n(T):.3g} us)")
+        if T == 300.:
+            k300, a300, rI300, rf300 = kp, a1, rI, rf
+    # Arrhenius (Lang 1974): ln(e_n / (v_th N_c)) against q/kT - the slope is -E_a, the intercept ln sigma_n
+    x = np.array([Q / (KB * T) for T in Ts])
+    y = np.array([math.log(r / (vth(T, 0.26) * 2.86e19 * (T / 300.) ** 1.58)) for r, T in zip(rates, Ts)])
+    sl, ic = np.polyfit(x, y, 1)
+    yl = np.log(np.array(rates) / np.array(Ts) ** 2)
+    Ea_T2 = -np.polyfit(x, yl, 1)[0]
+    check(36, "Arrhenius plot of the three rates: the activation energy (eV)", -sl, E, 0.001, "abs",
+          f"(the classic ln(e/T^2) plot gives {Ea_T2:.4f} eV: Si's N_c v_th goes as T^2.08)")
+    check(36, "... and the capture cross-section (cm^2)", math.exp(ic), sig, 0.03, "rel")
+    check(36, "DLTS: the reverse current's tail (1-5 time constants) decays at e_n", rI300, e_n(300.), 0.02, "rel",
+          "(the traps near the depletion edge, still capturing electrons, empty faster)")
+    # the slow limit: long after the step the occupancy is the steady state of the final n and p (1e-8)
+    s = k300["s"]; n = s["n"][0, :, 0] * 1e6; p = s["p"][0, :, 0] * 1e6
+    T = 300.; VTt = KB * T / Q; ni = k300["ni"]
+    n1 = 2.86e25 * math.exp(-E / VTt); p1 = ni * ni / n1
+    cn = sig * 1e-4 * vth(T, 0.26) * 1e-2; cp = sig * 1e-4 * vth(T, 0.39) * 1e-2
+    fss = (cn * n + cp * p1) / (cn * (n + n1) + cp * (p + p1))
+    f = k300["f"]; ok = np.isfinite(f)
+    check(36, "the slow limit: 22 emission times after the step the occupancy is the steady state of the final n, p "
+          "(worst node)", float(np.max(np.abs(f[ok] - fss[ok]))), 0., 1e-8, "abs", f"({ok.sum()} nodes)")
+    # the Gummel loop (prism meshes, large 3-D meshes) integrates the occupancy the same way
+    rf, rI, n, _, _ = dlts(300., mdl, gummel=True)
+    check(36, "... the Gummel path: the same rates (the occupancy's; the current tail's)", max(abs(rf / rf300 - 1),
+          abs(rI / rI300 - 1)), 0., 2e-3, "range", f"({n} steps)")
+    # off: the traps follow the carriers at once - no emission tail
+    _, _, _, a0, _ = dlts(300., plain)
+    check(36, "trap dynamics off: no emission tail (the current one time constant after the step, relative to the "
+          "dynamic run's)", abs(a0) / abs(a300), 0., 1e-3, "range")
+    # steady state unchanged by the switch
+    Idc = []
+    for mm in (plain, mdl):
+        t = dev(); M.setup_device(t, models=mm, T=300.); M.api_resolve(); M.api_setV(0, -5.); M.api_resolve()
+        Idc.append(M.api_conI(0))
+    check(36, "steady state: the switch changes nothing (the reverse current at -5 V)", Idc[1], Idc[0], 1e-12, "rel")
+
+
+def s37_current_drive():
+    print("37. DC current drive and load lines (the terminal's voltage solved with the device): the same points as "
+          "a voltage-driven solve, and snapback traced through")
+    # a forward p+/n diode: the voltage-driven point at 0.60 V reproduced by its current and by a load line
+    Wp = 300.; Wn = 20000.; Lnm = Wp + Wn
+    xs = M.graded_grid(Lnm, 700, [Wp])
+    stack1d([(0, Wp, "Si", 0, 1e20), (Wp, Lnm, "Si", 1e16, 0)], xs, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)], models=0)
+    L.api3_solve(); M.api_setV(0, 0.60); M.api_resolve(); Iv = M.api_conI(0)
+    out = (M.D * 4)()
+    M.api_setV(0, 0.45); M.api_resolve()
+    r = M.api_dccirc(1, 0., Iv, out)
+    check(37, f"a current source of {Iv:.4g} A (what 0.60 V drives) on the anode, from 0.45 V: its voltage", out[0] if r == 1 else
+          float("nan"), 0.60, 1e-6, "abs", f"({int(out[2])} Newton iterations)")
+    Rl = 0.40 / Iv
+    M.api_setV(0, 0.0); M.api_resolve()
+    Rs = M.run_sweep_circuit([None, None], [0], "R", 0., 1.0, 11, Rload=Rl, vapp=[0., 0.])
+    vend = Rs["V"][-1] if len(Rs["V"]) and abs(Rs["Vs"][-1] - 1.0) < 1e-12 else float("nan")
+    check(37, f"a load line: a source swept to 1.0 V behind {Rl:.4g} ohm (what drops 0.40 V at the 0.60 V current) "
+          "ends at 0.60 V", vend, 0.60, 1e-6, "abs", f"({len(Rs['V'])} points)")
+    check(37, "... every point on it: V + R I = V_source (worst)", float(np.max(np.abs(np.asarray(Rs["V"]) + Rl *
+          np.asarray(Rs["I"])[:, 0] - np.asarray(Rs["Vs"])))), 0., 1e-6, "abs", "(to the voltage the current's floor resolves)")
+    # snapback: the NPN with its base shorted to the emitter (the BV_CES template) driven by a collector current
+    t = M._bv_bjt("ces"); M.setup_device(t, models=t["models"]); M.api_solve()
+    C = [k for k, c in enumerate(t["cons"]) if c.label == "Collector"]
+    Rv = M.run_sweep(t["cons"], C, 0., 40., 41, None, None, max_fail=2)
+    cvv = np.asarray(Rv["conv"], bool); BV = float(np.max(np.asarray(Rv["V"])[cvv]))
+    M.setup_device(t, models=t["models"]); M.api_solve()
+    I0, I1, N = 1e-12, 3e-5, 43
+    Ru = M.run_sweep_circuit(t["cons"], C, "I", I0, I1, N, vmax=60.)
+    Vu = np.asarray(Ru["V"]); Iu = np.asarray(Ru["I"])[:, C[0]]
+    sb = M.snapback_points(Vu, Iu)
+    ok = len(Vu) and np.all(Ru["conv"]) and abs(Iu[-1]) >= 0.99 * I1
+    check(37, f"a collector current from {I0:g} to {I1:g} A per cell: every point converged, the end reached",
+          float(ok), 1., 0., "abs", f"({len(Vu)} points)")
+    check(37, f"snapback: the trigger voltage against the voltage sweep's breakdown ({BV:.3g} V, its last converged point)",
+          sb["Vt1"] if sb else float("nan"), BV, 0.05, "rel", f"(I_t1 {sb['It1']:.3g} A)" if sb else "(no snapback found)")
+    check(37, "... the holding voltage: below the trigger, above BV_CEO (the open-base template's ~21 V)",
+          sb["Vh"] if sb else float("nan"), 21., 0.97 * (sb["Vt1"] if sb else 0.), "range",
+          f"(I_h {sb['Ih']:.3g} A)" if sb else "")
+    # the same curve back down: no hysteresis (one branch, no jumps between branches)
+    Rd = M.run_sweep_circuit(t["cons"], C, "I", I1, I0, N, vmax=60.)
+    Vd = np.asarray(Rd["V"]); Id = np.asarray(Rd["I"])[:, C[0]]
+    ou = np.argsort(np.log(np.abs(Iu))); lu = np.log(np.abs(Iu))[ou]; vu = Vu[ou]
+    sel = (np.abs(Id) >= np.abs(Iu).min()) & (np.abs(Id) <= np.abs(Iu).max())
+    dev = float(np.max(np.abs(np.interp(np.log(np.abs(Id[sel])), lu, vu) - Vd[sel])) / max(abs(sb["Vt1"]) if sb else 1., 1.))
+    check(37, "... traced back down from the top: the same curve (worst difference relative to V_t1)", dev, 0., 2e-3, "range")
+    # arc length: the same S-curve, followed from 0 V along the curve itself (voltage steps where it is flat,
+    # load lines perpendicular to it where it is steep)
+    M.setup_device(t, models=t["models"]); M.api_solve()
+    Ra = M.run_sweep_arclength(t["cons"], C, 0., 40., I1, 40)
+    Va = np.asarray(Ra["V"]); Ia = np.asarray(Ra["I"])[:, C[0]]; Fa = np.abs(np.asarray(Ra["F"])[:, C[0]])
+    sa = M.snapback_points(Va, Ia, floor=Fa)
+    # the current sweep's points from 1e-12 A to 1e-5 A (through the snapback; above it the curve turns steep and
+    # its 43 log steps are too coarse to interpolate) against the denser arc-length curve, interpolated in log I
+    ga = (np.abs(Ia) > 100. * Fa); oa = np.argsort(np.log(np.abs(Ia[ga])))
+    la, va = np.log(np.abs(Ia[ga]))[oa], Va[ga][oa]
+    sel = (np.abs(Iu) >= I0) & (np.abs(Iu) <= 1e-5)
+    dev = float(np.max(np.abs(np.interp(np.log(np.abs(Iu[sel])), la, va) - Vu[sel]))) / max(abs(sb["Vt1"]) if sb else 1., 1.)
+    check(37, f"arc length from 0 V: the same S-curve as the current sweep, {I0:g} to 1e-5 A (worst difference "
+          "relative to V_t1)", dev, 0., 2e-3, "range", f"({len(Va)} points; ended: {Ra['why']})")
+    check(37, "... its trigger and holding voltages against the current sweep's (worst, relative)",
+          max(abs(sa["Vt1"] / sb["Vt1"] - 1), abs(sa["Vh"] / sb["Vh"] - 1)) if (sa and sb) else float("nan"), 0., 5e-3,
+          "range", f"(V_t1 {sa['Vt1']:.4g} V, V_h {sa['Vh']:.4g} V)" if sa else "(no snapback found)")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -2657,7 +2835,8 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             21: s21_sic_channel, 22: s22_incomplete_ionisation, 23: s23_doping_profiles,
             24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient,
             27: s27_newton, 28: s28_bjt_design, 29: s29_circuits, 30: s30_switching, 31: s31_netlist_cycles,
-            32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents}
+            32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
+            36: s36_trap_dynamics, 37: s37_current_drive}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2667,7 +2846,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

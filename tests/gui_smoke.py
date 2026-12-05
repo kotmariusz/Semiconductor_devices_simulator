@@ -219,6 +219,30 @@ try:
         assert "BV" in txt or "breakdown" in txt.lower(), txt
     step("band-to-band tunnelling: the 5.1 V Zener template's sweep and its breakdown", zener)
 
+    def snapback():                      # current drive: the BV_CES transistor snaps back; arc length; a load line
+        app._load("Snapback: NPN, base shorted to emitter (current drive)"); pump(0.5)
+        assert app.iv_drive.get() == "current" and app.m_ii.get(), app.iv_drive.get()
+        app._sweep(); wait()
+        txt = app.res_par.get("1.0", "end")
+        assert "Snapback: trigger" in txt and "holding" in txt, txt
+        assert (app.ivd.get("drive") or "") == "current", app.ivd.get("drive")
+        app.iv_drive.set("arc length"); app.ivN.set(12); app.iv_I1.set(1e-9); app._sweep(); wait()
+        assert len(app.ivd["R"]["V"]) >= 10 and app.ivd.get("drive") == "arc length", len(app.ivd["R"]["V"])
+        app._load("PN Diode"); pump(0.4)
+        app.iv_drive.set("load line"); app.iv_R.set(1e9); app.ivS.set(0.); app.ivE.set(1.); app.ivN.set(5)
+        app._sweep(); wait()
+        assert "Load line" in app.res_par.get("1.0", "end"), app.res_par.get("1.0", "end")
+        app.iv_drive.set("voltage")
+    step("current drive: the snapback template (trigger, holding), arc length, a load line", snapback)
+
+    def trapdyn():                       # the trap-dynamics switch reaches the core's model bits and the device file
+        app._load("Defects: leaky p-n junction (particle, void, dislocation)"); pump(0.4)
+        assert not app.m_trd.get()
+        app.m_trd.set(True); assert app._models() & M.M_TRD
+        d = app._device_json(); assert d["solver"].get("trapdyn") is True, d["solver"]
+        app.m_trd.set(False)
+    step("trap dynamics: the Solver page switch, the model bit and the device file", trapdyn)
+
     def panels():
         redraw = {"td": app._ddev, "ts": app._upd_slice, "tb": app._upd_band_plot, "tc": app._upd_curr_plot,
                   "tf": app._upd_fi_plot, "ti": app._replot_iv, "tt": app._plot_tr}
