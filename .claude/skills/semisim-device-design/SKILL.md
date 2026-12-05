@@ -1,6 +1,6 @@
 ---
 name: semisim-device-design
-description: Design, simulate, check and debug semiconductor devices with SemiSim 3D (the kotmariusz/Semiconductor_devices_simulator repo, semiagent.py). Use when asked to create a device or template (diode, MOSFET, BJT, power device, Schottky, MOS capacitor...), check a device's physics before a run, run devices without the GUI, judge results against theory and real devices, find out why a device does not converge, build comparison grids, or simulate in time (reverse recovery, switching, a rectifier against frequency, sinusoidal or pulsed voltages).
+description: Design, simulate, check and debug semiconductor devices with SemiSim 3D (the kotmariusz/Semiconductor_devices_simulator repo, semiagent.py). Use when asked to create a device or template (diode, Zener, MOSFET, BJT, power device, Schottky, MOS capacitor, solar cell, photodiode...), check a device's physics before a run, run devices without the GUI, judge results against theory and real devices, find out why a device does not converge, build comparison grids, tune parameters for a target or fit them to measured data, or simulate in time (reverse recovery, switching, gate charge, a rectifier against frequency, a circuit netlist, a light pulse).
 ---
 
 # SemiSim 3D device engineering
@@ -31,9 +31,10 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
    what the user wants to learn (an I-V curve, breakdown, a comparison, a trend). Ask only
    when a wrong guess is expensive; otherwise state your reading and proceed.
 2. **Start from the closest thing that already works.**
-   - `python3 semiagent.py templates --search "<words>"` - 65 tested templates (diodes,
-     BJTs, MOSFETs, FinFET/GAA, CMOS, JFET, HEMTs, VDMOS/LDMOS/trench/superjunction/IGBT,
-     SiC/GaN power, solar, LEDs, photodiodes, defects); `show "<name>"` explains one.
+   - `python3 semiagent.py templates --search "<words>"` - 85 tested templates (diodes,
+     a Zener, BJTs, MOSFETs, FinFET/GAA, CMOS, JFET, HEMTs, VDMOS/LDMOS/trench/superjunction/IGBT,
+     SiC/GaN power, solar cells and photodiodes under light, LEDs, defects, circuits);
+     `show "<name>"` explains one.
    - `python3 semiagent.py families` - parametric generators: `pn`, `pin`, `schottky`,
      `moscap`, `nmos`, `pmos`, `npn`, `pnp`, `resistor`; `families <name>` lists parameters.
    - Family when the device is textbook-simple and you need its numbers to be yours;
@@ -46,7 +47,8 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
      gate then loses control - `check` reports L/λ)
    - `derive "RW: Si MOSFET 55V (IRLZ44N)" --set "regs[n epi (55V)].doping=5e15" --sweep "tgt=Drain,Vs=0,Ve=80,N=81" --set solver.avalanche=true -o blocking.json`
    - Paths: `regs[i|label].field`, `cons[label].V|metal|stack|tox`, `implants[i].peak`,
-     `sweep.tgt|Vs|Ve|N|cap|flt|out`, `solver.T|avalanche|qc|lombardi|tunnel|tau0|...`,
+     `sweep.tgt|Vs|Ve|N|cap|flt|out`, `solver.T|avalanche|btbt|qc|lombardi|tunnel|tau0|...`,
+     `light.on|spectrum|suns|wl|P|face|R|shade`,
      `Nx|Ny|Nz|Lx...`, `regs[*].mat=4H-SiC` (all semiconductor regions). `--bias "Gate=1,Drain=0.05"`,
      `--scale-mesh 1.5`, `--material Si=4H-SiC`. Format details: [references/device-format.md](references/device-format.md).
 4. **Check the physics before running:** `python3 semiagent.py check dev.json`. It gives
@@ -95,6 +97,7 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
 | Switch | Use it for | Leave it off when |
 |---|---|---|
 | `avalanche` (impact ionisation) | any breakdown question, blocking sweeps near BV | normal operation far below BV (slower, needless) |
+| `btbt` (band-to-band tunnelling) | Zener diodes (with `avalanche`: a 5 V Zener has both), heavily doped junctions above ~0.7 MV/cm, GIDL, tunnel FETs; `check` says when it matters | fields below ~0.5 MV/cm (no effect) |
 | `qc` (MLDA quantum confinement) | EOT < ~3 nm or body ≥ 5e17: V_th, C_inv | thick oxides, power devices |
 | `lombardi` (surface mobility) | every MOSFET channel (Si, 4H-SiC channel model) | no gate |
 | `tunnel` (gate tunnelling) | EOT < ~2 nm, Fowler-Nordheim studies | thick oxides (zero leakage is fine) |
@@ -106,10 +109,35 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
 The program models: drift-diffusion, Boltzmann statistics, SRH/Auger/radiative, band-gap
 narrowing, Masetti/Caughey-Thomas mobility with velocity saturation, MLDA, Lombardi,
 gate and metal-contact tunnelling, impact ionisation (local), incomplete ionisation (SiC),
-traps/defects, doping profiles, GaN polarisation sheets, transients (one driven terminal:
-source + series R, L, a load capacitor with its resistor, stabilized cycles; or a circuit
-netlist with up to four device nodes: R, L, C, sources, diodes, switches, a DC motor). Not modelled: small-signal AC, band-to-band tunnelling (no Zener/GIDL), optical generation (cells and photodiodes are dark),
-self-heating, Fermi-Dirac statistics, ballistic transport, field plates.
+traps/defects, doping profiles, GaN polarisation sheets, band-to-band tunnelling (local Hurkx,
+generation only), light (Beer-Lambert, AM1.5G or one wavelength; Si, GaAs, Ge absorb),
+transients (one driven terminal: source + series R, L, a load capacitor with its resistor,
+stabilized cycles; or a circuit netlist with up to four device nodes: R, L, C, sources,
+diodes, switches, a DC motor; a light pulse). Not modelled: small-signal AC, self-heating,
+Fermi-Dirac statistics, ballistic transport, field plates, light trapping and reflections
+inside the device, forward (Esaki) tunnel currents.
+
+## Light: solar cells and photodiodes
+
+A device file's `light` block (GUI: Solver page → Light) lights it through one face:
+`derive dev.json --set light.on=true --set light.spectrum=mono --set light.wl=850 --set
+light.P=10` (W/m²; AM1.5G: `light.suns=1`); `light.face=y-` is the top, `light.R` the front
+reflectance, `light.shade=false` makes contacts on that face transparent (a 1-D slice's full
+contact would otherwise block everything - `check` warns). `check` says what share of the
+photons the semiconductor absorbs and the photocurrent that allows; `run` + `assess` give
+J_sc, V_oc, FF and the efficiency (per lit-face area) against Green's fill factor and the
+share of pairs collected, or a photodiode's responsivity and EQE. A photodiode's speed:
+`transient pd.json --terminal Anode --shape dc --high -5 --circuit V --t-end 3e-9
+--light-pulse "1e-10, 1e-11, 1e-9, 1e-11"` (rise, fall, collected charge).
+
+## Tune and calibrate
+
+`tune dev.json --vary "regs[0].doping=8e14:4e15:log" --target "BV=200" [--budget 12]` finds
+parameters for targets (`=`, `>=`, `<=`; several `--vary`; `--minimize`/`--maximize` any
+number in params.json, e.g. `eta`); every run keeps its folder, `tune.csv` lists them.
+`calibrate dev.json --data iv.csv --fit "solver.tau0=1e-8:1e-4:log" [--terminal Anode]`
+fits parameters to a measured I-V (two columns V, I) with standard errors; it refuses data
+that cannot decide them. Both use the full simulation: budget a few runs per parameter.
 
 ## Time domain (switching, reverse recovery, sinusoids, pulses)
 
@@ -135,9 +163,13 @@ with its load: `transient dev.json --netlist circuit.cir [--t-end 8e-6 | --perio
 (`is= n= cj= tt=`), `S` (`ctrl=wave ron= roff=`: closed at 1), `E`/`F`, `M` (DC motor `r= l=
 e=`, or `k= j= b= tl= w0=` with its speed), and `device Anode=sw Cathode=dc`. params.json
 gains the energy of every element (`E_name`), the balance `Ebal` (~0), with a periodic source
-`P_name` and `Imean_L`/`ripple_L`, and `Erec`. Templates `Circuit: double-pulse test, PiN as
-the DUT`, `Circuit: PWM motor drive, PiN freewheeling`. Limits: the coupled Newton must fit
-(1-D, 2-D), at most four device nodes, no `--stabilize`. Ideal switches with fast ramps and a
+`P_name` and `Imean_L`/`ripple_L`, and `Erec`; a gate-driven MOSFET/IGBT gets its switching
+numbers (t_d(on), t_r, E_on, t_d(off), t_f, E_off) and, with a current source into the gate,
+the gate charge (Q_g, Q_gs, Q_gd, the plateau). Templates `Circuit: double-pulse test, PiN as
+the DUT`, `Circuit: PWM motor drive, PiN freewheeling`, `Circuit: switching times / gate
+charge / double-pulse test, Si power MOSFET` (the 2-D MOSFET double pulse takes tens of
+minutes). Limits: the coupled Newton must fit
+(1-D, 2-D), at most four device nodes; `--stabilize` with a periodic source. Ideal switches with fast ramps and a
 loop inductance give large overshoots - give them ramps (the switch's di/dt) or a snubber.
 For the steady periodic response (after a capacitor has charged, stored charge has built up)
 add `--stabilize`: it runs until a cycle repeats the one before (`--cycle-tol`, 1e-3, not

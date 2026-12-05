@@ -171,8 +171,8 @@ View → `WSL: turn maximise into fill screen` switches this off.
 * `Solver`: temperature, physical models (band-gap narrowing, τ(N), velocity
   saturation, quantum confinement, Lombardi surface mobility, gate
   tunnelling, metal-contact thermionic emission and barrier tunnelling,
-  impact ionisation, incomplete ionisation of 4H-SiC dopants), the
-  background SRH lifetime, the 4H-SiC c-axis
+  impact ionisation, band-to-band tunnelling, incomplete ionisation of 4H-SiC
+  dopants), the light (see Light), the background SRH lifetime, the 4H-SiC c-axis
   (mobility anisotropy; y = the wafer normal), iteration limits,
   tolerances and CPU threads. Each template sets the model switches it was
   designed with.
@@ -471,6 +471,53 @@ held back only by the series resistance and the space charge of the
 avalanche carriers; the solver may converge again on that high-current
 branch (a jump in the curve). With impact ionisation on, a sweep ends after
 two failed points in a row. Checked in validate.py section 17.
+
+**Band-to-band tunnelling (Zener breakdown).** Solver page → `Band-to-band
+tunnelling`. In a field above ~0.7 MV/cm (silicon) an electron tunnels from
+the valence band straight into the conduction band: Zener breakdown of
+heavily doped junctions, the gate-induced drain leakage (GIDL) of MOSFETs,
+the on-current of tunnel FETs. Local model of Hurkx, Klaassen and Knuvers
+(1992): G = A (F/1 V/cm)^P exp(−B/F) D with the field F at the node; silicon
+A = 4e14 cm⁻³s⁻¹, B = 1.9e7 V/cm × (E_g(T)/E_g(300 K))^1.5, P = 2.5; the other
+semiconductors scale B with their gap as E_g^1.5 (an estimate) and use P = 2
+for a direct gap. D is the occupation of the path's two ends: the electron
+leaves the valence band at x − l/2 and arrives in the conduction band at
+x + l/2 (l = E_g/qF along the field) at the energy of the node's mid-gap, each
+band filled to its own quasi-Fermi level at that end. With flat quasi-Fermi
+levels this is Hurkx's (n_i² − np)/((n+n_i)(p+n_i)) - nothing in equilibrium,
+generation only where the mid-gap lies between the two quasi-Fermi levels.
+At a large reverse current the drifting carriers raise np far above n_i² at
+the node, where Hurkx's factor would turn into a recombination and stop the
+current near q n_i v_sat (~0.03 A/cm²); at the path's ends the bands are still
+empty and full, and D stays at 1. Generation only (negative D, an Esaki
+diode's forward tunnel current, is cut to zero); it shares the generation
+map with avalanche. The gap shrinks with temperature, so a Zener voltage
+falls as the device warms while an avalanche voltage rises: the template `RW:
+Si Zener 5.1V (1N4733A)` (p+ 1e20 / n 1.6e18, 0.25 mm², both models on)
+gives 5.12 V at 49 mA, +0.022 %/K, Z_ZT 4.7 Ω and Z_ZK 370 Ω against the data
+sheet's 5.1 V ± 5 %, −0.01…+0.04 %/K, ≤ 7 Ω and ≤ 550 Ω - a 5 V Zener is where
+the two temperature coefficients nearly cancel. Checked in validate.py
+section 33.
+
+**Light.** Solver page → `Light`: AM1.5G (ASTM G173-03 global tilt, 1000 W/m²
+per sun) or monochromatic light (wavelength, W/m²) entering through one face
+of the domain (`y-` = the top), with a front reflectance; contacts on that
+face shade what lies under them (switch it off for a transparent electrode).
+Every photon the semiconductor absorbs (Beer-Lambert along the light, no
+reflections inside, no interference or light trapping) makes one
+electron-hole pair; insulators are transparent, a metal inclusion is
+opaque. Absorption of Si (Green 2008), GaAs (Aspnes et al. 1986; Papatryfonos
+et al. 2021 at the band edge) and Ge (Nunley et al. 2016), via the
+refractiveindex.info database; other materials stay dark. On the box mesh
+the photons absorbed in each node's control volume are counted exactly. A
+sweep under light gives the photocurrent and, for a solar cell, J_sc (per
+area of the lit face, the shaded part included), V_oc, the maximum power
+point, the fill factor and the efficiency (I-V tab); `Light pulse` on the
+Transient page switches the light during a run (a photodiode's response:
+the photocurrent's rise and fall times and the share of the pairs made that
+the contacts collected); the 3D Slicer shows `log10 G light`. The
+solar-cell and photodiode templates have it on. Checked in validate.py
+section 34.
 
 **Gain and f_T (BJT panel).** Every sweep point stores the electron and hole
 charge in the device. For a Gummel sweep - the base swept, the collector
@@ -981,8 +1028,39 @@ formulas (3 %), the mechanical model's steady speed (k·i = b·ω + T_load,
 1e-3), the double pulse's di/dt = V/L.
 
 Limits: at most four device nodes (not counting held ones); the coupled
-Newton must fit the mesh (quasi-1-D and 2-D devices); no stabilized cycles
-for netlists yet; one simulated device per circuit.
+Newton must fit the mesh (quasi-1-D and 2-D devices); one simulated device
+per circuit. Stabilized cycles work with a netlist that has a periodic source
+or switch: the cycles are compared end to end and the circuit's slow states
+(inductor currents, capacitor voltages, a motor's speed) extrapolated - the
+motor drive settles in 11 cycles instead of 76 (validation section 31).
+
+## Switching and gate charge
+
+A MOSFET or IGBT with its gate on a circuit node (a driver through R_G, or a
+current source) and its drain on the power circuit is a two-port device in a
+circuit netlist; the device line's terminal names (Gate…, Drain…/Collector…,
+Source…/Emitter…) tell the program the roles, and the transient gains:
+
+- **switching numbers** for every turn-off and turn-on of the gate drive:
+  t_d(off), t_f, E_off (∫V_DS·I_D from 10 % of the V_DS swing to 2 % of the
+  current), the V_DS peak, dv/dt; t_d(on), t_r, E_on (from 10 % of the current
+  to 2 % of the V_DS swing), the current peak (diode recovery), di/dt. The
+  Transient tab draws V_DS and V_GS with the E_on/E_off windows shaded.
+- **the gate-charge curve** when a current source feeds the gate (JESD24-2
+  style): V_GS against Q_G = ∫I_G dt, Q_gs, Q_gd, the Miller plateau V_pl
+  (V_GS as V_DS passes half its swing) and Q_g.
+
+| Template | Result |
+|---|---|
+| `Circuit: switching times, Si power MOSFET` - the IRLZ44N datasheet's resistive-load test (28 V, 25 A, R_G 3.4 Ω, 0/5 V), ~4 min | t_d(on) 1.8 ns, t_r 0.75 ns, t_d(off) 2.2 ns, t_f 1.4 ns (datasheet 11 / 84 / 26 / 15 ns: the cell's gate-drain overlap is smaller than the real die's) |
+| `Circuit: gate charge, Si power MOSFET` - 1 mA into the gate, 20 A clamped at 28 V, ~2 min | plateau 3.1 V, Q_gs 2.2 nC, Q_gd 0.9 nC (datasheet: Q_gs 8.6 nC, Q_gd 25 nC max) |
+| `Circuit: double-pulse test, Si power MOSFET` - 20 A at 28 V, 5 nH stray, compact freewheeling diode | E_off, E_on with the diode's recovery; hard switching in 2-D is slow: tens of minutes |
+
+Validation (section 30, a small NMOS so that it is fast): the gate charge
+below the threshold equals the DC states' charge difference (exact), the
+Miller plateau sits at the DC characteristics' V_GS for the load current
+(1 %; 2.6 % in a double pulse through 2 MΩ), the gate port's current equals
+R_G's, and the energy balances (1e-9).
 
 ## Agent toolkit: design, check, run and judge devices without the window
 
@@ -1025,6 +1103,13 @@ the cell with the highest BV.
 - **Diagnose** (`diagnose`): tries one remedy at a time (smaller steps, gates
   first, one model off, looser tolerance, finer mesh, shorter lifetime) and
   reports the first that converges.
+- **Tune** (`tune`): searches device parameters for targets - `--vary
+  "regs[0].doping=8e14:4e15:log" --target "BV=200"` finds a 300 V PiN's drift
+  doping for 200 V in 6 runs (a root search; golden section or Nelder-Mead on
+  a penalty objective with several parameters, `>=`/`<=` targets, `--minimize`).
+- **Calibrate** (`calibrate`): fits parameters to a measured I-V (two columns,
+  V and I) by Levenberg-Marquardt on log|I|, with standard errors - a diode's
+  lifetime comes back from its own I-V to 4e-5.
 - **Transient** (`transient`): a device's Transient settings, or a source given
   on the command line (`--shape sine --freq 1e6 --R 10 --tau 1e-7`), run in
   time into a results file, CSV, plot and its numbers; `assess` compares Q_rr
@@ -1125,14 +1210,14 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | VDMOS, LDMOS | Power MOSFETs | V_GS 10 / 5 V, V_DS 5 / 15 V | Drain output curve |
 | IGBT | Planar field-stop IGBT (600 V class) | V_GE 15, V_CE 2 V | Collector 0…5 V |
 | GaAs HBT | Vertical AlGaAs/GaAs HBT | V_BE 1.35, V_CE 2 V | Collector output curve |
-| Si Solar, 4H-SiC PiN | Dark I-V, kV blocking | 0 V | Forward / reverse |
+| Si Solar, 4H-SiC PiN | 3 µm Si cell under AM1.5G (J_sc 17.8 mA/cm², V_oc 0.51 V, FF 81 %, η 7.3 %); kV blocking | 0 V | Forward / reverse |
 | SiC JBS Diode | 4H-SiC JBS: Ti Schottky segments (1.1 eV) between ohmic p⁺ stripes | 0 V | −1200…+2 V |
 | GaN HEMT | AlGaN/GaN polarisation 2DEG, Schottky gate | V_D 5 V | Drain 0…10 V |
 | n-JFET | 0.8 µm channel between tied p⁺ gates | V_GS −0.5, V_DS 3 V | Drain 0…5 V |
 | SiC / Si Trench MOS | Trench MOSFETs | on-state | Drain output curve |
-| RW: 1N4148, 1N5819 (Mo barrier, φB 0.68 eV), 1N4733A, C4D | Rectifiers, Schottky, Zener, SiC JBS | 0 V | Reverse to rating … forward |
-| RW: BPW34, Ge 1550 nm photodiodes | PIN photodiodes, dark | reverse bias | Anode sweep |
-| RW: AlGaAs IR LED, PERC cell | DH emitter, thin-wafer PERC cell (dark) | 0 V | Forward positive |
+| RW: 1N4148, 1N5819 (Mo barrier, φB 0.68 eV), 1N4733A, C4D | Rectifiers, Schottky, Zener (tunnelling + avalanche: 5.12 V at 49 mA, +0.022 %/K), SiC JBS | 0 V | Reverse to rating … forward |
+| RW: BPW34, Ge 1550 nm photodiodes | PIN photodiodes under 1 mW/cm² at 850 / 1550 nm (0.55 / 0.83 A/W) | reverse bias | Anode sweep |
+| RW: AlGaAs IR LED, PERC cell | DH emitter, thin-wafer PERC cell under AM1.5G (32.3 mA/cm², 0.60 V, 83 %, 15.9 %) | 0 V | Forward positive |
 | RW: BC547 | Small-signal NPN | V_BE 0.7, V_CE 3 V | Base |
 | **RW: PNP / NPN power BJT 250 V (MJ21193 / MJ21194)** | Audio power transistors with a comb emitter: a 3-D section (0.28 × 0.20 mm) of interleaved emitter and base-contact fingers on bus bars, 7 µm base, 30 µm collector drift (5e14); the section plane opens as a top view of the two combs | V_BE ∓0.75, V_CE ∓5 V (PNP negative) | Base ∓0.45…−0.85 / +0.80 V: hFE 44 (PNP) / 56 (NPN), falling at high current as the collector goes into quasi-saturation (PNP 17 at ~17 A, NPN 46 at ~33 A for a 5 × 5 mm die, ×450 the section). Heavy: ~30 s per point |
 | **RW: Lateral PNP LDO 1 A (LM2940)** | One round-emitter cell (simulated as a quarter, triangular mesh) of the lateral PNP pass transistor of a bipolar LDO: 12.7 µm p emitter, 5 µm lateral base in 3e15 n-epi, p collector ring, n⁺ buried layer, base contact through an n⁺ sinker | V_EB 0.85, V_EC 2 V, substrate −5 V: 2.8 mA per emitter at β 25 | Collector: V_EC 2 → 0.05 V (dropout). Below ~0.2 V the transistor saturates: I_C −60 % at 0.05 V, base current ×4, substrate current ×10 |
@@ -1238,6 +1323,15 @@ In short:
   (the field along each current), updated every Gummel iteration as an
   explicit source of both continuity equations and of the floating-region
   balance; Chynoweth α with the optical-phonon temperature factor.
+* **Band-to-band tunnelling** adds to the same generation: the field factor
+  at the node, the quasi-Fermi levels of the path's two ends interpolated
+  (tri-linearly, semiconductor nodes only) at x ∓ (E_g/2F) u on the box mesh,
+  from the local gradients on a prism mesh.
+* **Light.** `api3_set_gopt` takes the generation at full light per node
+  (computed in `semioptics.py`) and returns the pairs made per second;
+  `api3_set_light` scales it (a transient's light pulse). It is a fixed
+  source in the same generation array, left out of the avalanche
+  convergence test.
 * **Stored charge.** `api3_carrier_sums` returns Σn dV and Σp dV; every sweep
   point records them (the quasi-static f_T).
 * **Transient.** The time derivatives of the carrier densities by BDF1/BDF2
@@ -1278,6 +1372,20 @@ In short:
   per-valley DOS cut at interfaces, Lombardi surface mobility, Tsu-Esaki/WKB
   gate tunnelling, cooperative stop, Kirchhoff-exact terminal currents with
   a round-off resolution floor.
+* **Terminal currents by weight functions** (steady states): for a weight
+  w that is 1 on a contact's nodes and 0 on every other contact's, the
+  contact's current is Σ over the edges of J_ab (w_a − w_b) (minus the gate
+  tunnelling injected at interface nodes, weighted by w) - exact for a state
+  that conserves the total current at every node. The w used solves
+  ∇·(σ∇w) = 0 with σ ∝ n + p, so it is flat in the quasi-neutral contact
+  regions, where the edge fluxes are small differences of huge drift and
+  diffusion terms, and falls across depleted regions, where few carriers
+  carry the current accurately (one PCG solve per carrier contact, the
+  Poisson multigrid). A terminal takes this current where it agrees with the
+  contact-face flux within that one's floor, and keeps the contact flux
+  (its floor raised to the disagreement) where it does not - under strong
+  generation (light) the solver's residuals at interior nodes outweigh the
+  contact region's round-off. `SEMISIM_WCUR=0` switches it off.
 
 ## Limitations
 
@@ -1290,11 +1398,18 @@ In short:
   small cells with long lifetimes, shorten the background lifetime (Solver
   page, τ0) - it raises the leakage, not the breakdown voltage. No
   coefficients for Ge, InP and the alloys. Off by default (Solver page).
-* **No band-to-band tunnelling.** Zener breakdown and GIDL are absent. It
-  also adds to avalanche breakdown above ~5e16 cm⁻³, and the silicon
-  ionisation coefficients are fitted for 1.75–6e5 V/cm: an abrupt Si junction
-  at 1e17 cm⁻³ breaks down at 14 V here against about 11 V in the classical
-  curves (Sze & Gibbons); at 1e16 cm⁻³ the 52 V agree with the literature.
+* **The silicon ionisation coefficients** are fitted for 1.75–6e5 V/cm: an
+  abrupt Si junction at 1e17 cm⁻³ breaks down at 14 V here against about 11 V
+  in the classical curves (Sze & Gibbons); at 1e16 cm⁻³ the 52 V agree with
+  the literature.
+* **Band-to-band tunnelling is local** (the generation sits at each node's
+  field, not spread along the path) and generation only (no forward tunnel
+  current: an Esaki diode has no peak and valley), without phonon- or
+  trap-assisted tunnelling; silicon's parameters are measured, the other
+  materials' scaled from them. With avalanche on, the local ionisation model
+  (no dead space) multiplies too much in junctions thinner than ~50 nm, so a
+  2-3 V Zener's temperature coefficient comes out near −0.03 %/K where real
+  ones show −0.05 to −0.08 %/K.
 * **Currents near avalanche** are converged to their resolution floor; when
   the multiplied current is below ~1e-16 A per cell it can still move by a
   few per cent between solves (the floor in the results says by how much).
@@ -1314,7 +1429,11 @@ In short:
   modern 9.65e9: saturation currents are ~23 % higher.
 * **f_T is quasi-static** (charge control, no AC analysis): no
   non-quasi-static phase delay, no parasitics outside the simulated cell.
-* **No optical generation.** Solar cells and photodiodes are simulated dark.
+* **Light is Beer-Lambert along one axis:** no reflections inside the device,
+  no interference or light trapping (texture, back reflector), no
+  free-carrier absorption, one pair per photon; absorption data for Si, GaAs
+  and Ge only (other materials stay dark); AM1.5G's photons beyond 2000 nm are
+  left out.
 * **Quantum confinement is MLDA only** (no subband energies); heterostructure
   2DEGs stay classical. MLDA ends abruptly where a face gate ends, which makes
   subthreshold currents of short MOSFETs mesh-sensitive (refine uniformly to
@@ -1336,9 +1455,10 @@ In short:
   electron parameters with Coulomb scattering (see below).
 * **Not modelled:** self-heating, field plates, small-signal AC. Transients
   are isothermal; a circuit netlist holds one simulated device on at most
-  four circuit nodes and has no stabilized cycles yet; a large 3-D mesh or a prism mesh runs on the
-  Gummel loop (minutes to hours). Capacitances are quasi-static (low frequency): no
-  high-frequency MOS C-V and no switching gate charge; with a channel on, the split of its charge between
+  four circuit nodes; a large 3-D mesh or a prism mesh runs on the
+  Gummel loop (minutes to hours); hard switching of a 2-D device takes tens of minutes. Capacitances
+  are quasi-static (low frequency): no high-frequency MOS C-V (the gate charge of a switching event:
+  a netlist with a current into the gate); with a channel on, the split of its charge between
   source and drain is approximate.
 * **SiC MOSFET channels.** The surface model (the Lombardi switch: surface
   phonons, roughness and Coulomb scattering on the interface charge) is
@@ -1365,11 +1485,15 @@ In short:
   runs through the whole device. It resolves what the indicator sees
   (space charge, band bending, quasi-Fermi curvature); quantities that hinge
   on something else are not improved.
-* **Low-current accuracy.** Currents are taken at the contacts, where they
-  are a small difference of large drift and diffusion terms: below about
-  1e-2 A/cm² they are good to 1e-4…1e-3 (they change by that much with the
-  bias path or the number of threads), near the resolution floor to about
-  0.1–1 %, and below it they are noise (the GUI marks them).
+* **Low-current accuracy.** Since 0.2.9 steady-state currents come from
+  weight functions (How the core works): a forward diode's current at
+  4e-4 A/cm² is the same to 2e-7 whatever bias path led there (the flux
+  through the contact faces, used before, varied by 3e-5), and a reverse
+  leakage of 1e-19 A per cell carries a floor of 2e-6 of it (before: a
+  quarter). Under strong light the contact flux is kept where the two
+  disagree; transients use the contact fluxes plus the displacement
+  current. Currents near the resolution floor are good to about 0.1–1 %,
+  and below it they are noise (the GUI marks them).
 * **Limits.** At most 32 contacts and 16 different materials (gate-stack and
   defect materials count); more gives an error.
 * **Speed.** With the coupled Newton method (`auto`) the 2-D templates

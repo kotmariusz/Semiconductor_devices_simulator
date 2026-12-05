@@ -182,6 +182,12 @@ typedef struct {
        the optical-phonon energy hw (eV; 0: g = 1).  ii_on = 0: no data.    */
     int    ii_on;
     double ii_a[2][2], ii_b[2][2], ii_E0[2], ii_m[2], ii_hw, ii_g;
+    /* band-to-band tunnelling, the local Hurkx model (models bit 10):
+         G = A (F / 1 V/cm)^P exp(-B/F) D   (cm^-3 s^-1, F in V/cm),
+       D = f_v(x1) - f_c(x2), the occupations at the two ends of the
+       tunnelling path (length l = Eg/qF along the field) - see btbt_D.
+       bt_A = 0: none (an insulator)                                      */
+    double bt_A, bt_B, bt_P;
     /* Derived at solve time relative to the reference material:
          n = exp(lnc + (phi - phi_n)/VT),  p = exp(lnv + (phi_p - phi)/VT)
        For the reference material lnc = lnv = ln(ni). */
@@ -253,7 +259,12 @@ typedef struct {
                                      solve tg holds the display J_tun (A/m^2) */
     double *phi,*phi_n,*phi_p,*n,*p;
     double *Jx,*Jy,*Jz,*mu_n,*mu_p,*R_tot;
-    double *gii;                  /* impact-ionisation generation of the node (1/s) */
+    double *gii;                  /* generation of the node (1/s): impact ionisation,
+                                     band-to-band tunnelling and light (gopt) */
+    double *gopt;                 /* optical generation of the node at full light (1/s) */
+    double  gopt_s;               /* the light's level now (0: dark; a transient's pulse) */
+    double  gopt_sum;             /* sum of gopt_s*gopt (what gii holds of light) */
+    int     gopt_on;              /* a profile was set */
     mu_t   *fmu[6];               /* face mobility (k,k+e_ax): [0-2] n x,y,z; [3-5] p */
 
     /* solver work space */
@@ -648,6 +659,49 @@ static void mat_init(Mat *m, int id, double T){
     }
     m->ni = m->insulator ? 0. : sqrt(m->Nc*m->Nv)*exp(-m->Eg/(2.*m->VT));
     m->ii_g = m->ii_hw>0. ? tanh(m->ii_hw/(2.*KB*300./Q))/tanh(m->ii_hw/(2.*m->VT)) : 1.;
+    /* band-to-band tunnelling: silicon A 4e14 cm^-3 s^-1, B 1.9e7 V/cm, P 2.5
+       (Hurkx, Klaassen & Knuvers 1992); the other semiconductors: B scaled
+       with the gap as Eg^1.5 (Kane's exponent) from silicon's 1.1245 eV,
+       P 2 for a direct gap (GaAs, InP, GaN, AlGaAs x 0.3, AlGaN), 2.5 for an
+       indirect one (Si, Ge, SiC) - an estimate, not a fit */
+    if(!m->insulator){
+        int direct = (id==2 || id==3 || id==5 || id==6 || id==7);
+        m->bt_A=4e14; m->bt_P = direct ? 2.0 : 2.5;
+        m->bt_B=1.9e7*pow(m->Eg/1.1245,1.5);
+    }
+}
+/* Band-to-band tunnelling: the field factor A F^P exp(-B/F) (pairs / s / m^3)
+   at the field F (V/m); 0 where it cannot matter */
+static inline double btbt_F(const Mat *m, double F){
+    if(!(m->bt_A>0.)) return 0.;
+    double Fc=F*1e-2;                                  /* V/cm */
+    if(!(Fc>1e4)) return 0.;
+    double e=m->bt_B/Fc; if(e>700.) return 0.;
+    return 1e6*m->bt_A*pow(Fc,m->bt_P)*exp(-e);
+}
+/* The occupation factor D = f_v(x1) - f_c(x2): an electron leaves the valence
+   band at x1 = x - (l/2) u and arrives in the conduction band at x2 = x + (l/2) u
+   (u the unit vector up the potential, l = Eg/F the path), at the energy of
+   the node's mid-gap.  The valence band at x1 is filled to the holes' quasi-
+   Fermi level there, the conduction band at x2 to the electrons':
+       f_v = 1/(1 + (p/ni) exp(dp)),  dp = (phi_p(x1) - phi_p(x))/VT,
+       f_c = 1/(1 + (ni/n) exp(dn)),  dn = (phi_n(x2) - phi_n(x))/VT,
+   n, p, ni at the node.  With flat quasi-Fermi levels (dp = dn = 0) this is
+   Hurkx's (ni^2 - np)/((n+ni)(p+ni)): zero in equilibrium, and only where
+   the node's mid-gap lies between the two quasi-Fermi levels (the energy
+   window of a reverse-biased junction).  In a junction carrying a large
+   reverse current the drifting carriers raise n p above ni^2 at the node -
+   Hurkx's factor would turn the generation into a recombination there - but
+   their quasi-Fermi levels drop with the potential, and at the path's ends
+   the bands are still empty / full: D stays at 1.  Negative D (forward bias:
+   the tunnel current of an Esaki diode) is cut to 0 - the generation is
+   lagged, a sink would not be.                                              */
+static inline double btbt_D(double n, double p, double ni, double dn, double dp){
+    double a=log(fmax(p,1e-300)/ni)+dp, b=log(ni/fmax(n,1e-300))+dn;
+    double fv = a>0. ? exp(-a)/(1.+exp(-a)) : 1./(1.+exp(a));
+    double fc = b>0. ? exp(-b)/(1.+exp(-b)) : 1./(1.+exp(b));
+    double D=fv-fc;
+    return D>1. ? 1. : D<0. ? 0. : D;       /* generation only: no forward (Esaki) tunnel current */
 }
 
 /* Band offsets: pick the reference (first semiconductor), then give every
@@ -876,13 +930,13 @@ static double bgn_half(const Mat *m, double N){       /* dEg/(2 VT) */
 /* ----------------------------------------------------------- allocation */
 #define NODE_D(d) { &d->Nd,&d->Na,&d->Nf,&d->eps,&d->bgn,&d->qcn,&d->qcp,&d->qd,&d->tk,&d->tg, \
     &d->phi,&d->phi_n,&d->phi_p,&d->n,&d->p, \
-    &d->Jx,&d->Jy,&d->Jz,&d->mu_n,&d->mu_p,&d->R_tot,&d->gii, \
+    &d->Jx,&d->Jy,&d->Jz,&d->mu_n,&d->mu_p,&d->R_tot,&d->gii,&d->gopt, \
     &d->A.c,&d->A.xm,&d->A.xp,&d->A.ym,&d->A.yp,&d->A.zm,&d->A.zp,&d->ilu, \
     &d->wk[0],&d->wk[1],&d->wk[2],&d->wk[3],&d->wk[4],&d->wk[5],&d->wk[6], \
     &d->h1[0],&d->h1[1],&d->h1[2],&d->h2[0],&d->h2[1],&d->h2[2], \
     &d->e2[0],&d->e2[1],&d->e2[2], \
     &d->sc,&d->rhs,&d->sol,&d->dsc,&d->xsave }
-#define N_NODE_D 51
+#define N_NODE_D 52
 
 static void mg_free(Dev *d);
 static int  mg_alloc(Dev *d);
@@ -2215,11 +2269,13 @@ static double dot(const Dev *d, const double *a, const double *b){
     return s;
 }
 
-/* Preconditioned CG, x in/out. Stops on the M^-1 norm of the residual. */
+/* Preconditioned CG, x in/out. Stops on the M^-1 norm of the residual.
+   pcg_keep_mg: the hierarchy of the previous call is still that matrix's. */
+static int pcg_keep_mg=0;
 static int pcg(Dev *d, const double *b, double *x, int maxit, double rtol){
     size_t N=NN(d);
     double *r=d->wk[0],*z=d->wk[1],*p=d->wk[2],*q=d->wk[3];
-    mg_setup(d);
+    if(!pcg_keep_mg) mg_setup(d);
     matvec(d,x,q);
     #pragma omp parallel for schedule(static) if(N>PAR_MIN)
     for(size_t k=0;k<N;k++) r[k]=b[k]-q[k];
@@ -2963,6 +3019,34 @@ static inline double grad_semi(const Dev *d, int i, int j, int l, int ax){
     if(b) return (d->phi[kp]-d->phi[k])/hp;
     if(a) return (d->phi[k]-d->phi[km])/hm;
     return 0.;
+}
+/* a nodal field at the point P (m) of the tensor mesh: trilinear over the
+   semiconductor nodes of the cell around it (P clamped to the domain);
+   0 when none of them is a semiconductor */
+static int fld_at(const Dev *d, const double *f, const double P[3], double *out){
+    const double *c[3]={d->xs,d->ys,d->zs}; const int n[3]={d->Nx,d->Ny,d->Nz};
+    int i0[3]; double w[3];
+    for(int a=0;a<3;a++){
+        const int N=n[a]; const double p=P[a];
+        if(N<2 || p<=c[a][0]){ i0[a]=0; w[a]=0.; continue; }
+        if(p>=c[a][N-1]){ i0[a]=N-2; w[a]=1.; continue; }
+        int lo=0, hi=N-1;
+        while(hi-lo>1){ int m=(lo+hi)/2; if(c[a][m]<=p) lo=m; else hi=m; }
+        i0[a]=lo; w[a]=(p-c[a][lo])/(c[a][lo+1]-c[a][lo]);
+    }
+    double s=0., ws=0.;
+    for(int q=0;q<8;q++){
+        const int di=q&1, dj=(q>>1)&1, dl=(q>>2)&1;
+        const int ii=i0[0]+di, jj=i0[1]+dj, ll=i0[2]+dl;
+        if(ii>=d->Nx || jj>=d->Ny || ll>=d->Nz) continue;
+        const double ww=(di?w[0]:1.-w[0])*(dj?w[1]:1.-w[1])*(dl?w[2]:1.-w[2]);
+        if(!(ww>0.)) continue;
+        const size_t k=IDX(ii,jj,ll,d->Nx,d->Ny);
+        if(d->kind[k]!=K_SEMI) continue;
+        s+=ww*f[k]; ws+=ww;
+    }
+    if(!(ws>1e-12)) return 0;
+    *out=s/ws; return 1;
 }
 static inline double fnorm2(const Dev *d, int i, int j, int l, int ax){
     double g1=grad_semi(d,i,j,l,(ax+1)%3), g2=grad_semi(d,i,j,l,(ax+2)%3);
@@ -3873,7 +3957,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
        sum of positive terms, resolved far better than a contact flux) and
        accept only when its change AND the extrapolated remainder of the
        series are below tol_ii * Gs.  The continuity solves run tighter. */
-    const int iion=(d->models&256)!=0;
+    const int iion=(d->models&(256|1024))!=0;       /* (band-to-band tunnelling is lagged the same way) */
     const double tol_ii=fmax(itol,1e-4);
     double Gs_old=-1., dG_old=0., ii_rel=1., ii_best=1e300, Erem=0.;
     double brtol0=d->bicg_rtol;
@@ -3899,6 +3983,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
             double Gs=0.;
             #pragma omp parallel for reduction(+:Gs) schedule(static) if(N>PAR_MIN)
             for(size_t k=0;k<N;k++) Gs+=d->gii[k];
+            Gs-=d->gopt_sum;                       /* (light is a fixed source) */
             if(Gs>0.){
                 if(Gs_old<0.){ iiok=0; Erem=Gs; }
                 else {
@@ -4138,7 +4223,7 @@ static int cont_path(Dev *d){
     /* With impact ionisation a failure near breakdown is physical (the
        multiplication diverges whatever the step): give up after three
        failed sub-steps in a row instead of shrinking the step to 2e-5. */
-    int max_cfail = (d->models&256) ? 3 : 1<<30;
+    int max_cfail = (d->models&(256|1024)) ? 3 : 1<<30;
     g_prog[0]=0.; g_prog[3]=0.;
     for(int guard=0;guard<5000;guard++){
         if(g_stop) break;
@@ -4179,7 +4264,7 @@ static int cont_path(Dev *d){
         clamp_qf(d); apply_bc(d,Va); rebuild_np(d);
         /* (with avalanche a failure counts against max_cfail: the Gummel
            loop at once) */
-        int ok=dc_step(d,Va,maxg,gtol,tn>=1.,cfail>0||dt*span<=0.02||(d->models&256),&its,&res);
+        int ok=dc_step(d,Va,maxg,gtol,tn>=1.,cfail>0||dt*span<=0.02||(d->models&(256|1024)),&its,&res);
         d->conv_iter=its; d->conv_res=res;
         if(d->verbose)
             fprintf(stderr,"semisim: step t=%.4f (V0=%.4f) %s its=%d res=%.2e\n",
@@ -4251,11 +4336,18 @@ static int run_continuation(Dev *d){
 }
 /* the terminal currents of the present state (end of a solve, a set state) */
 static void tr_displacement(Dev *d, double *I, double *fd);
+static int weighted_currents(Dev *d, double *Iw, double *Sw);
+/* the weighted terminal currents are on unless SEMISIM_WCUR=0 (the contact fluxes, as before 0.2.9) */
+static int wcur_enabled(void){
+    static int on=-1;
+    if(on<0){ const char *e=getenv("SEMISIM_WCUR"); on = !(e && e[0]=='0'); }
+    return on;
+}
 static void report_currents(Dev *d, int ok_all){
     int nc=d->n_cons;
-    double I[NC_MAX],S[NC_MAX],fd[NC_MAX];
+    double I[NC_MAX],S[NC_MAX],fd[NC_MAX],Ir[NC_MAX];
     terminal_currents(d,I,S);
-    for(int c=0;c<nc;c++) fd[c]=0.;
+    for(int c=0;c<nc;c++){ fd[c]=0.; Ir[c]=I[c]; }
     if(d->tr_on) tr_displacement(d,I,fd);   /* transient: + dQ/dt of every electrode */
     /* Terminal currents and their resolution floors.  The flux out of a
        contact is a small difference of large drift and diffusion terms when
@@ -4268,13 +4360,38 @@ static void report_currents(Dev *d, int ok_all){
        error bars for a partially converged state). */
     /* gates (tunnelling current, 0 without it) take part in the sum but
        always report their own, directly evaluated current */
-    double ks=0., F=0., fl[NC_MAX]; int ncar=0;
+    double ks=0., F=0., fl[NC_MAX], Iv[NC_MAX], Fv[NC_MAX]; int ncar=0;
     for(int c=0;c<nc;c++){ ks+=I[c]; fl[c]=3e-14*S[c]+fd[c]; F+=fl[c]; if(d->cons[c].bc!=2) ncar++; }
     double scl = F>0. ? fmax(1.,2.*fabs(ks)/F) : 1.;
     for(int c=0;c<nc;c++){
-        double Iv=I[c], fv=fl[c], fo=F-fl[c];
-        if(d->cons[c].bc!=2 && ncar>1 && fo<fv){ Iv=-(ks-I[c]); fv=fo; }
-        d->cons[c].I=Iv; d->cons[c].Iflr=fv*scl+(ok_all ? d->ii_err : 0.);   /* (a failed point keeps its partial-state floor) */ d->cons[c].Iraw=I[c];
+        double iv=I[c], fv=fl[c], fo=F-fl[c];
+        if(d->cons[c].bc!=2 && ncar>1 && fo<fv){ iv=-(ks-I[c]); fv=fo; }
+        Iv[c]=iv; Fv[c]=fv*scl;
+    }
+    /* Steady state: the same currents by weight functions (weighted_currents),
+       which do not see the contact regions' round-off.  They are exact for a
+       state that conserves the total current at every node; the solver's
+       residuals at interior nodes enter them instead (large under strong
+       generation: light).  So a terminal takes its weighted current where
+       the two evaluations agree within the contact flux's floor - the
+       weighted one is then the precise one, its floor its own round-off -
+       and keeps the contact flux, with the disagreement as its floor, where
+       they do not. */
+    int need=0;                               /* (every carrier current already to 1e-9: nothing to gain) */
+    for(int c=0;c<nc;c++) if(d->cons[c].bc!=2 && !(Fv[c]<=1e-9*fabs(Iv[c]))) need=1;
+    if(!d->tr_on && ok_all && need && wcur_enabled()){
+        double Iw[NC_MAX],Sw[NC_MAX];
+        if(weighted_currents(d,Iw,Sw))
+            for(int c=0;c<nc;c++){
+                if(!(Sw[c]>=0.) || d->cons[c].bc==2) continue;
+                double dif=fabs(Iw[c]-Iv[c]), fw=3e-14*Sw[c];
+                if(dif<=Fv[c]+fw){ Iv[c]=Iw[c]; Fv[c]=fw+1e-12*fabs(Iw[c]); }
+                else if(dif>Fv[c]) Fv[c]=dif;
+            }
+    }
+    for(int c=0;c<nc;c++){
+        d->cons[c].I=Iv[c]; d->cons[c].Iflr=Fv[c]+(ok_all ? d->ii_err : 0.);   /* (a failed point keeps its partial-state floor) */
+        d->cons[c].Iraw=Ir[c];
     }
 }
 
@@ -4532,6 +4649,144 @@ static void terminal_flux_g(Dev *d, double *I, double *S){
     }
 }
 
+/* ---- Terminal currents by weight functions (steady state) ----
+   For any node function w that is 1 on the nodes of contact c and 0 on those
+   of every other carrier contact,
+       I_c = sum over semiconductor edges (a,b) of J_ab (w_a - w_b)
+             - sum over the gate-tunnelling interface nodes of w_a T_a,
+   J_ab the total current from a to b and T_a the tunnelling current a gate
+   injects at node a: in a converged steady state the total current is
+   conserved at every other node (recombination and generation create and
+   remove pairs), so this is exactly contact c's current (a weighted-
+   residual evaluation; the generalised Ramo-Shockley theorem of Yoder,
+   Gaertner and Fichtner, J. Appl. Phys. 79, 1951 (1996)).  The w used solves
+   div(sigma grad w) = 0 with sigma ~ n + p on each edge (geometric means,
+   floored at 1e-10 of the largest): it is flat where the edge fluxes are
+   small differences of huge drift and diffusion terms (quasi-neutral,
+   heavily doped contact regions - where the flux through the contact
+   faces is evaluated) and falls across depleted regions, where few
+   carriers carry the current and the fluxes are accurate.  Any w would give
+   the same number for an exact solution: the CG tolerance only shapes the
+   weighting.  Iw: the currents (into the device), Sw: the round-off scale
+   sum |S_ab| |w_a - w_b| (-1: a contact without carriers, keep its own).
+   Returns 0 where it does not apply (fewer than two carrier contacts). */
+static int weighted_currents(Dev *d, double *Iw, double *Sw){
+    const int nc=d->n_cons; const size_t N=NN(d);
+    int car[NC_MAX], ncar=0;
+    for(int c=0;c<nc;c++){ car[c]=0; Iw[c]=0.; Sw[c]=-1.; }
+    for(size_t k=0;k<N;k++){ int c=d->con_mask[k]; if(c && d->kind[k]==K_SEMI) car[c-1]=1; }
+    for(int c=0;c<nc;c++) ncar+=car[c];
+    if(ncar<2 || N<3) return 0;
+    double *w=malloc(N*sizeof(double)), *b=malloc(N*sizeof(double));
+    if(!w||!b){ free(w); free(b); return 0; }
+    /* edge conductance ~ (n + p) ar/h, geometric means; the largest for the floor */
+    #define WC_SIG(ka,kb,ar,h) ((sqrt(d->n[ka]*d->n[kb])+sqrt(d->p[ka]*d->p[kb]))*(ar)/(h))
+    double smax=0.;
+    const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz;
+    if(d->unstr){
+        for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI)
+            for(int e=d->grp[k];e<d->grp[k+1];e++){ size_t kb=d->gcol[e];
+                if(d->kind[kb]==K_SEMI){ double sg=WC_SIG(k,kb,d->ga[e],d->gh[e]); if(sg>smax) smax=sg; } }
+    } else {
+        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+            size_t k=IDX(i,j,l,Nx,Ny); if(d->kind[k]!=K_SEMI) continue;
+            for(int dir=1;dir<6;dir+=2){ size_t kb; double h,ar;
+                if(nbr(d,i,j,l,dir,&kb,&h,&ar) && d->kind[kb]==K_SEMI){ double sg=WC_SIG(k,kb,ar,h); if(sg>smax) smax=sg; } }
+        }
+    }
+    if(!(smax>0.) || !isfinite(smax)){ free(w); free(b); return 0; }
+    const double sfl=1e-10*smax;
+    #define WC_FREE(k) (d->kind[k]==K_SEMI && !d->con_mask[k])
+    /* the matrix: free semiconductor nodes; every other row the identity */
+    if(d->unstr){
+        double *dgv=d->A.c;
+        for(size_t k=0;k<N;k++){
+            int e0=d->grp[k], e1=d->grp[k+1];
+            if(!WC_FREE(k)){ dgv[k]=1.; d->sc[k]=1.; for(int e=e0;e<e1;e++) d->gval[e]=0.; continue; }
+            double dg=0.;
+            for(int e=e0;e<e1;e++){ size_t kb=d->gcol[e];
+                if(d->kind[kb]!=K_SEMI){ d->gval[e]=0.; continue; }
+                double sg=WC_SIG(k,kb,d->ga[e],d->gh[e])+sfl;
+                dg+=sg; d->gval[e]= WC_FREE(kb) ? -sg : 0.; }
+            if(!(dg>0.)) dg=1.;
+            dgv[k]=dg; d->sc[k]=dg;
+        }
+    } else {
+        Sten *A=&d->A;
+        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+            size_t k=IDX(i,j,l,Nx,Ny); double off[6]={0,0,0,0,0,0}, dg=0.;
+            if(WC_FREE(k)) for(int dir=0;dir<6;dir++){ size_t kb; double h,ar;
+                if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
+                double sg=WC_SIG(k,kb,ar,h)+sfl;
+                dg+=sg; if(WC_FREE(kb)) off[dir]=-sg; }
+            if(!(dg>0.)) dg=1.;
+            A->c[k]=dg; A->xm[k]=off[0]; A->xp[k]=off[1]; A->ym[k]=off[2]; A->yp[k]=off[3];
+            A->zm[k]=off[4]; A->zp[k]=off[5]; d->sc[k]=dg;
+        }
+    }
+    double *mgw=d->mg_w; int mgq=d->mg_qsign;
+    d->mg_w=NULL; d->mg_qsign=0;
+    int ok=1, first=1;
+    for(int c=0;c<nc && ok;c++){
+        if(!car[c]) continue;
+        /* right-hand side: the free nodes' couplings to the contact's nodes (w = 1 there) */
+        memset(b,0,N*sizeof(double)); memset(w,0,N*sizeof(double));
+        if(d->unstr){
+            for(size_t k=0;k<N;k++) if(WC_FREE(k))
+                for(int e=d->grp[k];e<d->grp[k+1];e++){ size_t kb=d->gcol[e];
+                    if(d->kind[kb]==K_SEMI && d->con_mask[kb]==c+1) b[k]+=WC_SIG(k,kb,d->ga[e],d->gh[e])+sfl; }
+        } else {
+            for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+                size_t k=IDX(i,j,l,Nx,Ny); if(!WC_FREE(k)) continue;
+                for(int dir=0;dir<6;dir++){ size_t kb; double h,ar;
+                    if(nbr(d,i,j,l,dir,&kb,&h,&ar) && d->kind[kb]==K_SEMI && d->con_mask[kb]==c+1)
+                        b[k]+=WC_SIG(k,kb,ar,h)+sfl; }
+            }
+        }
+        pcg_keep_mg=!first; first=0;
+        int its=pcg(d,b,w,2000,1e-8);
+        pcg_keep_mg=0;
+        for(size_t k=0;k<N;k++){
+            if(d->kind[k]!=K_SEMI) w[k]=0.;
+            else if(d->con_mask[k]) w[k]= d->con_mask[k]==c+1 ? 1. : 0.;
+            if(!isfinite(w[k])) ok=0;
+        }
+        if(its<=0 && ncar>2) ok=0;               /* (two contacts: w = 0 is never right, but rz0 = 0 is impossible) */
+        /* the sum over the edges, each once */
+        double I=0., S=0.;
+        if(d->unstr){
+            for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI)
+                for(int e=d->grp[k];e<d->grp[k+1];e++){ size_t kb=d->gcol[e];
+                    if(kb<=k || d->kind[kb]!=K_SEMI) continue;
+                    double dw=w[k]-w[kb]; if(dw==0.) continue;
+                    double Jn,Jp,Sn,Sp; face_flux_g(d,k,kb,d->gue[e],d->gh[e],d->ga[e],&Jn,&Jp,&Sn,&Sp);
+                    I+=(Jn+Jp)*dw; S+=(fabs(Sn)+fabs(Sp))*fabs(dw); }
+        } else {
+            for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+                size_t k=IDX(i,j,l,Nx,Ny); if(d->kind[k]!=K_SEMI) continue;
+                for(int dir=1;dir<6;dir+=2){ size_t kb; double h,ar;
+                    if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
+                    double dw=w[k]-w[kb]; if(dw==0.) continue;
+                    double Jn,Jp,Sn,Sp; face_flux(d,k,kb,h,ar,&Jn,&Jp,&Sn,&Sp);
+                    I+=(Jn+Jp)*dw; S+=(fabs(Sn)+fabs(Sp))*fabs(dw); }
+            }
+        }
+        for(int p=0;p<d->n_tp;p++){                 /* gate tunnelling injected at interface nodes */
+            size_t k=d->tp_k[p]; if(w[k]==0.) continue;
+            const double *G=d->tp_G+2*p; double se,sh; tun_escape(d,p,&se,&sh);
+            I-=w[k]*(Q*(se-G[0])-Q*(sh-G[1])); S+=w[k]*Q*(se+G[0]+sh+G[1]);
+        }
+        if(!isfinite(I) || !isfinite(S)) ok=0;
+        Iw[c]=I; Sw[c]=S;
+    }
+    #undef WC_SIG
+    #undef WC_FREE
+    d->mg_w=mgw; d->mg_qsign=mgq;
+    free(w); free(b);
+    if(!ok) for(int c=0;c<nc;c++) Sw[c]=-1.;
+    return ok;
+}
+
 /* node current-density vector from the edge fluxes by least squares,
    J = (sum_e A_e t t^T)^-1 sum_e A_e t j_e; which: 0 total, 1 n, 2 p */
 static void g_node_J(const Dev *d, size_t k, int which, double *J){
@@ -4593,12 +4848,22 @@ static inline double ii_alpha(const Mat *m, double F, int c){
 }
 static void ii_update(Dev *d){
     size_t N=NN(d);
-    if(!(d->models&256)){ memset(d->gii,0,N*sizeof(double)); return; }
+    const int av=(d->models&256)!=0, bt=(d->models&1024)!=0;
+    const double gs = d->gopt_on ? d->gopt_s : 0.;
+    if(gs!=0.){                                        /* light: a fixed source, not lagged */
+        double S=0.;
+        #pragma omp parallel for reduction(+:S) schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++){
+            d->gii[k] = (d->kind[k]==K_SEMI && !car_fix(d,k)) ? gs*d->gopt[k] : 0.;
+            S+=d->gii[k];
+        }
+        d->gopt_sum=S;
+    } else { memset(d->gii,0,N*sizeof(double)); d->gopt_sum=0.; }
+    if(!av && !bt) return;
     #pragma omp parallel for schedule(static) if(N>PAR_MIN)
     for(size_t k=0;k<N;k++){
-        d->gii[k]=0.;
         if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
-        const Mat *m=MK(d,k); if(!m->ii_on) continue;
+        const Mat *m=MK(d,k); if(!(av && m->ii_on) && !(bt && m->bt_A>0.)) continue;
         double Jn[3],Jp[3],E[3],vol;
         if(d->unstr){
             double g[3];
@@ -4619,14 +4884,34 @@ static void ii_update(Dev *d){
             vol=volume(d,i,j,l);
         }
         double G=0.;
-        for(int c=0;c<2;c++){
+        if(av && m->ii_on) for(int c=0;c<2;c++){
             const double *J = c? Jp : Jn;
             double jj=sqrt(J[0]*J[0]+J[1]*J[1]+J[2]*J[2]);
             if(!(jj>0.)) continue;
             double F=fabs(E[0]*J[0]+E[1]*J[1]+E[2]*J[2])/jj;
             G+=ii_alpha(m,F,c)*jj;
         }
-        d->gii[k]=G/Q*vol;
+        d->gii[k]+=G/Q*vol;
+        if(bt && m->bt_A>0.){                          /* band-to-band tunnelling (pairs; lagged as avalanche) */
+            double F=sqrt(E[0]*E[0]+E[1]*E[1]+E[2]*E[2]), G0=btbt_F(m,F);
+            if(G0>0.){
+                const double ni=niK(d,k), Eg=m->Eg-2.*m->VT*log(ni/m->ni);     /* the gap with its narrowing */
+                const double hl=0.5*Eg/F, VT=m->VT;                           /* half the path (m) */
+                double u[3]={-E[0]/F,-E[1]/F,-E[2]/F}, dn=0., dp=0.;           /* up the potential */
+                if(d->unstr){                                  /* prism mesh: along the local gradients */
+                    double gn[3],gp[3]; g_grad(d,d->phi_n,k,gn); g_grad(d,d->phi_p,k,gp);
+                    for(int q=0;q<3;q++){ dn+=hl*gn[q]*u[q]/VT; dp-=hl*gp[q]*u[q]/VT; }
+                } else {                                       /* tensor mesh: at the path's two ends */
+                    int i,j,l; unidx(d,k,&i,&j,&l);
+                    const double X[3]={d->xs[i],d->ys[j],d->zs[l]};
+                    double P1[3],P2[3],v;
+                    for(int q=0;q<3;q++){ P1[q]=X[q]-hl*u[q]; P2[q]=X[q]+hl*u[q]; }
+                    if(fld_at(d,d->phi_n,P2,&v)) dn=(v-d->phi_n[k])/VT;
+                    if(fld_at(d,d->phi_p,P1,&v)) dp=(v-d->phi_p[k])/VT;
+                }
+                d->gii[k]+=G0*btbt_D(d->n[k],d->p[k],ni,dn,dp)*vol;
+            }
+        }
     }
 }
 
@@ -4678,6 +4963,7 @@ static void mark_changed(Dev *d){ d->dirty=1; d->have_solution=0; }
 void api3_init(void){
     free_dev(&gdev);
     gdev.n_mats=0; gdev.n_cons=0; gdev.Nx=gdev.Ny=gdev.Nz=0;
+    gdev.gopt_on=0; gdev.gopt_s=1.; gdev.gopt_sum=0.;
     gdev.converged=0; gdev.conv_iter=0; gdev.conv_res=0.;
     gdev.max_iter_p=2000; gdev.max_iter_c=1000; gdev.max_gummel=500;
     gdev.tol_p=1e-9; gdev.tol_c=1e-6; gdev.omega_p=gdev.omega_c=1.;
@@ -4763,6 +5049,38 @@ int api3_n_trap_entries(void){ return gdev.n_tr; }
    bit2 field-dependent mobility (velocity saturation), bit3 quantum
    confinement (MLDA), bit4 Lombardi surface mobility, bit5 gate tunnelling */
 void api3_set_models(int flags){ gdev.models=flags; gdev.have_solution=0; }
+/* Light: the optical generation at full light per node, G (m^-3 s^-1, in the
+   core's node order; NULL: dark, no profile).  It counts in the
+   semiconductor off the contacts' fixed nodes (ii_update).  Returns 0, -1
+   before a grid. */
+double api3_set_gopt(const double *G){
+    Dev *d=&gdev; if(!d->gopt) return -1.;
+    size_t N=NN(d);
+    if(!G){ memset(d->gopt,0,N*sizeof(double)); d->gopt_on=0; d->gopt_sum=0.; return 0.; }
+    for(size_t k=0;k<N;k++){
+        double v=0.;
+        if(G[k]>0.){
+            double vol; if(d->unstr) vol=d->gvol[k]; else { int i,j,l; unidx(d,k,&i,&j,&l); vol=volume(d,i,j,l); }
+            v=G[k]*vol;
+        }
+        d->gopt[k]=v;
+    }
+    d->gopt_on=1;
+    return 0.;
+}
+/* the pairs per second the full light makes where they count (the photons
+   the semiconductor absorbs off the contacts' fixed nodes); -1 before a
+   device is ready */
+double api3_light_pairs(void){
+    Dev *d=&gdev; if(!d->gopt || !d->gopt_on) return 0.;
+    if(!prepare(d)) return -1.;
+    size_t N=NN(d); double S=0.;
+    for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI && !car_fix(d,k)) S+=d->gopt[k];
+    return S;
+}
+/* the light's level: 1 full, 0 dark (a transient's light pulse) */
+void api3_set_light(double s){ gdev.gopt_s = s>0. ? s : 0.; }
+double api3_get_light(void){ return gdev.gopt_on ? gdev.gopt_s : 0.; }
 /* The c-axis of hexagonal materials (4H-SiC mobility anisotropy): 0 x,
    1 y (default), 2 z, -1 isotropic. */
 void api3_set_caxis(int ax){ gdev.caxis = (ax>=0 && ax<=2) ? ax : -1; gdev.have_solution=0; }
@@ -5225,10 +5543,13 @@ static double node_val(const Dev *d, int which, size_t k){
         if(!d->tr_rp || d->tr_rp[k]>=d->tr_rp[k+1]) return 0.;
         if(which==32){ double s=0.; for(int e=d->tr_rp[k];e<d->tr_rp[k+1];e++) s+=d->tr_N[e]; return s; }
         double r,a,b,rho,drho; trap_eval(d,k,d->n[k],d->p[k],&r,&a,&b,&rho,&drho); return rho; }
-    case 33: {                                                     /* impact-ionisation generation (m^-3 s^-1) */
+    case 33: case 36: {                                            /* generation (m^-3 s^-1): 33 impact ionisation
+                                                                      and band-to-band tunnelling, 36 light */
         if(d->kind[k]!=K_SEMI || !d->gii) return 0.;
         double v; if(d->unstr) v=d->gvol[k]; else { int i,j,l; unidx(d,k,&i,&j,&l); v=volume(d,i,j,l); }
-        return v>0. ? d->gii[k]/v : 0.; }
+        double go = (d->gopt_on && d->gopt && !car_fix(d,k)) ? d->gopt_s*d->gopt[k] : 0.;
+        if(which==36) return v>0. ? go/v : 0.;
+        return v>0. ? (d->gii[k]-go)/v : 0.; }
     case 34:                                                       /* N_C seen by the node (m^-2) */
         if(d->kind[k]!=K_SEMI) return NAN;
         return (d->lbc && d->qi[k]>=0) ? d->if_NC[d->qi[k]] : 0.;
@@ -6598,7 +6919,7 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
            factorisation */
         /* (a time step, or avalanche - its lagged feedback grows near
            breakdown: always a fresh factorisation) */
-        const int fresh = refac || full!=fullp || NW_CHORD<=0. || !g_nw.dc || (d->models&256);
+        const int fresh = refac || full!=fullp || NW_CHORD<=0. || !g_nw.dc || (d->models&(256|1024));
         if(fresh){
             if(!nw_factor(d,np)){ if(d->verbose) fprintf(stderr,"semisim: Newton: no direct solver for this mesh, or a singular Jacobian\n"); break; }
             memcpy(g_nw.rsf,rs,nu*sizeof(double)); memcpy(g_nw.csf,cs,nu*sizeof(double)); nfac++; g_nwt[4]+=1.;

@@ -73,6 +73,24 @@ The same list is in the program under Help → Sources.
 - D. Ji, B. Ercan and S. Chowdhury, "Experimental determination of impact ionization coefficients of electrons and holes in gallium nitride using homojunction structures," Appl. Phys. Lett., vol. 115, no. 7, 073503, 2019 - GaN.
 - S. L. Miller, "Avalanche breakdown in germanium," Phys. Rev., vol. 99, no. 4, pp. 1234-1241, 1955 - the multiplication law M = 1/(1 − (V/BV)^n), and with it BV_CEO ≈ BV_CBO/β^(1/n) (the open-base template).
 
+### Band-to-band tunnelling (Zener breakdown)
+
+- G. A. M. Hurkx, D. B. M. Klaassen and M. P. G. Knuvers, "A new recombination model for device simulation including tunneling," IEEE Trans. Electron Devices, vol. 39, no. 2, pp. 331-338, 1992 - the local model G = A F^P exp(−B/F) D and silicon's parameters (A = 4e14 cm⁻³s⁻¹, B = 1.9e7 V/cm, P = 2.5, B scaled with (E_g(T)/E_g(300 K))^1.5); the occupation factor D taken at the path's ends is this program's (see Help → Physics).
+- E. O. Kane, "Theory of tunneling," J. Appl. Phys., vol. 32, no. 1, pp. 83-91, 1961 - the E_g^(3/2) of the exponent, used to scale silicon's B to the other semiconductors.
+- Diodes Incorporated, 1N4728A-1N4764A data sheet - the 1N4733A (5.1 V at I_ZT = 49 mA, Z_ZT, Z_ZK at 1 mA, I_R at 1 V, temperature coefficient −0.01…+0.04 %/K) and the 1N4728A (3.3 V: −0.08…−0.05 %/K) for the Zener template and its limits.
+
+### Light
+
+- M. A. Green, "Self-consistent optical parameters of intrinsic silicon at 300K including temperature coefficients," Sol. Energ. Mat. Sol. Cells, vol. 92, pp. 1305-1310, 2008 - silicon's absorption, 250-1450 nm.
+- D. E. Aspnes, S. M. Kelso, R. A. Logan and R. Bhat, "Optical properties of AlxGa1−xAs," J. Appl. Phys., vol. 60, pp. 754-767, 1986 - GaAs to 827 nm.
+- K. Papatryfonos, T. Angelova, A. Brimont, B. Reid, S. Guldin, P. R. Smith, M. Tang, K. Li, A. J. Seeds, H. Liu and D. R. Selviah, "Refractive indices of MBE-grown AlxGa1-xAs ternary alloys in the transparent wavelength region," AIP Adv., vol. 11, 025327, 2021 - GaAs at the band edge (838-939 nm).
+- T. N. Nunley, N. S. Fernando, N. Samarasingha, J. M. Moya, C. M. Nelson, A. A. Medina and S. Zollner, "Optical constants of germanium and thermally grown germanium dioxide from 0.5 to 6.6 eV via a multi-sample ellipsometry investigation," J. Vac. Sci. Technol. B, vol. 34, 061205, 2016 - germanium.
+- M. N. Polyanskiy, refractiveindex.info database of optical constants (https://refractiveindex.info, https://github.com/polyanskiy/refractiveindex.info-database; CC0) - where these n, k tables were taken from; α = 4πk/λ.
+- ASTM G173-03, Standard Tables for Reference Solar Spectral Irradiances (global on a 37° tilted surface, 1000 W/m²; computed with C. Gueymard's SMARTS 2.9.2, distributed by NREL) - AM1.5G, taken from the copy in pvlib-python (W. F. Holmgren, C. W. Hansen and M. A. Mikofski, "pvlib python: a python package for modeling solar energy systems," J. Open Source Softw., vol. 3, no. 29, 884, 2018) and summed into 10 nm bins.
+- M. A. Green, "Solar cell fill factors: general graph and empirical expressions," Solid-State Electronics, vol. 24, no. 8, pp. 788-789, 1981 - FF = (v_oc − ln(v_oc + 0.72))/(v_oc + 1) (validation section 34, the agent's assess).
+- A. Richter, M. Hermle and S. W. Glunz, "Reassessment of the limiting efficiency for crystalline silicon solar cells," IEEE J. Photovoltaics, vol. 3, no. 4, pp. 1184-1191, 2013 - the 29.4 % Auger limit quoted by the agent.
+- Vishay, BPW34 data sheet - the photodiode template's class (spectral range, the 1 mW/cm² test illumination).
+
 ### Bipolar transistor analysis (I-V tab)
 
 - A. Ortiz-Conde, F. J. García Sánchez, J. J. Liou, A. Cerdeira, M. Estrada and Y. Yue, "A review of recent MOSFET threshold voltage extraction methods," Microelectron. Reliab., vol. 42, no. 4-5, pp. 583-596, 2002 - V_th by linear extrapolation at maximum g_m (minus V_DS/2) and by the √I_D extrapolation in saturation.
@@ -148,6 +166,8 @@ The same list is in the program under Help → Sources.
 - C.-W. Ho, A. E. Ruehli and P. A. Brennan, "The modified nodal approach to network analysis," IEEE Trans. Circuits Syst., vol. 22, no. 6, pp. 504-509, 1975 - modified nodal analysis of the circuit netlists (node voltages plus the branch currents of voltage sources, inductors and controlled sources).
 - L. W. Nagel, SPICE2: A Computer Program to Simulate Semiconductor Circuits, Memo ERL-M520, University of California, Berkeley, 1975 - the netlist conventions, the diode's companion model and the limiting of its voltage update (pnjlim).
 - B. D. H. Tellegen, "A general network theorem, with applications," Philips Res. Rep., vol. 7, pp. 259-269, 1952 - the energy balance of a circuit run (the absorbed energies of all elements, the device included, sum to zero).
+
+- P. D. Yoder, K. Gärtner and W. Fichtner, "A generalized Ramo-Shockley theorem for classical to quantum transport at arbitrary frequencies," J. Appl. Phys., vol. 79, no. 4, pp. 1951-1954, 1996 - terminal currents by weight (test) functions over the whole device instead of at the contacts, I_c = Σ J_ab (w_a − w_b) (section 35).
 
 ## Validation references (validate.py)
 

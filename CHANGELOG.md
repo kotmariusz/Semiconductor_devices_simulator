@@ -47,8 +47,103 @@
   one-port equivalents, the energy balance, a motor drive's ripple and
   mean current, the steady speed of the mechanical model, a double-pulse
   test).
+- Switching and gate charge (0.3 plan B2, C3): a gate-driven MOSFET or
+  IGBT in a netlist is a two-port device (gate and drain both on circuit
+  nodes). Switching numbers for every turn-off and turn-on (t_d(off), t_f,
+  E_off, V_DS peak, dv/dt; t_d(on), t_r, E_on, current peak, di/dt) and,
+  with a current source into the gate, the gate-charge curve (Q_gs, Q_gd,
+  Miller plateau, Q_g); the Transient tab draws them. Templates: switching
+  times (the IRLZ44N datasheet's resistive test), gate charge and a double
+  pulse of the Si power MOSFET; presets for all three. Help → Switching
+  and gate charge; validation section 30.
+- Stabilized cycles for netlists (0.3 plan C4): with a periodic source or
+  switch, a netlist run compares its cycles end to end (the circuit's
+  inductor currents and capacitor voltages, the device's currents) and
+  stops when they repeat; the slow states are extrapolated by reduced-rank
+  extrapolation (a vector Aitken over the modes the cycles show) and set,
+  the next cycles verifying it. A PWM motor drive settles in 11 cycles
+  instead of 76 (validation section 31).
+- Agent: `tune` (search device parameters for targets - `--vary
+  path=lo:hi[:log]`, `--target "BV=200"`, `>=`, `<=`, `--minimize` /
+  `--maximize`; a root search for one parameter and one '=' target,
+  golden section or Nelder-Mead on a penalty objective otherwise; noisy
+  metrics are not trusted; every run in its own folder, tune.csv,
+  best.json) and `calibrate` (fit parameters to a measured I-V: bounded
+  Levenberg-Marquardt on log|I|, standard errors, a warning when the
+  data do not decide the parameters). Validation section 32: a PiN's
+  drift doping for BV = 200 V (0.2 % off the ionisation integral), a
+  diode's lifetime from its I-V (4e-5).
+- The circuit's operating point at t = 0 is now found with the device's
+  own DC solver (Newton on the port voltages, the device's conductances by
+  differences or Broyden updates), with the circuit's inductors shorted
+  and capacitors open (or held at their initial conditions); the
+  pseudo-transient remains the fallback. Diodes are iterated only while
+  their linearisation's current error matters; a series resistance of a
+  compact diode (rs=) is now honoured.
+- Band-to-band tunnelling (0.3 plan D3; Solver page → `Band-to-band
+  tunnelling`, device files `solver.btbt`, core model bit 10): the local
+  model of Hurkx, Klaassen and Knuvers (silicon A = 4e14 cm⁻³s⁻¹, B = 1.9e7
+  V/cm × (E_g(T)/E_g(300 K))^1.5, P = 2.5; the other semiconductors scale B
+  with their gap) for Zener breakdown, GIDL and tunnel FETs. The occupation
+  factor is taken at the two ends of the tunnelling path (the quasi-Fermi
+  levels interpolated at x ∓ E_g/2F along the field): Hurkx's factor with
+  flat quasi-Fermi levels - nothing in equilibrium, generation only inside
+  the energy window - which, unlike Hurkx's own, stays at 1 in a junction
+  carrying a large reverse current (where n p > n_i² at the node; Hurkx's
+  would stop the current near q n_i v_sat). Generation only (no forward
+  Esaki current). It shares the generation map with avalanche, and sweeps
+  stop at breakdown as with avalanche. The template `RW: Si Zener 5.1V
+  (1N4733A)` is rebuilt for it (p+ 1e20 / n 1.6e18, 0.25 mm², both
+  mechanisms): 5.12 V at 49 mA, +0.022 %/K, Z_ZT 4.7 Ω, Z_ZK 370 Ω against
+  the data sheet's 5.1 V ± 5 %, −0.01…+0.04 %/K, ≤ 7 Ω, ≤ 550 Ω. The
+  agent's check estimates the tunnelling current on the 1-D field and
+  warns when it matters with the model off. Validation section 33: nothing
+  in equilibrium; 30 nm of i-Si against the closed form (field factor ×
+  energy window) within 0.001 % from 0.18 to 135 A/cm²; the temperature
+  coefficient of a 2.4 V tunnelling diode (negative) and an 8.3 V
+  avalanche diode (positive).
+- Light (0.3 plan D5; Solver page → `Light`, device files `light`; new
+  `semioptics.py`): AM1.5G (ASTM G173-03, 1000 W/m² per sun) or
+  monochromatic light entering through one face, front reflectance,
+  contacts shading what lies under them (or not); Beer-Lambert absorption
+  with the data of Si (Green 2008), GaAs (Aspnes 1986, Papatryfonos 2021)
+  and Ge (Nunley 2016), every absorbed photon one pair, the photons of each
+  node's control volume counted exactly. Core: `api3_set_gopt`,
+  `api3_set_light`, `api3_light_pairs` (a fixed source in the generation
+  array). The I-V tab gives J_sc, V_oc, the maximum power point, FF and the
+  efficiency; the Transient page's `Light pulse` (and `semiagent.py
+  transient --light-pulse`) switches the light during a run - the
+  photocurrent's rise and fall times and the share of the pairs collected;
+  the 3D Slicer shows `log10 G light`. The solar-cell and photodiode
+  templates have it on (Si Solar 3 µm: 17.8 mA/cm², 0.51 V, 81 %, 7.3 %;
+  PERC 60 µm: 32.3 mA/cm², 0.60 V, 83 %, 15.9 %; BPW34 at 850 nm: 0.55 A/W;
+  Ge at 1550 nm: 0.83 A/W). Agent: the check estimates the light absorbed,
+  run/assess report the solar numbers, the fill factor against Green's
+  closed form and the share of pairs collected. Validation section 34: the
+  generation against Beer-Lambert (1e-6), a photodiode's photocurrent and a
+  silicon cell's J_sc against short-layer collection (0.05 %, 0.5 %), a
+  light pulse's charge, V_oc and FF against their closed forms from the
+  cell's own dark I-V.
+- Terminal currents by weight functions (0.3 plan A3, review item B4): in a
+  steady state every carrier terminal's current is Σ over the edges of
+  J_ab (w_a − w_b), w = 1 on its nodes and 0 on the other terminals', and
+  ∇·(σ∇w) = 0 (σ ∝ n + p) in between - exact for a converged state and
+  blind to the round-off of heavily doped contact regions (one PCG solve per
+  terminal with the Poisson multigrid; gate tunnelling at interface nodes
+  included). It is reported where it agrees with the contact-face flux
+  within that one's floor; elsewhere (strong light) the contact flux stays,
+  its floor raised to the disagreement. A diode's current at 4e-4 A/cm² is
+  now the same to 2e-7 over six bias paths (3e-5 before); a reverse leakage
+  of 2e-19 A per cell has a floor of 2e-6 of it (before 0.23); the floors
+  of the templates' sweeps fall 100-30000×. Sweeps take 5-25 % longer.
+  `SEMISIM_WCUR=0` switches it off. Validation section 35.
 - `tests/gui_smoke.py`: `SEMISIM_SMOKE_ONLY=text` runs only the steps
-  whose name contains the text.
+  whose name contains the text (`a|b` for several); errors are reported
+  with the step they came from. New steps: light on a solar cell, the
+  Zener's breakdown, a gate charge in a netlist. `tests/test_agent.py`
+  section 12: tune and calibrate from the command line, light (check, run,
+  assess, a light pulse), tunnelling in the check, a netlist with
+  stabilized cycles.
 
 ## 0.2.8 (2026-12-04) - coupled Newton for 2-D devices with the program's own sparse direct solver; parameter table under the plots; PI step control
 

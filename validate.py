@@ -13,7 +13,7 @@ FAIL with the tolerance used; the script exits non-zero if anything fails.
 
 The references behind every check are listed in docs/SOURCES.md.
 
-Needs main.py, semimesh.py, semidefects.py and semibuild.py in the same folder
+Needs main.py, semimesh.py, semidefects.py, semioptics.py and semibuild.py in the same folder
 (main.py supplies the ctypes bindings and the mesh helpers and builds the
 core if it is missing; no window is opened).
 """
@@ -2307,6 +2307,348 @@ def s29_circuits():
     check(29, "... energy balance of the double-pulse run", abs(M.nl_metrics(R9, net9)["Ebal"]), 0., 1e-4, "range")
 
 
+def s30_switching():
+    print("30. Switching with a gate driver (the device as a two-port: gate and drain in the circuit) - gate charge "
+          "and a double pulse of a MOSFET against its DC characteristics")
+    t = M.TEMPLATES["NMOS"](); cons = t["cons"]
+    M.setup_device(t); M.api_resolve()
+    g = dict(M.con_groups(cons)); iD, iG = g["Drain"][0], g["Gate"][0]
+    Il, Vdd = 1e-5, 1.0
+
+    def dc_id(vgs, vds):                         # the drain current of a DC point (per cell)
+        M.api_setV(iG, vgs); M.api_setV(iD, vds); M.api_resolve()
+        return M.api_conI(iD)
+    # the plateau voltage of the DC characteristics: I_D(V_GS, V_DS = V_DD / 2) = I_load (bisection)
+    lo, hi = 0.2, 1.5
+    for _ in range(30):
+        mid = 0.5 * (lo + hi)
+        if dc_id(mid, 0.5 * Vdd) < Il: lo = mid
+        else: hi = mid
+    Vpl_dc = 0.5 * (lo + hi)
+    # the gate charge below the threshold from two DC states (the charge partition is exact in the off state)
+    gr = M.con_groups(cons); cterm = M.cap_terminals(cons, gr); kG = [k for k, _ in gr].index("Gate")
+
+    def qg(vgs, vds):
+        M.api_setV(iG, vgs); M.api_setV(iD, vds); M.api_resolve()
+        M.charge_partition(cterm); return M.terminal_charges(len(gr))[kG]
+    # a slow gate current (I_G = 20 pA: quasi-static) into the gate, 10 µA clamped at 1 V
+    M.api_setV(iG, 0.); M.api_setV(iD, Vdd); M.api_resolve()
+    net = M.parse_netlist(f"Vdd dd 0 {Vdd}\nIld dd d {Il}\nDcl d dd is=1e-12 n=1\n"
+                          "Ig 0 g pwl(0 0 1p 2e-11)\ndevice Gate=g Drain=d Source=0 Bulk=0")
+    R = M.run_netlist(cons, net, 2.0e-5, m=1., rtol=1e-4, vapp=[0., Vdd, 0., 0.])
+    q = M.nl_gate_charge(R, net, cons)
+    tq = R["t"]; V = R["V"]; vgs = V[:, iG]; vds = V[:, iD]
+    Qg = np.concatenate([[0.], np.cumsum(0.5 * (R["I"][1:, iG] + R["I"][:-1, iG]) * np.diff(tq))])
+    k3 = int(np.argmax(vgs >= 0.3)); vd3 = float(vds[k3])
+    dQ_dc = qg(float(vgs[k3]), vd3) - qg(float(vgs[0]), float(vds[0]))
+    check(30, "gate charge (NMOS, 20 pA into the gate, a 10 µA load clamped at 1 V): Q_G to V_GS = 0.3 V = the DC states' "
+          "difference (off state)", Qg[k3] - Qg[0], dQ_dc, 0.01, "rel")
+    check(30, "... the Miller plateau (V_GS as V_DS passes V_DD/2) at the DC characteristics' V_GS: I_D(V_GS, V_DD/2) = 10 µA",
+          q.get("Vpl", float("nan")), Vpl_dc, 0.03, "rel", f"(Q_gs {q.get('Qgs', 0) * 1e18:.3g} aC, "
+                                                           f"Q_gd {q.get('Qgd', 0) * 1e18:.3g} aC)")
+    check(30, "... the drain falls during the plateau only: Q_gd > 0 and the gate rises on after it",
+          float(q.get("Qgd", 0) > 0 and q.get("VGSmax", 0) > q.get("Vpl", 9) + 0.1), 1., 0., "abs",
+          f"(V_GS reaches {q.get('VGSmax', 0):.3g} V)")
+    check(30, "... energy balance (Tellegen)", abs(M.nl_metrics(R, net)["Ebal"]), 0., 1e-6, "range")
+    # a double pulse: 0 / 1.5 V through R_G, turn-off then turn-on of 10 µA at 1 V
+    M.api_setV(iG, 1.5); M.api_setV(iD, 0.2); M.api_resolve()
+    net2 = M.parse_netlist(f"Vdc dc 0 {Vdd}\nLload dc sw 1 ic={Il}\nDfw sw dc is=1e-12 n=1 cj=1e-17\n"
+                           "Vg gd 0 pwl(0 1.5 0.2n 1.5 0.3n 0 3n 0 3.1n 1.5)\nRg gd g 2meg\n"
+                           "device Gate=g Drain=sw Source=0 Bulk=0")
+    R2 = M.run_netlist(cons, net2, 6e-9, m=1., rtol=1e-4, vapp=[0., 0.2, 1.5, 0.])
+    R2["m"] = 1.; sw = M.nl_switching(R2, net2, cons)
+    ev = [e for e in sw.get("events", []) if e["kind"] == "off"]
+    tq = R2["t"]; vg2 = R2["V"][:, iG]; vd2 = R2["V"][:, iD]
+    # the plateau of the turn-off: V_GS while V_DS passes half of V_DC
+    tm = M._cross(tq, vd2, 0.5 * Vdd, 1, len(tq), True)
+    vpl2 = float(np.interp(tm, tq, vg2)) if tm is not None else float("nan")
+    check(30, "double pulse (NMOS, R_G 2 MOhm): the turn-off's Miller plateau at the DC characteristics' V_GS",
+          vpl2, Vpl_dc, 0.05, "rel")
+    ig_dev = R2["I"][:, iG]; ig_ckt = (R2["nodes"]["gd"] - R2["nodes"]["g"]) / 2e6
+    check(30, "... the gate port: the device's gate current = the circuit's (through R_G), every step",
+          float(np.max(np.abs(ig_dev - ig_ckt)) / np.max(np.abs(ig_ckt))), 0., 1e-5, "range")
+    check(30, "... E_off and E_on found and positive, t_f and t_r > 0",
+          float(sw.get("Eoff", 0) > 0 and sw.get("Eon", 0) > 0 and sw.get("tf", 0) > 0 and sw.get("tr", 0) > 0), 1., 0.,
+          "abs", f"(E_off {sw.get('Eoff', 0):.3g} J, E_on {sw.get('Eon', 0):.3g} J)")
+    check(30, "... energy balance of the double pulse (Tellegen)", abs(M.nl_metrics(R2, net2)["Ebal"]), 0., 1e-6, "range")
+
+
+def s31_netlist_cycles():
+    print("31. Stabilized cycles of a netlist: the cycles of a PWM motor drive compared end to end, the slow states "
+          "(inductor currents, capacitor voltages) extrapolated - against plain cycling")
+    import copy as _c
+    import semiagent as A
+    d, _ = A.load_device("Circuit: PWM motor drive, PiN freewheeling"); d = _c.deepcopy(d)
+    t, solver, models, T, graded = A.unpack(d); cons = t["cons"]; L = (t["Lx"], t["Ly"], t["Lz"])
+    out = {}
+    for acc, tol in ((True, 1e-5), (False, 2e-6)):
+        M.setup_device(t, solver=solver, models=models, T=T, graded=graded); M.api_resolve()
+        s2 = dict(_c.deepcopy(d["transient"]), steady=dict(on=True, tol=tol, max=200, out=1, acc=acc))
+        R = M.run_transient_dev(cons, s2, L, d.get("power"))
+        out[acc] = (R["metrics"], R["stats"].get("steady") or {})
+    ma, sa = out[True]; mp, sp = out[False]
+    check(31, "motor drive: the mean motor current of the stabilized cycles (extrapolated) = plain cycling's to 2e-6",
+          ma["Imean_M1.L"], mp["Imean_M1.L"], 3e-4, "rel", f"({ma['Imean_M1.L']:.6g} A in {ma['cycles']} cycles, "
+                                                        f"{sa.get('jumps')} jump(s); plain {mp['cycles']} cycles)")
+    check(31, "... the ripple too", ma["ripple_M1.L"], mp["ripple_M1.L"], 3e-4, "rel")
+    check(31, "... the diode's mean power too", ma["P_device"], mp["P_device"], 1e-3, "rel")
+    check(31, "... in a third of the cycles or fewer", float(ma["cycles"] * 3 <= mp["cycles"]), 1., 0., "abs",
+          f"({ma['cycles']} vs {mp['cycles']})")
+    check(31, "... both found stable", float(bool(ma.get("stable")) and bool(mp.get("stable"))), 1., 0., "abs")
+
+
+def s32_tune_calibrate():
+    print("32. The agent's tune and calibrate: a PiN's drift doping for a breakdown voltage against the ionisation "
+          "integral, a diode's lifetime recovered from its own I-V")
+    import tempfile
+    import semiagent as A
+    tmp = tempfile.mkdtemp(prefix="semisim_tune_")
+    d = A.new_device("pin", bv=300.)
+    p = os.path.join(tmp, "pin.json"); A.save_device(d, p)
+    r = A.tune(p, ["regs[0].doping=8e14:4e15:log"], ["BV=200"], budget=10, out=os.path.join(tmp, "tune"),
+               sets=["sweep.N=241"])
+    N = float(r["best"]["sets"][0].split("=")[1]); bv = r["best"]["metrics"]["BV"]
+    th = A._bv_long("Si", 1e19, N)["BV"]
+    check(32, "tune: a 300 V PiN's drift doping for BV = 200 V (root search, 1 % of the target)", bv, 200., 0.01, "rel",
+          f"(N_D {N:.4g} cm-3 in {r['evaluations']} runs)")
+    check(32, "... the doping found against the ionisation integral's BV at that doping (non-punch-through)", bv, th,
+          0.03, "rel")
+    # calibrate: the forward I-V of the PN diode with tau0 = 1 us, fitted from a range of five decades
+    dd, _ = A.derive("PN Diode", sets=["solver.tau0=1e-6"])
+    tt, solver, models, T, graded = A.unpack(dd); cons = tt["cons"]; g = M.group_of(cons, "Anode")
+    M.setup_device(tt, solver=solver, models=models, T=T, graded=graded); M.api_resolve()
+    Vs = np.linspace(0.30, 0.60, 9); I = []
+    for v in Vs:
+        for c in g:
+            M.api_setV(c, float(v))
+        M.api_resolve(); I.append(sum(M.api_conI(c) for c in g))
+    dp = os.path.join(tmp, "iv.csv")
+    with open(dp, "w") as f:
+        f.write("V,I\n")
+        for v, i in zip(Vs, I):
+            f.write(f"{v:.4f},{i:.8e}\n")
+    c = A.calibrate("PN Diode", dp, ["solver.tau0=1e-8:1e-3:log"], terminal="Anode", budget=30, out=os.path.join(tmp, "cal"))
+    check(32, "calibrate: the lifetime of a PN diode from its forward I-V (0.3-0.6 V), start 3 us", c["fit"][0]["value"],
+          1e-6, 0.01, "rel", f"({c['runs']} runs, rms {c['rms']:.2g})")
+
+
+def _G0_si(Fcm, T=300.0):
+    """The local band-to-band field factor of silicon (cm^-3 s^-1), F in V/cm:
+    Hurkx, Klaassen & Knuvers 1992, A 4e14, B 1.9e7 V/cm x (Eg(T)/Eg(300))^1.5, P 2.5."""
+    Eg = 1.170 - 4.73e-4 * T * T / (T + 636.)
+    B = 1.9e7 * (Eg / 1.1245) ** 1.5
+    F = np.maximum(np.abs(np.asarray(Fcm, float)), 1.0)
+    return np.where(F > 1e4, 4e14 * F ** 2.5 * np.exp(-np.minimum(B / F, 700.)), 0.0)
+
+
+def _zener_vz(Nd, T, J0, models, Vmax, step=0.1):
+    """p+ (1e20) / n (Nd) Si diode swept in reverse: the voltage where |J|
+    reaches J0 (A/cm^2) - or, past an avalanche runaway, its BV."""
+    Wp = 300.; Wn = 400.; Lnm = Wp + Wn
+    xs = M.graded_grid(Lnm, 600, [Wp], ratio=12.0)
+    stack1d([(0, Wp, "Si", 0, 1e20), (Wp, Lnm, "Si", Nd, 0)], xs, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)],
+            models=models, solver=(2000, 1000, 500, 1e-9, 1e-7, 1.0, 1.0), T=T)
+    L.api3_solve()
+    cons = [M.Con(0, 0, 1, 0, 1, 0, 0., label="A"), M.Con(1, 0, 1, 0, 1, 0, 0., label="K")]
+    R = M.run_sweep(cons, [0], 0., -Vmax, int(round(Vmax / step)) + 1, max_fail=2)
+    A = L.api3_get_contact_A(0) * 1e4
+    J = np.abs(R["I"][:, 0]) / A; F = R["F"][:, 0] / A
+    bv, how = M.avalanche_bv(R["V"], J, R["conv"], thr=J0, vmin=0.5, floor=F)
+    return (abs(bv) if bv is not None else float("nan")), how
+
+
+def s33_btbt():
+    print("33. Band-to-band tunnelling (local Hurkx model): nothing in equilibrium, a uniform field against the "
+          "closed form, a large reverse current, the Zener voltage's temperature coefficient")
+    # 1. equilibrium: a p+/n+ junction (1e19 on both sides, a built-in peak field of ~1.3 MV/cm) carries no
+    #    current and generates nothing, although the field factor alone would give ~0.03 A/cm2
+    xs = M.graded_grid(200., 400, [100.], ratio=10.0)
+    stack1d([(0, 100, "Si", 0, 1e19), (100, 200, "Si", 1e19, 0)], xs, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)],
+            models=M.M_BTB)
+    L.api3_solve()
+    phi = line(PHI, xs, xs[:3], xs[:3]); Fcm = np.abs(np.gradient(phi, xs)) * 1e-2
+    G = line(33, xs, xs[:3], xs[:3]) * 1e-6
+    Jfull = Q * np.trapezoid(_G0_si(Fcm), xs * 1e2)
+    A = L.api3_get_contact_A(0) * 1e4
+    J0 = abs(M.api_conI(0)) / A
+    check(33, "equilibrium: the generation of a 1e19/1e19 junction (peak field "
+          f"{Fcm.max() / 1e6:.2f} MV/cm), relative to its field factor", float(np.max(G) / _G0_si(Fcm).max()), 0., 1e-12,
+          "range", f"(the field factor alone: {Jfull:.2g} A/cm2; terminal current {J0:.1e} A/cm2)")
+    # 2. a uniform field: p+ / 30 nm intrinsic / n+ (1e19), velocity saturation on.  The current is the field
+    #    factor integrated over the field the simulation solves, times the occupation of the energy window between
+    #    the contacts' quasi-Fermi levels at each node's mid-gap, f(phi_p - psi) - f(phi_n - psi) - up to a hundred
+    #    A/cm2, where the drifting carriers push n p far above ni^2 in the layer (Hurkx's factor at the node is -1
+    #    there, a recombination: the current would stop near q ni v_sat ~ 0.03 A/cm2)
+    Wi = 30.; xs = np.linspace(0, 110e-9, 441)
+    worst = 0.; rows = []
+    for VR in (2., 4., 6., 8.):
+        stack1d([(0, 40, "Si", 0, 1e19), (40, 40 + Wi, "Si", 1e10, 0), (40 + Wi, 110, "Si", 1e19, 0)], xs,
+                [(0, 0, -VR, 0.0), (1, 0, 0.0, 0.0)], models=M.M_BTB | M.M_VSAT)
+        ok = L.api3_solve()
+        phi = line(PHI, xs, xs[:3], xs[:3]); Fcm = np.abs(np.gradient(phi, xs)) * 1e-2
+        fermi = lambda e: 0.5 * (1.0 - np.tanh(0.5 * e))                       # 1/(1 + exp(e))
+        win = np.clip(fermi((-VR - phi) / VT) - fermi((0.0 - phi) / VT), 0.0, 1.0)
+        Jref = Q * np.trapezoid(_G0_si(Fcm) * win, xs * 1e2)
+        J = abs(M.api_conI(0)) / (L.api3_get_contact_A(0) * 1e4)
+        n = line(NN_, xs, xs[:3], xs[:3]); p = line(PP, xs, xs[:3], xs[:3]); ni = line(NIE, xs, xs[:3], xs[:3])
+        k = int(np.argmax(Fcm)); Dh = (ni[k] ** 2 - n[k] * p[k]) / ((n[k] + ni[k]) * (p[k] + ni[k]))
+        mid = (xs > 45e-9) & (xs < 65e-9)
+        rows.append((VR, J, Jref, float(np.mean(Fcm[mid])), Dh, ok))
+        worst = max(worst, abs(J / Jref - 1.0))
+    for VR, J, Jref, Fm, Dh, ok in rows:                  # (2 V: the window's edges carry much of it - 5 %)
+        check(33, f"uniform field: {VR:g} V across 30 nm i-Si (F = {Fm / 1e6:.2f} MV/cm): J against q int G(F) window dx",
+              J, Jref, 0.05 if VR < 3 else 0.01, "rel", f"(Hurkx's node factor at the peak: {Dh:+.2f}){'' if ok else ' (not converged)'}")
+    # 3. the Zener voltage's temperature coefficient: tunnelling breakdown (p+/n 3e18: the gap shrinks with
+    #    temperature, the voltage falls) against avalanche (p+/n 3e17: phonon scattering rises, the voltage rises);
+    #    both mechanisms on in both diodes; V at 1 A/cm2 from 300 to 350 K
+    mdl = M.M_DEFAULT | M.M_II | M.M_BTB
+    for Nd, Vmax, sgn, what in ((3e18, 5.0, -1, "tunnelling"), (3e17, 12.0, +1, "avalanche")):
+        v3, h3 = _zener_vz(Nd, 300., 1.0, mdl, Vmax)
+        v5, h5 = _zener_vz(Nd, 350., 1.0, mdl, Vmax)
+        tc = (v5 - v3) / 50.
+        check(33, f"{what} breakdown (n {Nd:.0e}): V at 1 A/cm2 {v3:.3f} V at 300 K, temperature coefficient "
+              f"({'negative' if sgn < 0 else 'positive'})", sgn * tc * 1e3, 0.3, 30.0, "range",
+              f"({tc * 1e3:+.2f} mV/K, {tc / v3 * 100:+.3f} %/K; {h3})")
+
+
+def _lit_t(layers, Ly, Ny, dense, light, tau0=None):
+    """A quasi-1-D vertical device (along y, 1 um x 1 um cell) for the light
+    checks: layers (y0, y1 nm, type, doping cm^-3), contacts on the y faces."""
+    regs = [M.Reg("Si", 0, y0, 0, 1000., y1, 1000., ty, N, f"layer {k}") for k, (y0, y1, ty, N) in enumerate(layers)]
+    cons = [M.con_full(2, 0, 0., "Front"), M.con_full(3, 0, 0., "Back")]
+    return dict(Lx=1000., Ly=Ly, Lz=1000., Nx=2, Ny=Ny, Nz=2, regs=regs, cons=cons, dense_x=[], dense_y=dense,
+                dense_z=[], light=light, tau0=tau0)
+
+
+def _collected(xs, G, layers_front, layers_back, L):
+    """q x the pairs a short-layer cell collects (A/cm^2): G (cm^-3 s^-1) at the
+    nodes xs (m) along the light; a front layer of width Wf (m, behind an
+    ohmic contact) collects a pair made at depth x with probability x/Wf, a
+    back layer of width Wb with (L - x)/Wb (minority carriers whose
+    diffusion length is long against the layer), the rest all of them."""
+    x = np.asarray(xs, float)
+    b = np.concatenate([[x[0]], 0.5 * (x[1:] + x[:-1]), [x[-1]]]); dl = np.diff(b) * 1e2      # cm
+    f = np.ones_like(x)
+    f = np.where(x < layers_front, x / layers_front, f)
+    f = np.where(x > L - layers_back, (L - x) / layers_back, f)
+    f[0] = f[-1] = 0.0
+    return Q * float(np.sum(G * f * dl))
+
+
+def s34_light():
+    print("34. Light: the generation adds up to the photons absorbed (Beer-Lambert), a photodiode collects them, "
+          "a light pulse's charge, a solar cell's J_sc, V_oc and fill factor against their closed forms")
+    import semioptics as SO
+    # 1. a p+/i/n+ photodiode (100 nm p+, 10 um i, 100 nm n+) at -5 V under 600 nm light, 10 W/m^2: the pairs made
+    #    in the semiconductor against Beer-Lambert, the photocurrent against the pairs the layers collect (all in the
+    #    depleted i-layer; in the thin p+ and n+ layers a minority carrier made at distance d from the contact,
+    #    w from the junction, reaches the junction with probability d/(d + w) - the contact takes the rest)
+    Lt = dict(on=True, spectrum="mono", wl=600., P=10., face="y-", R=0.0, shade=False)
+    t = _lit_t([(0, 10200, "n", 1e13), (0, 100, "p", 1e19), (10100, 10200, "n", 1e19)], 10200., 260,
+               [0., 100., 10100., 10200.], Lt)
+    t["cons"][0].V = -5.0
+    xs, ys, zs = M.setup_device(t, solver=SOLV, models=M.M_DEFAULT)
+    ok = M.api_resolve()
+    info = dict(M.LIGHT_INFO)
+    a = float(SO.alpha("Si", 600.)[0]) * 100.
+    phi = Lt["P"] * 600e-9 / (6.62607015e-34 * 2.99792458e8)
+    h0 = 0.5 * (ys[1] - ys[0]); h1 = 0.5 * (ys[-1] - ys[-2])
+    ref = phi * info["area"] * (np.exp(-a * h0) - np.exp(-a * (ys[-1] - h1)))   # off the contacts' half cells
+    check(34, "photodiode: the pairs the light makes in the semiconductor against Beer-Lambert (600 nm, "
+          f"1/alpha {1e6 / a:.2f} um)", info["absorbed"], ref, 1e-6, "rel")
+    G = field(36, (len(zs), len(ys), len(xs)))[len(zs) // 2, :, len(xs) // 2] * 1e-6
+    Jc = _collected(ys, G, 100e-9, 100e-9, ys[-1])
+    Il = M.api_conI(0); M.api_setlight(0.); M.api_resolve(); Id = M.api_conI(0); M.api_setlight(1.); M.api_resolve()
+    A = info["area"] * 1e4
+    check(34, "... its photocurrent at -5 V against what the layers collect", abs(Il - Id) / A, Jc, 0.005, "rel",
+          f"(J_ph {abs(Il - Id) / A * 1e3:.4g} mA/cm2, q x pairs made {Q * info['absorbed'] / A * 1e3:.4g}; dark "
+          f"{abs(Id):.2e} A)" + ("" if ok else " (not converged)"))
+    # 2. a light pulse: 1 ns of light (20 ps edges) on the same diode: the charge collected against the steady
+    #    photocurrent times the pulse (the transient's charge balance), the rise against the holes' transit time
+    s = M.tr_settings(dict(tgt="Front", wave=dict(kind="dc", v1=-5.0), circ=dict(kind="V"), t_end=3e-9, rtol=1e-3,
+                           light=dict(kind="pulse", v0=0., v1=1., td=2e-10, tr=2e-11, tw=1e-9, tf=2e-11)))
+    M.api_setlight(0.); M.api_resolve()
+    R = M.run_transient_dev(t["cons"], s, (t["Lx"], t["Ly"], t["Lz"]))
+    mt = R["metrics"]
+    trap = getattr(np, "trapezoid", None) or np.trapz
+    Qdc = abs(Il - Id) * float(trap(np.asarray(R["light"]), np.asarray(R["t"])))
+    check(34, "light pulse: the photo-charge collected against the steady photocurrent x the pulse (1 ns, -5 V)",
+          mt.get("Qph", 0.), Qdc, 0.01, "rel",
+          f"(rise {mt.get('tr_ph', float('nan')) * 1e12:.0f} ps, fall {mt.get('tf_ph', float('nan')) * 1e12:.0f} ps; "
+          f"10 um / v_sat,holes = {10e-4 / 8.37e6 * 1e12:.0f} ps)")
+    # 3. a silicon solar cell, 200 um, n+ emitter 300 nm / p base 1e16 / p+ BSF 1 um, long lifetime, AM1.5G with a
+    #    transparent front contact: J_sc against what the layers collect, V_oc against n kT/q ln(J_sc/J0 + 1) with
+    #    J0 and n from the same cell in the dark, the fill factor against Green's closed form
+    Lt = dict(on=True, spectrum="AM1.5G", suns=1.0, face="y-", R=0.0, shade=False)
+    t = _lit_t([(0, 200000, "p", 1e16), (0, 300, "n", 1e19), (199000, 200000, "p", 1e19)], 200000., 320,
+               [0., 300., 199000., 200000.], Lt, tau0=1e-3)
+    xs, ys, zs = M.setup_device(t, solver=SOLV, models=M.M_DEFAULT & ~M.M_TAU)
+    M.api_resolve(); info = dict(M.LIGHT_INFO)
+    G = field(36, (len(zs), len(ys), len(xs)))[len(zs) // 2, :, len(xs) // 2] * 1e-6
+    Jc = _collected(ys, G, 300e-9, 1000e-9, ys[-1])
+    cons = t["cons"]
+    Rl = M.run_sweep(cons, [1], 0., 0.70, 71)
+    sm = M.solar_metrics(Rl["V"], Rl["I"][:, 1], Lt, (t["Lx"], t["Ly"], t["Lz"]), conv=Rl["conv"])
+    check(34, "solar cell: J_sc against what the layers collect", sm["Jsc"], Jc, 0.01, "rel",
+          f"({sm['Jsc'] * 1e3:.3f} mA/cm2; the pairs AM1.5G makes in it: {info['Jph'] * 1e3:.3f})")
+    M.api_setlight(0.); M.api_setV(1, 0.); M.api_resolve()
+    Rd = M.run_sweep(cons, [1], 0., 0.70, 71)
+    V = np.asarray(Rd["V"]); Jd = np.asarray(Rd["I"])[:, 1] / (info["area"] * 1e4)
+    near = (V > sm["Voc"] - 0.06) & (V < sm["Voc"] + 0.03) & (Jd > 0)
+    nk = np.polyfit(V[near], np.log(Jd[near]), 1); n = 1.0 / (nk[0] * VT); J0 = float(np.exp(nk[1]))
+    voc = n * VT * np.log(sm["Jsc"] / J0 + 1.0)
+    check(34, f"... V_oc against n kT/q ln(J_sc/J0 + 1) (dark: n {n:.3f}, J0 {J0:.3g} A/cm2)", sm["Voc"], voc, 0.003,
+          "abs", "(V)")
+    v = sm["Voc"] / (n * VT); ff0 = (v - np.log(v + 0.72)) / (v + 1.0)
+    check(34, f"... fill factor against Green's (voc - ln(voc + 0.72))/(voc + 1) = {ff0:.4f}", sm["FF"], ff0, 0.01,
+          "abs", f"(efficiency {sm['eta'] * 100:.2f} %)")
+
+def s35_weighted_currents():
+    print("35. Terminal currents by weight functions: one current whatever path led to the bias point, the "
+          "current through the depletion region, and under light")
+    import ctypes
+    L.api3_get_contact_Iraw.restype = ctypes.c_double; L.api3_get_contact_Iraw.argtypes = [ctypes.c_int]
+    # a forward p+/n diode (section 3's) at 0.45 V reached by six paths: the reported current against the raw flux
+    # through the contact faces (the evaluation before 0.2.9)
+    Wp = 300.; Wn = 20000.; Lnm = Wp + Wn
+    xs = M.graded_grid(Lnm, 700, [Wp])
+
+    def build(sol=SOLV):
+        stack1d([(0, Wp, "Si", 0, 1e20), (Wp, Lnm, "Si", 1e16, 0)], xs, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)],
+                models=0, solver=sol)
+        L.api3_solve()
+
+    def at(v):
+        M.api_setV(0, v); M.api_resolve()
+        return M.api_conI(0), L.api3_get_contact_Iraw(0)
+    runs = []
+    build(); runs.append(at(0.45))
+    build(); at(0.35); at(0.40); runs.append(at(0.45))
+    build(); at(0.55); runs.append(at(0.45))
+    build(); [at(v) for v in np.linspace(0.1, 0.40, 7)]; runs.append(at(0.45))
+    build((2000, 1000, 500, 1e-8, 1e-6, 1.0, 1.0)); runs.append(at(0.45))
+    build((2000, 1000, 500, 1e-12, 1e-10, 1.0, 1.0)); runs.append(at(0.45))
+    I = np.array([r[0] for r in runs]); R = np.array([r[1] for r in runs])
+    sp = (I.max() - I.min()) / abs(I.mean()); spr = (R.max() - R.min()) / abs(R.mean())
+    check(35, "a diode at 0.45 V reached by six paths (directly, in steps, from above, three tolerances): the "
+          "spread of its current", sp, 0.0, 1e-6, "range", f"(the contact faces' flux: {spr:.1e})")
+    # the same current inside the depletion region: J_n + J_p at the node 100 nm into the n side, times the area
+    Jx = line(JNX, xs, xs[:3], xs[:3]) + line(JPX, xs, xs[:3], xs[:3])
+    k = int(np.argmin(np.abs(xs - (Wp + 100.) * 1e-9)))
+    A = L.api3_get_contact_A(0)
+    check(35, "... against the current density inside the depletion region x the area", I[-1], Jx[k] * A, 1e-5, "rel")
+    # a reverse-biased p+/n junction (1e19 / 1e16), 10 V: the leakage (1e-19 A per cell) - both terminals agree,
+    # the floor is a small fraction of it (the contact flux's was a quarter)
+    Wp = 1000.; Lnm = 4000.
+    xs = M.graded_grid(Lnm, 500, [Wp])
+    stack1d([(0, Wp, "Si", 0, 1e19), (Wp, Lnm, "Si", 1e16, 0)], xs, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)], models=0,
+            solver=(2000, 1000, 500, 1e-9, 1e-7, 1.0, 1.0))
+    L.api3_solve(); M.api_setV(0, -10.0); M.api_resolve()
+    Ia, Ic, Fa = M.api_conI(0), M.api_conI(1), M.api_conF(0)
+    check(35, f"reverse leakage at -10 V ({abs(Ia):.3g} A per cell): its resolution floor relative to it", Fa / abs(Ia),
+          0.0, 1e-3, "range", f"(raw contact fluxes {L.api3_get_contact_Iraw(0):+.3g} / {L.api3_get_contact_Iraw(1):+.3g} A)")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -2314,7 +2656,8 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             18: s18_parameters_analysis, 19: s19_mosfet_analysis, 20: s20_sic_anisotropy,
             21: s21_sic_channel, 22: s22_incomplete_ionisation, 23: s23_doping_profiles,
             24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient,
-            27: s27_newton, 28: s28_bjt_design, 29: s29_circuits}
+            27: s27_newton, 28: s28_bjt_design, 29: s29_circuits, 30: s30_switching, 31: s31_netlist_cycles,
+            32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2324,7 +2667,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

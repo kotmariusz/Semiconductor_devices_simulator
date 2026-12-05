@@ -198,6 +198,27 @@ try:
         app.nb.select(app.ti); pump(0.8)
     step("NMOS short sweep", nmos_sweep)
 
+    def light():                         # a solar cell under AM1.5G: J_sc, V_oc, FF, efficiency; the light map
+        app._load("Si Solar"); pump(0.5)
+        assert app.lt_on.get() and app._light()["spectrum"] == "AM1.5G", app._light()
+        app._sweep(); wait()
+        txt = app.res_par.get("1.0", "end")
+        assert "J_sc" in txt and "V_oc" in txt and "efficiency" in txt, txt
+        assert (app.ivd.get("light") or {}).get("on"), app.ivd.get("light")
+        app.nb.select(app.ts); pump(0.3)
+        app.sl_qty.set("log10 G light"); app._upd_slice(); pump(0.5)
+        app.lt_on.set(False); app._sweep(); wait()            # dark: no solar numbers
+        assert "J_sc" not in app.res_par.get("1.0", "end")
+    step("light: a solar cell under AM1.5G (J_sc, V_oc, FF, efficiency), the light map, dark again", light)
+
+    def zener():                         # band-to-band tunnelling + avalanche: the 5.1 V Zener's voltage at I_ZT
+        app._load("RW: Si Zener 5.1V (1N4733A)"); pump(0.5)
+        assert app.m_btb.get() and app.m_ii.get()
+        app._sweep(); wait()
+        txt = app.res_par.get("1.0", "end")
+        assert "BV" in txt or "breakdown" in txt.lower(), txt
+    step("band-to-band tunnelling: the 5.1 V Zener template's sweep and its breakdown", zener)
+
     def panels():
         redraw = {"td": app._ddev, "ts": app._upd_slice, "tb": app._upd_band_plot, "tc": app._upd_curr_plot,
                   "tf": app._upd_fi_plot, "ti": app._replot_iv, "tt": app._plot_tr}
@@ -427,6 +448,21 @@ try:
         s_ = app._tr_settings(); assert not M.tr_check(s_, M.con_groups(app._snapshot()[0]["cons"])), M.tr_check(s_, [])
         app.run_mode.set("sweep"); app._run_mode_changed(); pump(0.3)
     step("circuit netlist: the double-pulse template, its views and results file, a preset", circuit)
+
+    def gatecharge():                    # a gate-driven NMOS in a netlist: the gate-charge view and its numbers
+        app._load("NMOS"); pump(0.4)
+        app.run_mode.set("transient"); app._run_mode_changed(); pump(0.2)
+        app.tr_circ.set(dict(M.TR_CIRCUITS)["net"]); app._tr_kind_changed(); pump(0.2)
+        app._tr_net_set("Vdd dd 0 1.0\nIld dd d 1e-5\nDcl d dd is=1e-12 n=1\nIg 0 g pwl(0 0 1p 2e-11)\n"
+                        "device Gate=g Drain=d Source=0 Bulk=0\n")
+        app.tr_tend.set(2e-5); app.tr_tgt.set(next(k for k, v in app._gmap.items() if v == "Drain")); pump(0.2)
+        app._sweep(); wait()
+        m = app.trd["R"]["metrics"]
+        assert m.get("Qg_curve") and 0.8 < m.get("Vpl", 0) < 1.2 and m.get("Qgd", 0) > 0, M.tr_summary(m)
+        app.nb.select(app.tt); pump(0.4)
+        assert "Q_g" in M.tr_summary(m)
+        app.run_mode.set("sweep"); app._run_mode_changed(); pump(0.3)
+    step("switching: an NMOS gate charge in a netlist (current into the gate), its plot and numbers", gatecharge)
 
     def transient_steady():              # stabilized cycles with a smoothing capacitor: the search, the views, the file
         app._load("Transient: Si PiN half-wave rectifier with capacitor"); pump(0.4)

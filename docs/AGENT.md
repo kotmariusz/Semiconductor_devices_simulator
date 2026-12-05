@@ -41,7 +41,9 @@ without solving).
 | `diagnose DEVICE [--sweep] [--budget S] [--method M]` | why it does not converge; a remedy that works | - |
 | `grid DEVICE --vary PATH=v1,v2 [--vary2 …] [--auto-bv] -o FILE [--run]` | a comparison grid; `--auto-bv` makes every cell a breakdown sweep (reverse, to 1.15 × its own estimated BV, avalanche on) | comparison `.json` (+ `_results/`) |
 | `grid-run FILE [--force] [--method M]` | solve a grid's missing cells (overnight runs) | `_results/cell_*.npz` |
-| `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --netlist FILE --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles, the device in a circuit netlist | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
+| `tune DEVICE --vary PATH=LO:HI[:log] --target "METRIC=V" [--target "M>=V"] [--minimize M] [--set PATH=V] [--budget N] [-o DIR]` | search device parameters for targets: a root search (one parameter, one `=` target), golden section or Nelder-Mead otherwise; every run kept; best.json |
+| `calibrate DEVICE --data v_i.csv --fit PATH=LO:HI[:log] [--terminal T] [--scale log|lin]` | fit parameters to a measured I-V (Levenberg-Marquardt on log|I|): values, standard errors, fitted.json |
+| `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --netlist FILE --light-pulse "td,tr,tw,tf" --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles, the device in a circuit netlist, a photodiode's response to a light pulse | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
 | `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
 
 `DEVICE` is a device file (`.json`), a results file (`.npz`), a run folder or a template
@@ -71,8 +73,10 @@ failed).
 `regs[1].doping=2e17`, `regs[n drift].doping=…` (a label, or a unique part of it),
 `regs[*].mat=4H-SiC` (every semiconductor region), `cons[Gate].V=1.2`,
 `cons[Gate].stack=SiO2 0.5, HfO2 2`, `cons[Gate].metal=TiN`, `implants[0].peak=5e17`,
-`sweep.Ve=-600`, `sweep.N=121`, `sweep.cap=true`, `solver.avalanche=true`, `solver.T=400`,
-`solver.tau0=1e-7`, `Nx=80`. Shortcuts: `--bias "Gate=1,Drain=0.05"`,
+`sweep.Ve=-600`, `sweep.N=121`, `sweep.cap=true`, `solver.avalanche=true`, `solver.btbt=true`
+(band-to-band tunnelling), `solver.T=400`, `solver.tau0=1e-7`, `Nx=80`, `light.on=true`,
+`light.spectrum=mono`, `light.wl=850`, `light.P=10` (W/m²), `light.suns=1`, `light.face=y-`,
+`light.R=0.03`, `light.shade=false`. Shortcuts: `--bias "Gate=1,Drain=0.05"`,
 `--sweep "tgt=Gate,Vs=0,Ve=1.2,N=49"`, `--material Si=4H-SiC`, `--scale-mesh 1.5`.
 
 ## What `check` computes
@@ -88,7 +92,15 @@ From the device file alone (no solving), with the solver's own material paramete
   (the depletion reaches the next junction at another potential), reach-through (it reaches
   a contact), pinch-off (a neck between two layers at the same potential, e.g. a JFET neck
   or a JBS gap), and the avalanche breakdown voltage by the ionisation integral - against
-  those voltages and the impact-ionisation switch. Mesh lines across each depletion layer.
+  those voltages and the impact-ionisation switch; the band-to-band tunnelling current of
+  the local model on the same field (inside the energy window between the two sides'
+  quasi-Fermi levels) and the voltage where it reaches 1 A/cm² - a warning when it matters
+  and the `btbt` switch is off, and which mechanism comes first. Mesh lines across each
+  depletion layer.
+- **Light** (a `light` block that is on): the share of the entering photons the
+  semiconductor absorbs and the photocurrent that makes at most (q × pairs made per area of
+  the lit face); warnings when contacts shade the whole face or nothing on the path absorbs
+  (only Si, GaAs and Ge have absorption data).
 - **Gates** (oxide boundary conditions): V_FB, long-channel V_th, maximum depletion, the
   oxide field over the bias conditions, the channel length and natural length λ (L/λ),
   whether the gate sweep reaches V_th; model advice (MLDA, Lombardi, tunnelling).
@@ -109,7 +121,10 @@ BV against the 1-D ionisation integral; R_on,sp against the material's unipolar 
 that BV; MOSFET subthreshold swing against 59.5 mV/dec·(1 + C_dep/C_ox) and the thermionic
 limit, V_th against the long-channel value, field-effect mobility against the universal
 curve, I_on/I_off; β, collector ideality, f_T and the Kirk current of a BJT; C_max against
-C_ox. It ends with the mesh-confidence advice.
+C_ox. Under light: J_sc, V_oc, FF and the efficiency (AM1.5G), the fill factor against
+Green's closed form for an ideal diode with that V_oc, the share of the pairs made that the
+contacts collect; a photodiode's responsivity and external quantum efficiency (monochromatic
+light). It ends with the mesh-confidence advice.
 
 ## Time domain: `transient`
 
@@ -152,6 +167,17 @@ paths such as `transient.wave.f=1e6`, `transient.circ.R=5`; `grid DEVICE --vary
 "transient.wave.f=1e3,1e5,1e6" --vary2 "solver.tau0=1e-7,1e-6,1e-5"` makes the frequency ×
 lifetime grid of the Compare devices example.
 
+**Stabilized cycles of a netlist.** `--stabilize` works with a netlist when one of its sources or
+switches is periodic (the longest period counts): the cycles are compared end to end and the slow
+states (inductor currents, capacitor voltages, a motor's speed) extrapolated; `--max-cycles`,
+`--record-cycles`, `--no-accel` as for the built-in circuit.
+
+**A light pulse: `--light-pulse "delay, rise, width, fall[, frequency]"`** (seconds, Hz)
+switches the device's light (its `light` block, on) during the run - dark, then on for the
+width, then dark again; the terminal is usually held (`--shape dc --high -5 --circuit V`).
+The metrics give the photocurrent, its 10-90 % rise after the light's rise, its fall, and
+the share of the pairs the pulse made that the contacts collected (`coll`).
+
 **A circuit: `--netlist FILE`.** The device's terminals in a SPICE-like circuit (die values,
 node 0 ground): `R`, `C`/`L` (`ic=`), `V`/`I` sources (`pulse(v0 v1 td tr tf pw [per])`,
 `sin(off ampl f [td])`, `step(v0 v1 td [ramp])`, `pwl(t v …)`, a constant), `D` (compact
@@ -161,7 +187,7 @@ sources), `M` (DC motor: `r= l= e=`, or `k= j= b= tl= w0=` for the speed), and t
 carry device terminals (nodes held by ideal sources do not count); the coupled Newton must fit
 the mesh. `--terminal` picks the terminal whose current the numbers (I_RM, t_rr, Q_rr) and the
 plot use (default: the first in the device line); `--t-end` or `--periods` (of the netlist's
-periodic sources) sets the length; no `--stabilize`. The csv gains every node voltage `V(node)`
+periodic sources) sets the length; `--stabilize` with a periodic source. The csv gains every node voltage `V(node)`
 and element current `I(name)`; `params.json` → `transient.metrics` the energy of every element
 over the run (`E_name`, J, negative = delivered), the energy balance `Ebal` (Tellegen: ~0),
 with a periodic source the mean power `P_name` and every inductor's `Imean_L`/`ripple_L` over
@@ -223,3 +249,28 @@ comparison results, the check on every template, every family (check, run, asses
 results files, grids, the waveform, the transient (reverse recovery, the circuit equation,
 rectification against frequency) and the command line. Change `MATERIALS` in
 semiagent.py together with `mat_init()`.
+
+## Tune and calibrate
+
+`tune` runs the device (`run`: bias point and sweep) once per evaluation, each derived with the
+`--vary` values (and the fixed `--set` edits) in its own folder `eval01/ …`, and reads the metrics from
+the run's params (a bare name is looked up in `metrics`: `BV`, `Vth`, `SS`, `beta_max`, `VA`, …; a
+dotted path reaches anything: `metrics.extras.bjt.fT_max_Hz`). One parameter and one `=` target: the
+range's ends must bracket the target, then secant steps safeguarded by bisection (Illinois); a run whose
+metric falls outside the bracket's values is not trusted (a noisy metric). Otherwise a penalty objective:
+the targets' relative violations squared × 100, plus the metric to minimize (or minus the one to
+maximize) - golden section for one parameter, Nelder-Mead in the unit cube (log axes where asked) for
+more. Resolution: a metric read from a sweep is only as fine as the sweep (`--set sweep.N=241` for a
+breakdown voltage). Example - the drift doping of a 300 V PiN for BV = 200 V (6 runs, 1.385e15 cm⁻³):
+
+```
+python3 semiagent.py new pin --bv 300 -o pin.json
+python3 semiagent.py tune pin.json --vary "regs[0].doping=8e14:4e15:log" --target "BV=200" --set sweep.N=241
+```
+
+`calibrate` sweeps the terminal over the data's voltages for every trial and compares log|I| (or I with
+`--scale lin`); the parameters move in their ranges' unit coordinates (log where asked), the Jacobian by
+differences; it refuses fewer points than parameters and warns when JᵀJ is ill-conditioned (the data do
+not decide the parameters separately). The data file: two columns, V and I (A for the die; a header line
+is skipped).
+

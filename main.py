@@ -146,8 +146,9 @@ sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 try:
     import semimesh as SM                  # triangular-prism mesher (same folder)
     import semidefects as SD               # defects: library, shapes, mapping onto a mesh
+    import semioptics as SO                # light: absorption data, AM1.5G, the optical generation
 except ImportError as e:
-    _fatal(f"semimesh.py and semidefects.py must be in the same folder as main.py ({e})")
+    _fatal(f"semimesh.py, semidefects.py and semioptics.py must be in the same folder as main.py ({e})")
 
 # ══════════════════════════════════════════════════════════════
 #  C LIBRARY
@@ -1295,6 +1296,11 @@ def T_igbt():
 def T_solar():
     """Si Solar Cell — vertical PV with light entering from top
     n+/p/p+ stack with front grid contact and full-area back contact.
+    Light on: AM1.5G, 1 sun through the top, no reflection (an ideal
+    antireflection coating); the finger is taken as transparent (in this
+    0.3 um slice it would shade 40 %, a real grid shades ~4 %: switch
+    'Contacts on that face shade' on to see it).  A 3 um absorber takes in
+    only a third of the sunlight: J_sc is a thin-film cell's.
 
     Block stacking:
       Layer 1: p-base absorber (background)
@@ -1319,7 +1325,8 @@ def T_solar():
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
                 ivc=1,ivS=-0.1,ivE=0.7,ivN=33,
                 dense_x=[Lx/2.],dense_y=[0.,em_dep,bsf_top,Ly],dense_z=[],
-                desc="Si solar cell — vertical, light enters top, n+/p/p+ stack")
+                light=dict(on=True,spectrum="AM1.5G",suns=1.,face="y-",R=0.,shade=False),
+                desc="Si solar cell — vertical, AM1.5G through the top, n+/p/p+ stack")
 
 def T_sic_pn():
     """4H-SiC PiN power diode — high voltage rectifier
@@ -1615,31 +1622,40 @@ def T_rw_schottky_1n5819():
                 desc="Si Schottky rectifier 40V/1A (1N5819-like) - Mo barrier, phi_B 0.68 eV")
 
 def T_rw_zener_5v1():
-    """Si Zener voltage reference, 5.1 V class (1N4733A-like).
-    Both sides degenerate (p+ 5e19 / n+ 2e19) so the junction is only ~10 nm
-    wide and the field reaches >5 MV/cm at 5 V - the tunnelling regime.
-    NOTE: no band-to-band tunnelling model, so the 5.1 V knee is NOT
-    reproduced. What IS correct and instructive is the ultra-thin, ultra-high
-    field depletion layer that makes Zener action possible.  Leave impact
-    ionisation off here: the local avalanche model ignores the dead space of
-    a 10 nm junction (carriers cannot gain the ionisation energy in so short
-    a distance) and would show an avalanche that a real junction this thin
-    does not have."""
-    Lx,Ly,Lz = 400., 300., 400.; Nx,Ny,Nz = 6, 200, 6
+    """Si Zener voltage reference, 5.1 V (1N4733A class: 5.1 V at I_ZT = 49 mA,
+    Z_ZT <= 7 ohm, Z_ZK <= 550 ohm at 1 mA, I_R <= 10 uA at 1 V, temperature
+    coefficient -0.01 ... +0.04 %/K).
+    One-sided p+ (1e20) / n (1.6e18) junction on an n+ substrate, die 0.25 mm2:
+    at 5 V its depletion layer is ~70 nm thin and the peak field ~1.6 MV/cm,
+    where both breakdown mechanisms work - band-to-band tunnelling (its
+    voltage falls with temperature) and avalanche (rises).  Both models on:
+    5.12 V at 49 mA, +0.022 %/K (300 -> 350 K), Z_ZT 4.7 ohm, Z_ZK 370 ohm -
+    a 5 V Zener is where the two temperature coefficients nearly cancel,
+    which is why references are built near 5-6 V.  The BV knee is set to the
+    I_ZT density (49 mA / 0.25 mm2 = 19.6 A/cm2): the I-V tab's BV is V_Z.
+    Switch either model off (Solver page) to see the other alone.  The
+    leakage at 1 V is the ideal junction's (3.6 nA), far below the data
+    sheet's 10 uA limit; no package or spreading resistance, so past the knee
+    the current climbs steeply - the sweep stops at -5.5 V."""
+    Lx,Ly,Lz = 1000., 1000., 1000.; Nx,Ny,Nz = 3, 400, 3
     regs=[
-        Reg("Si",0,0,0,Lx,Ly,Lz,      "n",2e19,"n+ cathode side"),
-        Reg("Si",0,0,0,Lx,150,Lz,     "p",5e19,"p+ anode side"),
+        Reg("Si",0,0,0,Lx,Ly,Lz,      "n",1e19,"n+ substrate (cathode)"),
+        Reg("Si",0,0,0,Lx,800,Lz,     "n",1.6e18,"n layer"),
+        Reg("Si",0,0,0,Lx,150,Lz,     "p",1e20,"p+ anode"),
     ]
     cons=[con_full(2,0,0.,"Anode"), con_full(3,0,0.,"Cathode")]
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
-                ivc=0,ivS=-8.,ivE=0.9,ivN=41,
-                dense_x=[],dense_y=[],dense_z=[],
-                desc="Si 5.1V Zener (1N4733A-like) - 10nm junction, >5 MV/cm")
+                ivc=0,ivS=-5.5,ivE=0.9,ivN=65,bv_thr=19.6,
+                models=M_DEFAULT|M_II|M_BTB,power=dict(area=0.25),
+                dense_x=[],dense_y=[150.,800.],dense_z=[],
+                desc="Si 5.1 V Zener (1N4733A class) - tunnelling + avalanche, 0.25 mm2")
 
 def T_rw_pin_photodiode():
     """Si PIN photodiode, visible/NIR (BPW34-like).
     Thick 30 um near-intrinsic absorber gives a wide depletion at low reverse
-    bias -> low capacitance, fast response. Run at -5 V (fully depleted)."""
+    bias -> low capacitance, fast response. Run at -5 V (fully depleted).
+    Light on: 850 nm, 1 mW/cm2 (10 W/m2) through the top, the anode taken as
+    transparent (a real one is a ring around the window).  Die 7.5 mm2."""
     Lx,Ly,Lz = 2000., 32000., 2000.; Nx,Ny,Nz = 8, 180, 6
     regs=[
         Reg("Si",0,0,0,Lx,Ly,Lz,        "n",5e12, "i (nu) absorber"),
@@ -1649,13 +1665,16 @@ def T_rw_pin_photodiode():
     cons=[con_full(2,0,-5.,"Anode (p+)"), con_full(3,0,0.,"Cathode (n+)")]
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
                 ivc=0,ivS=-20.,ivE=0.5,ivN=41,
-                dense_x=[],dense_y=[],dense_z=[],
-                desc="Si PIN photodiode (BPW34-like) - 30um depleted absorber")
+                dense_x=[],dense_y=[],dense_z=[],power=dict(area=7.5),
+                light=dict(on=True,spectrum="mono",wl=850.,P=10.,face="y-",R=0.,shade=False),
+                desc="Si PIN photodiode (BPW34-like) - 30um depleted absorber, 850 nm light")
 
 def T_rw_ge_photodiode():
     """Ge PIN photodiode for 1310/1550 nm fibre optics.
     Ge Eg=0.66 eV -> cutoff ~1.88 um, so it covers both telecom windows.
-    Thin 5 um absorber because Ge absorbs strongly."""
+    Thin 5 um absorber because Ge absorbs strongly.
+    Light on: 1550 nm, 1 mW/cm2 (10 W/m2) through the top (the anode taken
+    as transparent)."""
     Lx,Ly,Lz = 1000., 6200., 1000.; Nx,Ny,Nz = 8, 130, 6
     regs=[
         Reg("Ge",0,0,0,Lx,Ly,Lz,        "n",1e13, "i-Ge absorber"),
@@ -1666,7 +1685,8 @@ def T_rw_ge_photodiode():
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
                 ivc=0,ivS=-10.,ivE=0.4,ivN=41,
                 dense_x=[],dense_y=[],dense_z=[],
-                desc="Ge PIN photodiode 1310/1550nm telecom - Eg=0.66 eV")
+                light=dict(on=True,spectrum="mono",wl=1550.,P=10.,face="y-",R=0.,shade=False),
+                desc="Ge PIN photodiode 1310/1550nm telecom - Eg=0.66 eV, 1550 nm light")
 
 def T_metal_contacts():
     """Metal contacts: ohmic or rectifying - aluminium on silicon.
@@ -2315,6 +2335,90 @@ def T_nl_dpt():
              desc="Circuit: double-pulse test - the Si PiN (600 V, 10 mm², τ = 1 µs) as the freewheeling diode, "
                   "400 V / 10 A, its reverse recovery under the switch's di/dt")
     return t
+NL_DPT_MOS="""* Double-pulse test of the power MOSFET: clamped inductive switching.
+* The run starts at the end of the first pulse: 20 A in the load inductor,
+* the MOSFET on.  It turns off (E_off: the drain voltage rises to V_DC, then
+* the diode takes the current), the current freewheels, and it turns on
+* again into the diode (E_on with the diode's recovery).  The gate driver:
+* 0 / 5 V through R_G; L_s is the stray inductance of the loop.
+Vdc   dc 0   28
+Lload dc sw  10u ic=20
+Dfw   sw dc  is=1e-9 n=1.5 rs=5m cj=300p tt=10n   ; the freewheeling diode (compact)
+Ls    sw d   5n
+Vg    gd 0   pwl(0 5 20n 5 30n 0 250n 0 260n 5)
+Rg    gd g   10
+device Gate=g Drain=d Source=0
+"""
+NL_QG_MOS="""* Gate charge (JESD24-2 style): a constant current into the gate, the
+* drain held at 20 A by a large inductor and clamped at V_DD by a diode.
+* V_GS rises to the threshold (Q_gs), stalls on the Miller plateau while
+* the drain falls (Q_gd), then rises again (Q_g) until the clamp (5 V).
+Vdd   dd 0   28
+Lld   dd d   10m ic=20
+Dcl   d dd   is=1e-9 n=1.5
+Ig    0 g    pwl(0 0 10n 1m)      ; 1 mA into the gate
+Dz    g gz   is=1e-12 n=1         ; the gate clamp: V_GS stops at 5 V + a diode drop
+Vz    gz 0   5
+Rgs   g 0    10meg                ; the gate's pull-down (the start: off)
+device Gate=g Drain=d Source=0
+"""
+
+NL_RES_MOS="""* Switching times, the datasheet's test (IRLZ44N: Fig. 10): a resistive
+* load R_D from V_DD, the gate driven 0 -> 5 -> 0 V through R_G.
+* t_d(on) from 10 % of V_GS to 10 % of I_D, t_r 10 -> 90 % of I_D; t_d(off)
+* from 90 % of V_GS to 90 % of I_D, t_f 90 -> 10 % (here I_D = (V_DD - V_DS) / R_D).
+Vdd   dd 0   28
+Rd    dd d   1.12
+Vg    gd 0   pwl(0 0 10n 0 12n 5 300n 5 302n 0)
+Rg    gd g   3.4
+device Gate=g Drain=d Source=0
+"""
+
+def _mos_switch_tpl(netlist,t_end,desc):
+    """The IRLZ44N-like cell as a 4.6 mm^2 die (R_DS(on) ~25 mOhm at 5 V),
+    its gates and sources joined, in a circuit netlist."""
+    t=T_rw_mosfet_irlz44n()
+    for c in t["cons"]:
+        if c.label.startswith("Gate"): c.net="Gate"
+        if c.label.startswith("Source"): c.net="Source"
+    t["power"]=dict(area=4.6,rsp=0.,rpkg=0.)
+    t.update(run="transient",tran=dict(tgt="Drain",circ=dict(kind="net"),netlist=netlist,t_end=t_end,rtol=1e-3),desc=desc)
+    return t
+def T_nl_dpt_mos():
+    """Circuit: double-pulse test of the Si power MOSFET (IRLZ44N-like cell, a 4.6 mm^2 die).
+
+    28 V, 20 A, a 0/5 V gate driver through 10 Ohm, 5 nH of stray loop
+    inductance, a compact freewheeling diode.  The run starts with the
+    current in the MOSFET (the end of the first pulse): turn-off at 20 ns
+    (E_off, t_d(off), t_f, the V_DS overshoot L_s di/dt), the current
+    freewheels, turn-on at 250 ns (E_on, t_d(on), t_r, the current peak of
+    the diode's recovery).  The Transient tab shades the E_on/E_off windows.
+    SLOW: the device is 2-D and hard switching keeps the coupled Newton at
+    small steps - the run takes tens of minutes (40-60 min on 2 cores); the
+    gate-charge and resistive-switching templates take one to two."""
+    return _mos_switch_tpl(NL_DPT_MOS,400e-9,"Circuit: double-pulse test - the Si power MOSFET (IRLZ44N-like, 4.6 mm²) "
+                           "switching 20 A at 28 V through R_G = 10 Ω: E_on, E_off, switching times (slow: tens of "
+                           "minutes)")
+def T_nl_res_mos():
+    """Circuit: switching times of the Si power MOSFET in the datasheet's
+    resistive-load test (IRLZ44N-like cell, a 4.6 mm^2 die).
+
+    V_DD 28 V, R_D 1.12 Ohm (25 A), the gate 0 -> 5 -> 0 V through 3.4 Ohm
+    - the conditions of the IRLZ44N datasheet's switching times (t_d(on)
+    11 ns, t_r 84 ns, t_d(off) 26 ns, t_f 15 ns).  The simulated cell was
+    sized for R_DS(on); its gate-drain overlap is smaller than the real
+    die's (the cell's Q_gd is a few nC against the datasheet's 25), so it
+    switches faster - compare the gate-charge template.  About 4 minutes."""
+    return _mos_switch_tpl(NL_RES_MOS,600e-9,"Circuit: switching times - the Si power MOSFET (IRLZ44N-like, 4.6 mm²) "
+                           "in the datasheet's resistive-load test: 28 V, 25 A, R_G 3.4 Ω, 0/5 V")
+def T_nl_qg_mos():
+    """Circuit: gate charge of the Si power MOSFET (IRLZ44N-like cell, a 4.6 mm^2 die).
+
+    1 mA into the gate, the drain held at 20 A and clamped at 28 V: V_GS
+    against Q_G = I_G t - the threshold, the Miller plateau (Q_gd) and Q_g.
+    The Transient tab draws V_GS (and V_DS) against Q_G."""
+    return _mos_switch_tpl(NL_QG_MOS,12e-6,"Circuit: gate charge - the Si power MOSFET (IRLZ44N-like, 4.6 mm²): "
+                           "1 mA into the gate, 20 A clamped at 28 V: Q_gs, Q_gd, Miller plateau")
 def T_nl_motor():
     """Circuit: PWM into a DC motor with the PiN diode freewheeling.
 
@@ -2727,8 +2831,9 @@ def T_rw_solar_perc():
     rear contact. Base thinned to 60 um (real PERC wafers are 160-180 um) to
     keep the vertical aspect ratio tractable; the emitter and BSF fields,
     which set Voc, are unaffected.
-    NOTE: there is no optical generation model, so this shows the dark
-    electrostatics and dark I-V, not a photo I-V curve."""
+    Light on: AM1.5G, 1 sun, 3 % front reflectance (texture + SiNx); the
+    finger taken as transparent (in this 3 um slice it would shade 30 %,
+    a real grid ~4 %).  No light trapping: the 60 um base absorbs one pass."""
     Lx,Ly,Lz = 3000., 61500., 500.; Nx,Ny,Nz = 20, 170, 4
     regs=[
         Reg("Si",0,0,0,Lx,Ly,Lz,           "p",1.5e16,"p base absorber"),
@@ -2740,7 +2845,8 @@ def T_rw_solar_perc():
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
                 ivc=1,ivS=-0.2,ivE=0.75,ivN=39,
                 dense_x=[],dense_y=[],dense_z=[],
-                desc="Si PERC solar cell (thin wafer) - dark electrostatics only")
+                light=dict(on=True,spectrum="AM1.5G",suns=1.,face="y-",R=0.03,shade=False),
+                desc="Si PERC solar cell (thin wafer) - AM1.5G, 1 sun")
 
 def T_rw_thyristor_800v():
     """Si thyristor / SCR, 800 V class (BT151-like).
@@ -3435,6 +3541,9 @@ TEMPLATES = {
     "Transient: Si PiN half-wave rectifier with capacitor": T_tr_pin_smoothing,
     "Circuit: double-pulse test, PiN as the DUT":  T_nl_dpt,
     "Circuit: PWM motor drive, PiN freewheeling":  T_nl_motor,
+    "Circuit: double-pulse test, Si power MOSFET": T_nl_dpt_mos,
+    "Circuit: gate charge, Si power MOSFET":       T_nl_qg_mos,
+    "Circuit: switching times, Si power MOSFET":   T_nl_res_mos,
     # ── short-channel effects grid (planar / FinFET / GAA x 3 gate lengths) ──
     **SCE_TEMPLATES,
     **BJT_TEMPLATES,
@@ -3496,7 +3605,9 @@ TEMPLATE_GROUPS = [
         "Avalanche: Si p+n diode breakdown","Avalanche: NPN BV_CBO, BV_CES, BV_CEO"]),
     ("Time domain (transient)", ["Transient: Si PiN rectifier vs frequency",
         "Transient: Si PiN reverse recovery (t_rr)", "Transient: Si PiN half-wave rectifier with capacitor",
-        "Circuit: double-pulse test, PiN as the DUT", "Circuit: PWM motor drive, PiN freewheeling"]),
+        "Circuit: double-pulse test, PiN as the DUT", "Circuit: PWM motor drive, PiN freewheeling",
+        "Circuit: double-pulse test, Si power MOSFET", "Circuit: gate charge, Si power MOSFET",
+        "Circuit: switching times, Si power MOSFET"]),
 ]
 def template_groups():
     """[(category, [names])] covering every template exactly once."""
@@ -3920,7 +4031,79 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
             nodes=np.nonzero(m)[0]
             if len(nodes): api_cnodes(cid,len(nodes),_ip(nodes),_dp(np.zeros(len(nodes))))
     _load_defects(dd); _apply_tau0(t,mids)
+    _apply_light(t,xs,ys,zs)
     return xs,ys,zs
+
+LIGHT_INFO={}              # the light set up in the core (setup_device): see _apply_light
+def light_estimate(t):
+    """The light of a template/device dict without the core: on the tensor
+    lines, every node (contacts included) - for the agent's check.  None in
+    the dark; else dict(L, P_in W/m^2, area m^2, lit, photons per s entering
+    the cell, made: pairs per s made in the semiconductor, Jmade A/cm^2,
+    frac: made / photons, mats: the lit semiconductors without absorption
+    data)."""
+    L=SO.light_settings(t.get("light"))
+    if not L["on"]: return None
+    xs,ys,zs=make_grid(t)
+    names=_node_names(t["regs"],owner_grid(t["regs"],xs,ys,zs)).reshape(len(zs),len(ys),len(xs))
+    semi=~np.isin(names.astype(str),list(INSULATORS))
+    names=np.where(np.isin(names.astype(str),[m for m in INSULATORS if m not in SO.OPAQUE]),"",names)
+    G,info=SO.tensor_generation(L,xs,ys,zs,names,_light_shade(t,L,xs,ys,zs))
+    cw=lambda v: np.diff(np.concatenate([[v[0]],0.5*(v[1:]+v[:-1]),[v[-1]]]))
+    vol=cw(zs)[:,None,None]*cw(ys)[None,:,None]*cw(xs)[None,None,:]
+    made=float(np.sum(np.where(semi,G,0.)*vol))
+    A=SO.face_area(L,(t["Lx"],t["Ly"],t["Lz"])); ph=info["phi_in"]*A*info["lit"]
+    dark=sorted(set(str(n) for n in names[semi].ravel() if str(n) and not SO.has_data(str(n))))
+    return dict(L=L,P_in=info["P_in"],area=A,lit=info["lit"],photons=ph,made=made,
+                Jmade=QE*made/(A*1e4) if A>0 else 0.,frac=made/ph if ph>0 else 0.,mats=dark)
+def _light_shade(t,L,xs,ys,zs):
+    """True on the tensor-grid columns under a contact on the lit face (contacts shade unless L['shade'] is off)."""
+    if not L.get("shade",True): return None
+    fi={"x-":0,"x+":1,"y-":2,"y+":3,"z-":4,"z+":5}[L["face"]]
+    sh=np.zeros((len(zs),len(ys),len(xs)),dtype=bool); any_=False
+    for con in t["cons"]:
+        if con.face!=fi: continue
+        i0,i1,j0,j1=con.to_idx(len(xs),len(ys),len(zs),xs,ys,zs)
+        if fi<=1: sh[j0:j1+1,i0:i1+1,:]=True       # x faces: i over y, j over z
+        elif fi<=3: sh[j0:j1+1,:,i0:i1+1]=True     # y faces: i over x, j over z
+        else: sh[:,j0:j1+1,i0:i1+1]=True           # z faces: i over x, j over y
+        any_=True
+    return sh if any_ else None
+
+def _apply_light(t,xs,ys,zs,pos=None,own_t=None):
+    """Light the device in the core when t['light'] is on (setup_device): the
+    optical generation of semioptics on the tensor lines (the prism mesh: at
+    its nodes, from the tensor lines' columns).  LIGHT_INFO: on, the settings
+    (L), P_in (W/m^2), area (m^2 of the lit face), lit (unshaded fraction),
+    photons (per s entering the cell), absorbed (pairs per s made in the
+    semiconductor), Jph (q absorbed / area, A/cm^2)."""
+    LIGHT_INFO.clear()
+    L=SO.light_settings(t.get("light"))
+    if not L["on"]:
+        api_setgopt(None); return
+    names=_node_names(t["regs"],owner_grid(t["regs"],xs,ys,zs)).reshape(len(zs),len(ys),len(xs))
+    names=np.where(np.isin(names.astype(str),[m for m in INSULATORS if m not in SO.OPAQUE]),"",names)
+    G,info=SO.tensor_generation(L,xs,ys,zs,names,_light_shade(t,L,xs,ys,zs))
+    if pos is not None:                             # prism mesh: from the tensor columns, linear along the light
+        P=np.asarray(pos,float).reshape(-1,3); ax="xyz".index(L["face"][0]); lines=[np.asarray(v,float) for v in (xs,ys,zs)]
+        idx=[np.clip(np.searchsorted(lines[a],P[:,a]),0,len(lines[a])-1) for a in range(3)]
+        for a in range(3):                         # nearest line laterally
+            if a==ax: continue
+            v=lines[a]; i=idx[a]; im=np.clip(i-1,0,len(v)-1)
+            idx[a]=np.where(np.abs(v[im]-P[:,a])<np.abs(v[i]-P[:,a]),im,i)
+        v=lines[ax]; j1=np.clip(np.searchsorted(v,P[:,ax]),1,len(v)-1); j0=j1-1
+        w=np.clip((P[:,ax]-v[j0])/np.maximum(v[j1]-v[j0],1e-30),0.,1.)
+        def at(j):
+            ii=[idx[0],idx[1],idx[2]]; ii[ax]=j; return G[ii[2],ii[1],ii[0]]
+        Gn=(1.-w)*at(j0)+w*at(j1)
+    else:
+        Gn=G.ravel()
+    api_setgopt(_dp(np.ascontiguousarray(Gn,dtype=float)))
+    api_setlight(1.); S=api_lightpairs()
+    A=SO.face_area(L,(t["Lx"],t["Ly"],t["Lz"]))
+    LIGHT_INFO.update(on=True,L=L,P_in=info["P_in"],area=A,lit=info["lit"],photons=info["phi_in"]*A*info["lit"],
+                      absorbed=float(S) if S is not None and S>=0 else float("nan"),
+                      Jph=(QE*float(S)/(A*1e4)) if (S is not None and S>=0 and A>0) else float("nan"))
 
 def _setup_tri(t, solver, models, T, volt):
     """setup_device on the triangular-prism mesh."""
@@ -3969,6 +4152,7 @@ def _setup_tri(t, solver, models, T, volt):
     api_walls(_dp(pm.walls(kind,robin)))
     pm.kind_setup=kind; pm.mat_setup=mat
     _load_defects(dd); _apply_tau0(t,mids)
+    _apply_light(t,xs,ys,zs,pos=pos)
     _PRISM=pm
     return xs,ys,zs
 
@@ -3981,7 +4165,8 @@ _PULL_Q=[("phi",0,1.),("n",1,1e-6),("p",2,1e-6),("Ec",3,1.),("Ev",4,1.),
          ("mn",10,1e4),("mp",11,1e4),("R",12,1e-6),("kind",13,1.),("Nnet",14,1e-6),
          ("Jg",27,1e-4),("Lqn",28,1.),("Lqp",29,1.),
          ("Qtrap",31,1e-6),("Ntrap",32,1e-6),
-         ("Gii",33,1e-6),("Nion",35,1e-6)]  # J in A/cm2, quantum potentials in eV, traps in cm^-3, avalanche generation in cm^-3 s^-1
+         ("Gii",33,1e-6),("Nion",35,1e-6),("Gopt",36,1e-6)]  # J in A/cm2, quantum potentials in eV, traps in cm^-3,
+                                                              # generation (avalanche + band-to-band; light) in cm^-3 s^-1
 def pull():
     if _PRISM is not None and api_isgraph():
         d=_pull_prism(_PRISM)
@@ -4074,6 +4259,11 @@ api_trapadd = _opt("api3_trap_add",I,I,I,IP,DP,default=0)                  # sid
 api_qadd    = _opt("api3_charge_add",I,I,IP,DP,default=0)                  # n,nodes,rho(q/m^3)
 api_settau  = _opt("api3_set_mat_tau",I,I,D,D,default=0)                    # mat idx, tau_n0, tau_p0 (s)
 api_csums   = _opt("api3_carrier_sums",V,DP)                                # out[2]: sum n dV, sum p dV
+# light: the optical generation at full light per node (m^-3 s^-1; NULL dark) and its level (0-1)
+api_setgopt = _opt("api3_set_gopt",D,DP,default=-1.)                         # -> 0 (-1 before a grid)
+api_lightpairs=_opt("api3_light_pairs",D,default=-1.)                        # pairs/s the full light makes
+api_setlight= _opt("api3_set_light",V,D)
+api_getlight= _opt("api3_get_light",D,default=0.)
 # transient (time domain, see run_transient): BDF1/BDF2 storage terms in the core
 api_trbegin = _opt("api3_tr_begin",I,default=0)                             # present state = level at t = 0
 api_trrest  = _opt("api3_tr_restart",V)                                     # input corner: BDF1 from the newest level
@@ -4103,11 +4293,12 @@ def carrier_charge():
     q sum p dV) in C per simulated cell - NaN with a core that predates it."""
     b=(D*2)(float("nan"),float("nan")); api_csums(b)
     return b[0]*QE,b[1]*QE
-# model switches (api3_set_models): bit 0..9
+# model switches (api3_set_models): bit 0..10
 M_BGN,M_TAU,M_VSAT,M_QC,M_LB,M_TUN = 1,2,4,8,16,32
 M_TE,M_SBT = 64,128        # metal contacts: thermionic emission + image force; barrier tunnelling
 M_II = 256                 # impact ionisation (avalanche generation, Chynoweth law)
 M_INC = 512                # incomplete ionisation of dopants (materials with level data: 4H-SiC)
+M_BTB = 1024               # band-to-band tunnelling (local Hurkx model): Zener breakdown, GIDL
 M_DEFAULT = M_BGN|M_TAU|M_VSAT|M_TE|M_SBT|M_INC
 # the c-axis of hexagonal crystals (4H-SiC: anisotropic mobility); "y" = the
 # wafer normal of the templates' vertical devices
@@ -4409,7 +4600,8 @@ def _tr_mask(drv):
     return m
 
 def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_max=None,dt_first=None,
-                  nsnap=TR_MAX_SNAPS,vapp=None,settle=True,max_steps=1000000,snap_span=None,order=2,steady=None):
+                  nsnap=TR_MAX_SNAPS,vapp=None,settle=True,max_steps=1000000,snap_span=None,order=2,steady=None,
+                  light=None):
     """Time-domain run: the terminal `drv` (contact indices, driven together)
     follows the source waveform `wave` (wave_value) through the circuit `circ`
     - dict(kind='RL', R=ohm, L=H): a voltage source with a series resistance
@@ -4443,8 +4635,15 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     a load capacitor (acc, default on) its voltage at the cycle ends is
     extrapolated to its limit when it approaches geometrically (Aitken),
     and the cycles after the jump verify it.  stats['steady'] tells how it
-    went (d: the changes, dw: the largest change point by point, jumps)."""
+    went (d: the changes, dw: the largest change point by point, jumps).
+    light: a second waveform (wave_value; 0 dark ... 1 the device's light
+    settings) - the light's level in time, a light pulse on a photodiode:
+    every step solves at its level at the step's end, its corners are corners
+    of the run.  The device must have been set up with its light on."""
     nc=len(cons); drv=[int(c) for c in drv]; mask=_tr_mask(drv)
+    lw=light if (light and LIGHT_INFO.get("on")) else None
+    def lset(t_):
+        if lw is not None: api_setlight(max(float(wave_value(lw,t_)),0.))
     vapp=list(vapp) if vapp is not None else [c.V for c in cons]
     kind=(circ or {}).get("kind","V"); R=float((circ or {}).get("R",0.) or 0.); Lh=float((circ or {}).get("L",0.) or 0.)
     Cl=float((circ or {}).get("C",0.) or 0.) if kind=="RL" else 0.; Rp=float((circ or {}).get("Rp",0.) or 0.)
@@ -4514,6 +4713,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     # ---- start: the DC operating point at the source's value at t = 0
     api_trend(); api_trload(0.,0.)                 # (a load capacitor joins at t = 0, discharged)
     s0=wave_value(wave,0.)
+    if lw is not None: lset(0.); api_resolve()    # (the light's level at t = 0)
     if any(not abs(api_Vsol(c)-vapp[c])<=1e-9*max(1.,abs(vapp[c])) for c in range(nc) if c not in drv):
         api_resolve()                              # (the state left by another run: the held contacts' DC point first)
     if kind=="V":
@@ -4549,6 +4749,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
         gstate["load"]=True; gstate["Vo"]=[0.,0.]; gstate["Vo_new"]=0.
     # ---- the run
     corners=wave_breaks(wave,t_end)
+    if lw is not None: corners=sorted(set(round(x,18) for x in corners+wave_breaks(lw,t_end)))
     if st_on:                                       # cycle ends: steps land there (no restart), the cycles are compared
         soft=[td_+k*T for k in range(1,st_max+st_out+1)]
         cs=set(round(x,18) for x in corners)
@@ -4561,6 +4762,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     snap_t=list(np.linspace(s0_,s1_,max(2,int(nsnap)))) if (nsnap and not st_on) else []
     snap_last=bool(st_on and snap_span is not None)
     rec=dict(t=[],Vs=[],V=[],I=[],Ic=[],Q=[],Qn=[],Qp=[],Vo=[],its=[],err=[],order=[])
+    if lw is not None: rec["light"]=[]
     snaps=[]
     def record(t,src,o):
         Qb=(D*nc)(); Icb=(D*nc)(); Idb=(D*nc)(); api_trget(Qb,Icb,Idb)
@@ -4570,6 +4772,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
         Vo=(float(api_trvout()) if newton else float(gstate.get("Vo_new",0.))) if Cl>0 else 0.
         r=dict(t=t,Vs=src,V=V,I=[api_conI(c) for c in range(nc)],Ic=list(Icb),Q=list(Qb),Qn=Qn,Qp=Qp,Vo=Vo,
                its=int(o[3]) if o else 0,err=float(o[0]) if o else -1.,order=int(o[4]) if o else 0)
+        if lw is not None: r["light"]=float(api_getlight())
         for kk in rec: rec[kk].append(r[kk])
         snap_now(t)
         if on_step: on_step(len(rec["t"])-1,r)
@@ -4621,6 +4824,7 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
     Qn,Qp=carrier_charge()
     r0=dict(t=0.,Vs=s0,V=[float(api_Vsol(c)) if api_Vsol(c)==api_Vsol(c) else float(vapp[c]) for c in range(nc)],
             I=[api_conI(c) for c in range(nc)],Ic=[api_conI(c) for c in range(nc)],Q=list(Q0),Qn=Qn,Qp=Qp,Vo=0.,its=0,err=0.,order=0)
+    if lw is not None: r0["light"]=float(api_getlight())
     for kk in rec: rec[kk].append(r0[kk])
     if snap_t and snap_t[0]<=0.:
         st=get_state()
@@ -4654,7 +4858,8 @@ def run_transient(cons,drv,wave,circ,t_end,job=None,on_step=None,rtol=1e-3,dt_ma
         stats["nh"]=nh; stats["hp"]=hp if hp else h
         # a step that ends on a corner sees the source's value just before it
         # (a jump belongs to the next step, which restarts the integration)
-        src=wave_value(wave,t+h-1e-9*h if (tb_corner and abs(t+h-tb)<=1e-12*max(t_end,1e-30)) else t+h)
+        te_=t+h-1e-9*h if (tb_corner and abs(t+h-tb)<=1e-12*max(t_end,1e-30)) else t+h
+        src=wave_value(wave,te_); lset(te_)
         ok,o=step(h,src,0)
         if _TR_DEBUG: print(f"  tr t={t:.4e} h={h:.3e} ok={ok} its={o[3]:.0f} ord={o[4]:.0f} lte={o[0]:.2e},{o[1]:.2e},{o[2]:.2e} V={o[7]:.5g} nh={nh}",file=sys.stderr)
         if not ok:
@@ -4779,6 +4984,7 @@ def _geo_ratio(d,signs=None):
 NL_TYPES={"R":"resistor","C":"capacitor","L":"inductor","V":"voltage source","I":"current source","D":"diode",
           "S":"switch","E":"voltage-controlled voltage source","F":"current-controlled current source","M":"DC motor"}
 NL_MAXPORTS=4
+NL_DTOL=1e-4               # diodes: passes until their voltage moves < this x N V_T (current to ~1e-4)
 _SI={"f":1e-15,"p":1e-12,"n":1e-9,"u":1e-6,"µ":1e-6,"m":1e-3,"k":1e3,"meg":1e6,"g":1e9,"t":1e12}
 api_trports = _opt("api3_tr_ports",I,I,IP,DP,DP,default=-1)              # np, masks, G (np x np), S: the circuit's Norton
 
@@ -4827,7 +5033,7 @@ def parse_netlist(text):
     with SPICE suffixes; all values for the whole die):
       Rname a b value            Cname a b value [ic=V]      Lname a b value [ic=A]
       Vname + - value|wave       Iname + - value|wave (A, from + through the source to -)
-      Dname anode cathode [is=1e-12 n=1 rs=0 cj=0 tt=0]
+      Dname anode cathode [is=1e-12 n=1 rs=0 cj=0 tt=0]   (rs: a series resistance)
       Sname a b ctrl=wave [ron=1m roff=1meg]   (closed while the wave is 1, open at 0)
       Ename + - c+ c- gain       Fname + - Vname|Lname gain (gain x that branch's current, + through F to -)
       Mname + - r=.. l=.. k=.. [e=..] [j=.. b=.. tl=.. w0=..]   a DC motor: armature R, L and back-EMF
@@ -4892,9 +5098,13 @@ def parse_netlist(text):
         except (ValueError,IndexError) as ex:
             errs.append(f"line {no}: {ex}")
     if errs: raise ValueError("; ".join(errs))
-    # motors -> their parts
+    # motors -> their parts; a diode's series resistance -> a resistor to an internal node
     out=[]
     for e in elems:
+        if e["type"]=="D" and e.get("Rs",0.)>0:
+            a,k=e["n"]; ia=f"{e['name']}.a"
+            out+=[dict(type="R",name=f"{e['name']}.Rs",n=[a,ia],value=e["Rs"]),dict(e,n=[ia,k],Rs=0.)]
+            continue
         if e["type"]!="M": out.append(e); continue
         a,b=e["n"]; nm=e["name"]; i1,i2=f"{nm}.1",f"{nm}.2"
         out+= [dict(type="R",name=f"{nm}.R",n=[a,i1],value=e["r"]),
@@ -4941,10 +5151,11 @@ class _NL:
         s.n=len(s.nodes)+len(s.br)
         s.react=[e for e in net["elems"] if e["type"] in "CLD"]   # states with history: v_C, i_L, q_D
     def idx(s,node): return None if node=="0" else s.ni[node]
-    def stamp(s,t,h,a,hist,x,hold=False):
+    def stamp(s,t,h,a,hist,x,hold=False,dc=False,lam=1.):
         """A x = b at time t (step h, BDF a = (a0, a1, a2); hist[name] = (x_n, x_n-1) of the
         element's state), the diodes linearised at x.  hold: the C and L with an ic are
-        held at it (the start of a run from initial conditions)."""
+        held at it (the start of a run from initial conditions).  dc: the operating
+        point - C open, L shorted (a tiny conductance from every node to ground)."""
         A=np.zeros((s.n,s.n)); b=np.zeros(s.n); I=s.idx
         def G(p,q,g):
             ip,iq=I(p),I(q)
@@ -4965,7 +5176,8 @@ class _NL:
                 G(p,q,1./math.exp(math.log(e["Roff"])+u*(math.log(e["Ron"])-math.log(e["Roff"]))))
             elif ty=="C":
                 if hold and "ic" in e:                      # held at its ic (a stiff Norton source)
-                    G(p,q,1e9); J(p,q,-1e9*e["ic"]); continue
+                    G(p,q,1e9); J(p,q,-1e9*lam*e["ic"]); continue
+                if dc: continue
                 xn,xm=hist[e["name"]]; g=e["value"]*a0/h; G(p,q,g); J(p,q,e["value"]*(a1*xn+a2*xm)/h)
             elif ty in "VLE":
                 k=s.bi[e["name"].lower()]; ip,iq=I(p),I(q)
@@ -4978,7 +5190,9 @@ class _NL:
                     if c2 is not None: A[k,c2]+=e["gain"]
                 else:                                       # L: v - L (a0 i + a1 i_n + a2 i_n-1)/h = 0
                     if hold and "ic" in e:                  # its current held: v free, i = ic
-                        A[k,:]=0.; A[k,k]=1.; b[k]=e["ic"]; continue
+                        A[k,:]=0.; A[k,k]=1.; b[k]=lam*e["ic"]; continue
+                    if dc: A[k,k]-=1e-6; continue           # (shorted: v_a - v_b = 1 µOhm i - a port held by a
+                                                            #  source through inductors stays a port)
                     xn,xm=hist[e["name"]]; A[k,k]-=e["value"]*a0/h; b[k]=e["value"]*(a1*xn+a2*xm)/h
             elif ty=="I": J(p,q,wave_value(e["wave"],t))
             elif ty=="F":
@@ -4988,8 +5202,11 @@ class _NL:
             elif ty=="D":
                 vd,gd,idc,cq,qd=s.diode(e,V(p,q))
                 G(p,q,1e-12)
+                if dc: G(p,q,gd); J(p,q,idc-gd*vd); continue
                 qn,qm=hist[e["name"]]
                 g=gd+a0*cq/h; G(p,q,g); J(p,q,idc-gd*vd+(a0*(qd-cq*vd)+a1*qn+a2*qm)/h)
+        if dc:
+            for i in range(len(s.nodes)): A[i,i]+=1e-12
         return A,b
     @staticmethod
     def diode(e,v):
@@ -5053,6 +5270,9 @@ V1 in 0 step(20 -300 0.2u 3.2u)
 R1 in a 1.9
 device Anode=a
 """),
+            ("Double-pulse test of a MOSFET (gate driver, R_G)",NL_DPT_MOS),
+            ("Gate charge of a MOSFET (constant gate current)",NL_QG_MOS),
+            ("Switching times of a MOSFET (resistive load, the datasheet test)",NL_RES_MOS),
             ("Half-wave rectifier with an RC load","""* half-wave rectifier: the diode charges C, R_L draws from it
 V1 in 0 sin(0 100 100k)
 R1 in a 10
@@ -5090,8 +5310,253 @@ def nl_metrics(R,net):
                 out["Imean_"+e["name"]]=float(trap(i,tt))/T; out["ripple_"+e["name"]]=float(i.max()-i.min())
     return out
 
+def nl_rest(S,A,b,dev,pidx,rest,m,Vp):
+    """The circuit's unknowns with the port voltages Vp given and the device's
+    present currents (into its contacts; die values) as loads on its nodes."""
+    bi_=b.copy()
+    for c,nd in dev.items():
+        if S.idx(nd) is not None: bi_[S.idx(nd)]-=m*api_conI(c)
+    x=np.zeros(S.n)
+    try:
+        if pidx:
+            x[pidx]=Vp
+            if rest: x[rest]=np.linalg.solve(A[np.ix_(rest,rest)],bi_[rest]-A[np.ix_(rest,pidx)]@np.asarray(Vp,float))
+        else: x=np.linalg.solve(A,bi_)
+    except np.linalg.LinAlgError:
+        raise ValueError("the circuit is singular (a loop of voltage sources and inductors, or a floating node)")
+    return x
+
+def nl_dc_op(S,dev,pnodes,pidx,rest,m,hist,uic,stats,xs,job=None,maxit=40):
+    """The circuit's DC operating point at t = 0 (C open, L shorted; with
+    initial conditions those held), the device solved by its own DC solver
+    (continuation, Newton/Gummel) at the port voltages: Newton on the port
+    voltages, dI/dV of the device by differences (one more DC solve per
+    port), the circuit's diodes linearised at each iterate.  Leaves the
+    device in that DC state and the circuit's unknowns in xs[0].  Returns ok."""
+    t0=time.time(); npn=len(pidx); first={n:next(c for c in dev if dev[c]==n) for n in pnodes}
+    def dev_I(V):
+        for j,n in enumerate(pnodes):
+            for c in dev:
+                if dev[c]==n: api_setV(c,V[j])
+        tq=time.time(); ok_=api_resolve()
+        if _TR_DEBUG: print(f"    dc solve at {np.array2string(np.asarray(V),precision=5)}: {'ok' if ok_ else 'FAILED'} "
+                            f"{time.time()-tq:.1f} s",file=sys.stderr)
+        if not ok_: return None
+        return np.array([m*sum(api_conI(c) for c in dev if dev[c]==n) for n in pnodes])
+    V=np.array([api_Vsol(first[n]) for n in pnodes]); x=np.zeros(S.n)
+    if npn: x[pidx]=V
+    # (a consistent start of the circuit's own unknowns: its diodes linearised at zero bias)
+    try:
+        A0,b0=S.stamp(0.,1.,(1.,-1.,0.),hist,x,hold=uic,dc=True)
+        if rest:
+            x[rest]=np.linalg.solve(A0[np.ix_(rest,rest)],b0[rest]-(A0[np.ix_(rest,pidx)]@V if npn else 0.))
+        elif not npn: x=np.linalg.solve(A0,b0)
+    except np.linalg.LinAlgError: pass
+    I=dev_I(V) if npn else np.zeros(0)
+    if I is None: return False
+    last=float("inf"); dlast=float("inf"); Jd=None; fprev=float("inf"); dVp=None; Ip=I
+    for it in range(maxit):
+        if job is not None and job.stop: return False
+        A,b=S.stamp(0.,1.,(1.,-1.,0.),hist,x,hold=uic,dc=True)
+        try:
+            if rest:
+                Z=np.linalg.solve(A[np.ix_(rest,rest)],np.column_stack([A[np.ix_(rest,pidx)],b[rest]]))
+                Gn=A[np.ix_(pidx,pidx)]-A[np.ix_(pidx,rest)]@Z[:,:npn]; Sn=b[pidx]-A[np.ix_(pidx,rest)]@Z[:,-1]
+            else: Gn=A[np.ix_(pidx,pidx)]; Sn=b[pidx]; Z=None
+        except np.linalg.LinAlgError: return False
+        f=Gn@V+I-Sn
+        scale=max(1e-9,float(np.max(np.abs(I))) if npn else 0.,float(np.max(np.abs(Sn))) if npn else 0.,
+                  float(np.max(np.abs(Gn@V))) if npn else 0.)
+        if _TR_DEBUG: print(f"  dc-op it={it} V={np.array2string(V,precision=6)} |f|={np.max(np.abs(f)) if npn else 0:.3e} "
+                            f"(scale {scale:.2e}) last step {last:.2e} diodes {dlast:.2e}",file=sys.stderr)
+        if (not npn or (last<=1e-6*max(1.,float(np.max(np.abs(V)))) and np.max(np.abs(f))<=1e-5*scale)) and dlast<NL_DTOL:
+            # converged: the rest of the circuit from the port voltages, the device's currents as loads
+            xs[0]=nl_rest(S,A,b,dev,pidx,rest,m,V)
+            stats["dc_op"]=dict(its=it,seconds=time.time()-t0)
+            return True
+        # the device's conductances: by differences now and then, else Broyden's update
+        fn=float(np.max(np.abs(f))) if npn else 0.
+        if Jd is None or it%4==0 or fn>0.5*fprev:
+            Jd=np.zeros((npn,npn))
+            for j in range(npn):
+                dv=1e-3+1e-5*abs(V[j]); V2=V.copy(); V2[j]+=dv
+                I2=dev_I(V2)
+                if I2 is None: return False
+                Jd[:,j]=(I2-I)/dv
+            dev_I(V)                                       # (back to the point)
+        elif dVp is not None and float(dVp@dVp)>0:
+            Jd=Jd+np.outer((I-Ip)-Jd@dVp,dVp)/float(dVp@dVp)
+        fprev=fn
+        try: dV=np.linalg.solve(Gn+Jd,-f)
+        except np.linalg.LinAlgError: dV=-f/np.maximum(np.abs(np.diag(Gn+Jd)),1e-12)
+        lim=np.maximum(0.25*np.abs(V),50.)                 # (at most 50 V, or a quarter of the voltage, a step)
+        sc=min(1.,float(np.min(lim/np.maximum(np.abs(dV),1e-30))))
+        Vn=V+sc*dV
+        # (a diode on a port: its voltage update limited as SPICE does - the port moves less)
+        pj={nd:j for j,nd in enumerate(pnodes)}
+        def vnode(nd,arr_port,xx):
+            if nd=="0": return 0.
+            return float(arr_port[pj[nd]]) if nd in pj else float(xx[S.idx(nd)])
+        for e in S.net["elems"]:
+            if e["type"]!="D": continue
+            p,q=e["n"]
+            if p not in pj and q not in pj: continue
+            vo=vnode(p,V,x)-vnode(q,V,x); vn=vnode(p,Vn,x)-vnode(q,Vn,x); vl=_nl_limit(vn,vo,e)
+            if vl!=vn:
+                if p in pj: Vn[pj[p]]-=vn-vl
+                else: Vn[pj[q]]+=vn-vl
+        In=dev_I(Vn); Ip=I; dVp=None
+        if In is None:                                      # (a too large step for the DC solver: halve it)
+            ok_=False
+            for _ in range(6):
+                sc*=0.5; Vn=V+sc*dV; In=dev_I(Vn)
+                if In is not None: ok_=True; break
+            if not ok_: return False
+        xo=x; dVp=Vn-V; V,I=Vn,In
+        xn=np.zeros(S.n)
+        if npn: xn[pidx]=V
+        if rest: xn[rest]=Z[:,-1]-Z[:,:npn]@V if npn else np.linalg.solve(A,b)[rest]
+        # the diodes: limited updates of their voltages
+        dmax=0.
+        for e in S.net["elems"]:
+            if e["type"]!="D": continue
+            p,q=e["n"]; vo=(xo[S.idx(p)] if S.idx(p) is not None else 0.)-(xo[S.idx(q)] if S.idx(q) is not None else 0.)
+            vn=(xn[S.idx(p)] if S.idx(p) is not None else 0.)-(xn[S.idx(q)] if S.idx(q) is not None else 0.)
+            vl=_nl_limit(vn,vo,e); dmax=max(dmax,abs(vl-vo)/(e["N"]*0.025852))
+            if vl!=vn and S.idx(p) is not None and S.idx(p) not in pidx: xn[S.idx(p)]-=vn-vl
+        x=xn; last=float(np.max(np.abs(sc*dV))) if npn else 0.; dlast=dmax
+    return False
+
+def _nl_role(net,cons,*prefixes):
+    """The device terminal of the netlist's device line whose name starts with
+    one of the prefixes (case ignored): (name, contact indices) or (None, [])."""
+    for k in net.get("device") or {}:
+        if any(k.lower().startswith(p) for p in prefixes): return k,group_of(cons,k)
+    return None,[]
+
+def _cross(t,y,lev,i0,i1,up):
+    """The first time in [i0, i1) where y crosses lev going up (or down),
+    interpolated; None if it does not."""
+    for i in range(max(i0,1),min(i1,len(y))):
+        a,b=y[i-1],y[i]
+        if (up and a<lev<=b) or (not up and a>lev>=b):
+            return float(t[i-1]+(lev-a)/(b-a)*(t[i]-t[i-1])) if b!=a else float(t[i])
+    return None
+
+def nl_switching(R,net,cons):
+    """Switching numbers of a gate-driven device in a netlist run (a MOSFET:
+    Gate, Drain, Source; an IGBT: Gate, Collector, Emitter): every turn-off
+    and turn-on of the gate drive, with the usual datasheet definitions -
+    turn-off: t_d(off) from 90 % of V_GS to 90 % of I_D, t_f from 90 % to
+    10 % of I_D, E_off = integral of V_DS I_D from 10 % of V_DS to 2 % of I_D;
+    turn-on: t_d(on) from 10 % of V_GS to 10 % of I_D, t_r from 10 % to 90 %,
+    E_on from 10 % of I_D to 2 % of V_DS; the V_DS peak (overshoot), the
+    I_D peak (the freewheeling diode's recovery), dv/dt and di/dt.  Die
+    values.  Returns {} when the device has no gate in the netlist."""
+    t=np.asarray(R["t"],float); m=float(R.get("m",1.) or 1.)
+    _,g=_nl_role(net,cons,"gate","trench gate","g")
+    _,dr=_nl_role(net,cons,"drain","collector")
+    _,so=_nl_role(net,cons,"source","emitter")
+    if not g or not dr or len(t)<5: return {}
+    V=np.asarray(R["V"],float); I=np.asarray(R["I"],float)
+    vs=V[:,so[0]] if so else np.zeros(len(t))
+    vgs=V[:,g[0]]-vs; vds=V[:,dr[0]]-vs; idr=m*I[:,dr].sum(axis=1)
+    p=vds*idr; trap=getattr(np,"trapezoid",None) or np.trapz
+    lo,hi=float(np.min(vgs)),float(np.max(vgs))
+    if hi-lo<0.5: return {}
+    mid=0.5*(lo+hi); ev=[]
+    for i in range(1,len(t)):
+        if vgs[i-1]>mid>=vgs[i]: ev.append(("off",i))
+        elif vgs[i-1]<mid<=vgs[i]: ev.append(("on",i))
+    out=dict(events=[])
+    for n,(kind,i) in enumerate(ev):
+        i_end=ev[n+1][1] if n+1<len(ev) else len(t)
+        # (the start of this gate transition: back to where V_GS left its level)
+        j=i
+        while j>1 and ((kind=="off" and vgs[j-1]<hi-0.02*(hi-lo)) or (kind=="on" and vgs[j-1]>lo+0.02*(hi-lo))): j-=1
+        e=dict(kind=kind,t=float(t[i]))
+        if kind=="off":
+            I0=float(idr[j-1]); tail=slice(max(i,i_end-max(3,(i_end-i)//5)),i_end)
+            Vf=float(np.median(vds[tail])); Ie=float(np.median(idr[tail])); V0_=float(vds[j-1])
+            t0=_cross(t,vgs,lo+0.9*(hi-lo),j-1,i_end,False)
+            t90=_cross(t,idr,Ie+0.9*(I0-Ie),j-1,i_end,False); t10=_cross(t,idr,Ie+0.1*(I0-Ie),j-1,i_end,False)
+            t02=_cross(t,idr,Ie+0.02*(I0-Ie),j-1,i_end,False); tv10=_cross(t,vds,V0_+0.1*(Vf-V0_),j-1,i_end,True)
+            tv90=_cross(t,vds,V0_+0.9*(Vf-V0_),j-1,i_end,True)
+            e.update(I=I0,V=Vf,td=(t90-t0) if (t90 is not None and t0 is not None) else None,
+                     tf=(t10-t90) if (t10 is not None and t90 is not None) else None,
+                     Vpk=float(np.max(vds[j:i_end])) if i_end>j else None,
+                     dvdt=(0.8*(Vf-V0_)/(tv90-tv10)) if (tv90 is not None and tv10 is not None and tv90>tv10) else None)
+            if tv10 is not None and t02 is not None and t02>tv10:
+                mk=(t>=tv10)&(t<=t02); tq=np.concatenate([[tv10],t[mk],[t02]])
+                e.update(E=float(trap(np.interp(tq,t,p),tq)),win=(tv10,t02))
+        else:
+            V0=float(vds[j-1]); tail=slice(max(i,i_end-max(3,(i_end-i)//5)),i_end)
+            Ie=float(np.median(idr[tail])); Ve=float(np.median(vds[tail])); I0_=float(idr[j-1])
+            t0=_cross(t,vgs,lo+0.1*(hi-lo),j-1,i_end,True)
+            t10=_cross(t,idr,I0_+0.1*(Ie-I0_),j-1,i_end,True); t90=_cross(t,idr,I0_+0.9*(Ie-I0_),j-1,i_end,True)
+            tv02=_cross(t,vds,Ve+0.02*(V0-Ve),j-1,i_end,False)
+            e.update(I=Ie,V=V0,td=(t10-t0) if (t10 is not None and t0 is not None) else None,
+                     tr=(t90-t10) if (t90 is not None and t10 is not None) else None,
+                     Ipk=float(np.max(idr[j:i_end])) if i_end>j else None,
+                     didt=(0.8*(Ie-I0_)/(t90-t10)) if (t90 is not None and t10 is not None and t90>t10) else None)
+            if t10 is not None and tv02 is not None and tv02>t10:
+                mk=(t>=t10)&(t<=tv02); tq=np.concatenate([[t10],t[mk],[tv02]])
+                e.update(E=float(trap(np.interp(tq,t,p),tq)),win=(t10,tv02))
+        out["events"].append(e)
+    offs=[e for e in out["events"] if e["kind"]=="off"]; ons=[e for e in out["events"] if e["kind"]=="on"]
+    if offs:
+        e=offs[0]; out.update(Eoff=e.get("E"),tdoff=e.get("td"),tf=e.get("tf"),VDSpk=e.get("Vpk"),dvdt=e.get("dvdt"),
+                              Ioff=e.get("I"),Voff=e.get("V"))
+    if ons:
+        e=ons[0]; out.update(Eon=e.get("E"),tdon=e.get("td"),tr=e.get("tr"),IDpk=e.get("Ipk"),didt=e.get("didt"),
+                             Ion=e.get("I"),Von=e.get("V"))
+    return {k:v for k,v in out.items() if v is not None}
+
+def nl_gate_charge(R,net,cons):
+    """The gate-charge curve of a netlist run whose gate is fed by a current
+    source (JESD24-2 style): Q_G = integral of the gate current, against
+    V_GS; the Miller plateau (where V_GS stalls while V_DS swings), Q_gs
+    (to its start), Q_gd (its length), V_pl and Q_g at the highest V_GS.
+    Die values.  Returns {} when no current source feeds the gate's node."""
+    gk,g=_nl_role(net,cons,"gate","trench gate","g")
+    if not g: return {}
+    gnode=net["device"][gk]
+    if not any(e["type"]=="I" and gnode in e["n"] for e in net["elems"]): return {}
+    t=np.asarray(R["t"],float); m=float(R.get("m",1.) or 1.)
+    if len(t)<5: return {}
+    _,so=_nl_role(net,cons,"source","emitter"); _,dr=_nl_role(net,cons,"drain","collector")
+    V=np.asarray(R["V"],float); I=np.asarray(R["I"],float)
+    vs=V[:,so[0]] if so else np.zeros(len(t))
+    vgs=V[:,g[0]]-vs; ig=m*I[:,g].sum(axis=1)
+    trap=getattr(np,"trapezoid",None) or np.trapz
+    Q=np.concatenate([[0.],np.cumsum(0.5*(ig[1:]+ig[:-1])*np.diff(t))])
+    kq=int(np.argmax(vgs))
+    out=dict(Qg_curve=True,Qg=float(Q[kq]),VGSmax=float(vgs[kq]))
+    if dr:
+        vds=V[:,dr[0]]-vs; V0=float(vds[0]); Vend=float(vds[-1])
+        # the plateau: from where V_DS starts to fall (98 % of its start) to where it has fallen (to 2 % of the swing)
+        if V0-Vend>0.2*max(abs(V0),1e-9):
+            ta=_cross(Q,vds,Vend+0.98*(V0-Vend),0,len(Q),False); tb=_cross(Q,vds,Vend+0.02*(V0-Vend),0,len(Q),False)
+            tm=_cross(Q,vds,0.5*(V0+Vend),0,len(Q),False)
+            if ta is not None and tb is not None and tb>ta and tm is not None:
+                out.update(Qgs=float(ta),Qgd=float(tb-ta),Vpl=float(np.interp(tm,Q,vgs)),Qpl_end=float(tb))
+    return out
+
+def nl_rre(X):
+    """Reduced-rank extrapolation of a sequence of vectors X[0..k] (the
+    circuit's slow states at successive cycle ends) towards its fixed
+    point: x* = x_0 - U (W^T W)^-1 W^T u_0 with the first differences
+    U and the second differences W (a vector Aitken over the k - 1 modes
+    the sequence shows).  None when it cannot be formed."""
+    X=np.asarray(X,float)
+    if X.shape[0]<3: return None
+    U=np.diff(X,axis=0).T; W=np.diff(U,axis=1)
+    try: g,*_=np.linalg.lstsq(W,-U[:,0],rcond=1e-10)
+    except np.linalg.LinAlgError: return None
+    return X[0]+U[:,:-1]@g
+
 def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,nsnap=TR_MAX_SNAPS,
-                vapp=None,max_steps=1000000,uic=None,order=2):
+                vapp=None,max_steps=1000000,uic=None,order=2,steady=None):
     """Time-domain run of the device in the circuit net (parse_netlist), die
     values; m simulated cells make the die (the device's currents x m).
     Starts from the circuit's operating point at t = 0 (uic, default: when
@@ -5131,13 +5596,29 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     for e in net["elems"]:
         for w in ([e["wave"]] if "wave" in e else [])+([e["ctrl"]] if e["type"]=="S" else []):
             corners.update(wave_breaks(w,t_end))
-    bps=sorted(corners)+[t_end]
+    # stabilized cycles: the circuit's period (the longest of its periodic sources); its ends are soft
+    # breakpoints (the steps land there, no restart) where the cycles are compared
+    Tn=nl_period(net); st_on=bool(steady and steady.get("on") and Tn)
+    soft=set()
+    if st_on:
+        st_tol=float(steady.get("tol",1e-3)); st_max=int(steady.get("max",100)); st_out=int(steady.get("out",1))
+        st_acc=bool(steady.get("acc",True)); t_end=(st_max+st_out)*Tn
+        corners=set()
+        for e in net["elems"]:
+            for w in ([e["wave"]] if "wave" in e else [])+([e["ctrl"]] if e["type"]=="S" else []):
+                corners.update(wave_breaks(w,t_end))
+        soft={round(k*Tn,18) for k in range(1,st_max+st_out+1)}
+        stats["steady"]=dict(tol=st_tol,max=st_max,out=st_out,d=[],dw=[],est=None,rho=None,converged=False,cycles=None,
+                             t_ss=None,jumps=0)
+    bps=sorted(set([round(x,18) for x in corners]+list(soft)))+[t_end]
     Ts=[wave_period(e.get("wave") or e.get("ctrl") or {}) for e in net["elems"] if e["type"] in "VIS"]
     Ts=[x for x in Ts if x]
     if dt_max is None: dt_max=min(min(Ts)/40. if Ts else t_end/200.,t_end/200.)
     VS=[max([1.]+[abs(v) for v in vapp]+[abs(float(e["wave"].get(k,0.))) for e in net["elems"] if e["type"]=="V" for k in ("v0","v1")])]
     xs=[np.zeros(S.n)]                                     # the circuit's unknowns at the last solve
-    def level(t,h,a,ordr,guess,hold=False):
+    xp_=[None]; hp_=[None]                                 # (and at the one before, the step between)
+    Isc=[0.]                                               # (the largest current so far: a scale)
+    def level(t,h,a,ordr,guess,hold=False,dc=False,lam=1.):
         """One time level: the circuit's Norton at the ports, the device with it,
         the circuit's own unknowns; diodes iterated.  Returns (ok, out, x)."""
         held,pn=ports_at(t)
@@ -5147,8 +5628,10 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
                 if dev[c] in held: api_setV(c,held[dev[c]])
             else: api_setV(c,vapp[c])
         x=xs[0].copy(); o=None
+        if xp_[0] is not None and h>0 and hp_[0]:            # (a linear predictor: fewer diode passes)
+            x=xs[0]+(xs[0]-xp_[0])*min(h/hp_[0],2.)
         for it in range(25):
-            A,b=S.stamp(t,h,a,hist,x,hold=hold)
+            A,b=S.stamp(t,h,a,hist,x,hold=hold,dc=dc,lam=lam)
             # Norton at the ports: (A_pp - A_pr A_rr^-1 A_rp) V_p + I = b_p - A_pr A_rr^-1 b_r
             if pidx:
                 Arr=A[np.ix_(rest,rest)]; Arp=A[np.ix_(rest,pidx)]; Apr=A[np.ix_(pidx,rest)]; App=A[np.ix_(pidx,pidx)]
@@ -5162,28 +5645,29 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
             else:
                 ok=api_trstep2(h,ordr,guess if it==0 else 1,VS[0],0,0,0.,0.,0.,out); o=list(out)
                 if not ok: return False,o,x
-            # the whole circuit with the device's currents (into its contacts) as loads
-            bi_=b.copy()
-            for c,nd in dev.items():
-                if S.idx(nd) is not None: bi_[S.idx(nd)]-=m*api_conI(c)
-            try: xn=np.linalg.solve(A,bi_)
-            except np.linalg.LinAlgError: raise ValueError("the circuit is singular (a loop of voltage sources and inductors, or a floating node)")
+            # the rest of the circuit from the port voltages, the device's currents (into its contacts) as loads
+            xn=nl_rest(S,A,b,dev,pidx,rest,m,[api_Vsol(next(c for c in dev if dev[c]==n)) for n in pnodes])
             stats["passes"]+=1
             if not diodes: return True,o,xn
-            # the diodes' voltages: limited update; converged when they settle
-            dmax=0.
+            # the diodes' voltages: limited update; converged when the linearisation's current error is
+            # negligible (a reverse-biased diode: at once) and their voltages settle
+            dmax=0.; isc=max(Isc[0],1e-30)
             for e in diodes:
                 p,q=e["n"]
                 vo=(x[S.idx(p)] if S.idx(p) is not None else 0.)-(x[S.idx(q)] if S.idx(q) is not None else 0.)
                 vn=(xn[S.idx(p)] if S.idx(p) is not None else 0.)-(xn[S.idx(q)] if S.idx(q) is not None else 0.)
                 vl=_nl_limit(vn,vo,e)
+                _,g0,i0,c0,q0=S.diode(e,vo); _,_,i1,_,q1=S.diode(e,vn)
+                a0_=a[0]/h if h>0 else 0.
+                err=abs((i1+a0_*q1)-(i0+a0_*q0)-(g0+a0_*c0)*(vn-vo))         # (the linearisation's current error)
+                if err<=1e-7*isc and vl==vn: continue
                 dmax=max(dmax,abs(vl-vo)/(e["N"]*0.025852))
                 if vl!=vn:                                  # (limited: move the anode side only)
                     ip=S.idx(p)
                     if ip is not None: xn[ip]-=vn-vl
                     elif S.idx(q) is not None: xn[S.idx(q)]+=vn-vl
             x=xn
-            if dmax<1e-6: return True,o,x
+            if dmax<NL_DTOL: return True,o,x
         return False,o,x
     # ---- the operating point at t = 0: a pseudo-transient with the sources held (doubling steps)
     api_trend()
@@ -5193,19 +5677,27 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         if v is not None:
             api_setV(c,v); moved=moved or not abs(api_Vsol(c)-v)<=1e-9*max(1.,abs(v))
     if moved: api_resolve()
+    # the circuit's DC operating point with the device's own DC solver: Newton on the port voltages
+    # (G V + I_dev(V) = S, dI/dV by differences), the diodes linearised inside it
+    okset=nl_dc_op(S,dev,pnodes,pidx,rest,m,hist,uic,stats,xs,job) if pidx or diodes else False
     if not api_trbegin():
         api_resolve()
         if not api_trbegin(): raise RuntimeError("the transient cannot start: the DC solution at t = 0 did not converge")
-    h=1e-12; old=None; calm=0; tt=0.; nh=1; okset=False
-    for k in range(400):
+    h=1e-12; old=None; calm=0; tt=0.; nh=1; hcap=1e3; nfail={}; nok=0
+    for k in range(0 if okset else 400):
         if job is not None and job.stop: break
-        ok,o,x=level(0.,h,(1.,-1.,0.),1,0,hold=uic)
+        # (the initial conditions ramp in over the first steps: a current forced into the device at once
+        # does not converge)
+        lam=min(1.,(nok+1)/8.) if uic else 1.
+        ok,o,x=level(0.,h,(1.,-1.,0.),1,0,hold=uic,dc=True,lam=lam)
         if not ok and _TR_DEBUG: print(f"  settle h={h:.2e} failed",file=sys.stderr)
-        if not ok:
-            api_trback(); h*=0.25
+        if not ok:                                         # (a size that failed twice is not tried again)
+            api_trback(); kf=int(round(math.log2(h))); nfail[kf]=nfail.get(kf,0)+1
+            if nfail[kf]>=2: hcap=min(hcap,0.5*h)
+            h*=0.25
             if h<1e-18: break
             continue
-        tt+=h; api_tracc(tt); stats["settle_steps"]+=1; xs[0]=x
+        tt+=h; api_tracc(tt); stats["settle_steps"]+=1; xs[0]=x; nok+=1
         st=S.states(x); hist={kk:(v,v) for kk,v in st.items()}
         if uic:                                             # (the ic states held through the settling)
             for e in S.react:
@@ -5215,12 +5707,15 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         ifl=m*max([api_conF(c) for c in range(nc)]+[0.])*10.
         tol_=np.array([1e-7*max(abs(v),1.) for v in x[:len(S.nodes)]]+[1e-7*abs(v)+ifl for v in sig[len(S.nodes):]])
         if _TR_DEBUG: print(f"  settle h={h:.2e} ok x={np.array2string(x,precision=4)} calm={calm}",file=sys.stderr)
-        if old is not None and np.all(np.abs(sig-old)<=np.maximum(tol_,1e-30)):
+        if old is not None and lam>=1. and np.all(np.abs(sig-old)<=np.maximum(tol_,1e-30)):
             calm+=1
-            if calm>=3 and h>=1e-3: okset=True; break
+            # settled: three calm steps of a millisecond - or of the largest size that converges (> 0.1 us)
+            if calm>=3 and (h>=1e-3 or (h>=1e-7 and h>=0.999*hcap)): okset=True; break
         else: calm=0
-        old=sig; h=min(h*(2. if k>3 else 1.5),1e3)
+        old=sig; h=min(h*(2. if k>3 else 1.5),hcap)
     stats["settled"]=okset
+    if okset:                                              # (the history: the DC point's states)
+        st=S.states(xs[0]); hist.update({kk:(v,v) for kk,v in st.items()})
     if uic:                                                 # the start: the ic values
         for e in S.react:
             if "ic" in e:
@@ -5267,7 +5762,12 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
     record(0.,None,xs[0],(1.,-1.,0.),1.,first=True)
     # ---- the run
     t=0.; nh=1; bi=0; restart=True; h=None; hp=None; e_prev=None; cut=False; was_cut=False
-    sh_hp=[None]; sh_h2={}; sh_sc={}; tmax={}; Isc=[0.]      # (the circuit's error estimate: older levels, scales)
+    sh_hp=[None]; sh_h2={}; sh_sc={}; tmax={}                # (the circuit's error estimate: older levels, scales)
+    cyc_x=[]; cyc_i=[]; cyc_pk=[]; cyc_done=[False]; last_jump=[0]; last_jump_i=[0]   # (stabilized cycles)
+    corners_r={round(x,18) for x in corners}
+    def nodes_v(e,ii):
+        p,q=e["n"]; return (nodes[p][ii] if p!="0" else 0.)-(nodes[q][ii] if q!="0" else 0.)
+    worst_=[None]
     dtmin=1e-9*t_end
     while t<t_end*(1-1e-12) and stats["steps"]<max_steps:
         if job is not None and job.stop: break
@@ -5285,6 +5785,8 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
         tsrc=t+h-1e-9*h if abs(t+h-tb)<=1e-12*max(t_end,1e-30) else t+h
         ok,o,x=level(tsrc,h,a,ordr,0)
         if not ok:
+            if _TR_DEBUG: print(f"  t={t:.4e} h={h:.3e} FAILED ({'device' if o and not o[3] else 'diodes/device'}, its {o[3] if o else '?'}, "
+                                f"passes {stats['passes']})",file=sys.stderr)
             api_trback(); stats["failed"]+=1; h*=0.25; cut=True
             if h<dtmin: break
             continue
@@ -5307,15 +5809,18 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
                 ty_=kk_type[kk]
                 fl={"C":1e-4*VS[0],"L":1e-4*max(Isc[0],1e-6)}.get(ty_,1e-3*tmax.get(ty_,0.))   # (absolute floors)
                 sc=max(sh_sc.get(kk,0.),abs(v),1e-3*tmax.get(ty_,0.),fl,1e-30)
+                if K*abs(v-pred)/sc>ec: worst_[0]=kk
                 ec=max(ec,K*abs(v-pred)/sc)
             e=max(e or 0.,ec/rtol)
+        if _TR_DEBUG: print(f"  t={t:.4e} h={h:.3e} ord={ordr} e_dev={(max(o[0],o[1],0.1*o[2])/rtol if o[0]>=0 else -1):.3g} "
+                            f"e={e if e is not None else -1:.3g} worst={worst_[0]}",file=sys.stderr)
         if e is not None and e>1.:
             api_trback(); stats["rejected"]+=1; cut=True
             h*=max(0.2,0.9*e**(-1./(p_+1)))
             if h<dtmin: break
             continue
         t+=h; nh=api_tracc(t); stats["steps"]+=1; stats["its"]+=int(o[3]); was_cut=cut; cut=False
-        xs[0]=x
+        xp_[0]=xs[0]; hp_[0]=h; xs[0]=x
         st=S.states(x)
         record(t,o,x,a,h)
         for kk,v in st.items():
@@ -5326,7 +5831,47 @@ def run_netlist(cons,net,t_end,m=1.,job=None,on_step=None,rtol=1e-3,dt_max=None,
                    [abs(x[S.bi[e["name"].lower()]]) for e in S.br])
         VS[0]=max(VS[0],max(abs(v) for v in rec["V"][-1]))
         on_bp=bi<len(bps) and abs(t-bps[bi])<=1e-12*max(t_end,1e-30)
-        restart=on_bp
+        restart=on_bp and (round(bps[bi],18) not in soft or round(bps[bi],18) in corners_r)
+        if st_on and on_bp and abs(t/Tn-round(t/Tn))<1e-6 and not cyc_done[0]:
+            kq=int(round(t/Tn)); cyc_x.append(np.array([xs[0][S.bi[el["name"].lower()]] if el["type"]=="L" else st[el["name"]]
+                                                       for el in S.react if el["type"] in "LC"]+
+                                                      [m*v for v in rec["I"][-1]],float))
+            cyc_pk.append(None); sd=stats["steady"]
+            if len(cyc_x)>=2:
+                # the change from one cycle end to the next, each quantity relative to its swing over the cycle
+                i1=cyc_i[-1]; xa,xb=cyc_x[-2],cyc_x[-1]
+                sc=[]
+                for j_,el in enumerate([el for el in S.react if el["type"] in "LC"]):
+                    q=np.asarray(branches[el["name"]][i1:] if el["type"]=="L" else
+                                 [nodes_v(el,ii) for ii in range(i1,len(rec["t"]))],float)
+                    sc.append(max(float(np.max(np.abs(q))) if len(q) else 0.,1e-3*(VS[0] if el["type"]=="C" else max(Isc[0],1e-30)),1e-30))
+                Ia=m*np.asarray(rec["I"][i1:],float)
+                sc+= [max(float(np.max(np.abs(Ia[:,c]))),m*api_conF(c)*10.,1e-30) for c in range(nc)]
+                dk=float(np.max(np.abs(xb-xa)/np.asarray(sc))) if len(sc) else 0.
+                sd["d"].append(dk); sd["cycles"]=kq
+                if job is not None: job.cyc=kq; job.dcyc=dk
+                if _TR_DEBUG: print(f"  cycle {kq}: change {dk:.2e}",file=sys.stderr)
+                if dk<=st_tol and kq-last_jump[0]>=2:
+                    cyc_done[0]=True; sd.update(converged=True,t_ss=t); t_end=min(t_end,t+st_out*Tn)
+                elif kq>=st_max:
+                    cyc_done[0]=True; sd.update(converged=False,t_ss=t); t_end=min(t_end,t+st_out*Tn)
+                elif st_acc and len(cyc_x)-1-last_jump_i[0]>=4 and kq-last_jump[0]>=4:
+                    # the slow modes (inductor currents, capacitor voltages, a motor's speed): extrapolate them to
+                    # where the cycles would settle, set them, and let the next cycles verify
+                    nLC=len([el for el in S.react if el["type"] in "LC"])
+                    Xs=[v[:nLC] for v in cyc_x[last_jump_i[0]:]][-4:]
+                    xst=nl_rre(Xs)
+                    d1=np.abs(Xs[-1]-Xs[-2]); big=np.abs(xst-Xs[-1]) if xst is not None else None
+                    scl=np.asarray(sc[:nLC])
+                    if xst is not None and np.all(np.isfinite(xst)) and np.max(big/scl)>3*st_tol and \
+                            np.all(big<=200.*np.maximum(d1,1e-12*scl)):
+                        for j_,el in enumerate([el for el in S.react if el["type"] in "LC"]):
+                            hist[el["name"]]=(float(xst[j_]),float(xst[j_]))
+                            if el["type"]=="L": xs[0][S.bi[el["name"].lower()]]=float(xst[j_])
+                        last_jump[0]=kq; last_jump_i[0]=len(cyc_x)-1; sd["jumps"]+=1; restart=True
+                        if _TR_DEBUG: print(f"  cycle {kq}: jump of the slow states by {np.max(big/scl):.2e}",file=sys.stderr)
+            cyc_i.append(len(rec["t"])-1)
+        if restart: xp_[0]=None                            # (no extrapolation over a corner of a source)
         if job is not None: job.k=stats["steps"]; job.ev=int(o[3]); job.frac=t/t_end
         if e is None: h*=1.5; e_prev=None
         else:
@@ -5457,20 +6002,26 @@ def tr_cells(L,power=None):
     return ar/Afp if (ar>0 and Afp>0) else 1.
 
 def tr_steady(s):
-    """The stabilized-cycles settings of s when they are on and the source is periodic, else None."""
+    """The stabilized-cycles settings of s when they are on and the source is periodic (a netlist: one of
+    its sources or switches), else None."""
     st=(s or {}).get("steady") or {}
-    return st if (st.get("on") and wave_period((s or {}).get("wave") or {})) else None
+    if not st.get("on"): return None
+    if ((s or {}).get("circ") or {}).get("kind")=="net":
+        try: return st if nl_period(parse_netlist((s or {}).get("netlist") or "")) else None
+        except ValueError: return None
+    return st if wave_period((s or {}).get("wave") or {}) else None
 
 def tr_end_time(s):
     """The run's end time (s): t_end, else `periods` periods of the source, else 3 x the delay + rise + width.
     Stabilized cycles: the longest the run can take (the delay + max + out periods)."""
     st=tr_steady(s)
     if (s.get("circ") or {}).get("kind")=="net":
-        te=float(s.get("t_end",0.) or 0.)
-        if te>0: return te
         try: net=parse_netlist(s.get("netlist") or "")
         except ValueError: return 1e-6
         Ts=[nl_period(net)] if nl_period(net) else []
+        if st and Ts: return (int(st.get("max",100))+int(st.get("out",1)))*Ts[0]
+        te=float(s.get("t_end",0.) or 0.)
+        if te>0: return te
         if Ts: return max(float(s.get("periods",3.) or 3.),0.05)*Ts[0]
         cs=[x for e in net["elems"] for w in ([e["wave"]] if "wave" in e else [])+([e["ctrl"]] if e["type"]=="S" else [])
             for x in wave_breaks(w,1e3)]
@@ -5479,9 +6030,12 @@ def tr_end_time(s):
         return float(s["wave"].get("td",0.) or 0.)+(int(st.get("max",100) or 100)+int(st.get("out",1) or 1))*wave_period(s["wave"])
     te=float(s.get("t_end",0.) or 0.)
     if te>0: return te
-    T=wave_period(s["wave"])
+    w=s["wave"]
+    lw=s.get("light") if isinstance(s.get("light"),dict) and (s.get("light") or {}).get("kind") else None
+    if lw is not None and w.get("kind")=="dc": w=lw            # a light pulse on a held bias: its timing
+    T=wave_period(w)
     if T: return max(float(s.get("periods",3.) or 3.),0.05)*T
-    w=s["wave"]; base=float(w.get("td",0.) or 0.)+float(w.get("tr",0.) or 0.)+float(w.get("tw",0.) or 0.)+float(w.get("tf",0.) or 0.)
+    base=float(w.get("td",0.) or 0.)+float(w.get("tr",0.) or 0.)+float(w.get("tw",0.) or 0.)+float(w.get("tf",0.) or 0.)
     if w.get("kind")=="pwl" and w.get("pts"): base=max(float(a) for a,_ in w["pts"])
     return 3.*base if base>0 else 1e-6
 
@@ -5495,7 +6049,10 @@ def tr_check(s,groups):
             bad=[c for c in net["device"] if c not in [g for g,_ in groups]]
             if bad: out.append(f"the netlist's device line names {', '.join(bad)} - the device has {', '.join(g for g,_ in groups)}")
         except ValueError as e: out.append(f"netlist: {e}")
-        if (s.get("steady") or {}).get("on"): out.append("stabilized cycles do not work with a netlist yet - give the end time")
+        if (s.get("steady") or {}).get("on"):
+            try: per=nl_period(parse_netlist(s.get("netlist") or ""))
+            except ValueError: per=None
+            if not per: out.append("stabilized cycles need a periodic source or switch in the netlist")
         if not 1e-6<=float(s.get("rtol",1e-3))<=0.1: out.append("accuracy (rtol) 1e-6 ... 0.1")
         return out
     if s.get("tgt") not in [g for g,_ in groups]: out.append("choose the driven terminal")
@@ -5529,10 +6086,18 @@ def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=
     if c["kind"]=="net":                                 # a netlist: die values throughout
         net=parse_netlist(s["netlist"]); t_end=tr_end_time(s); dtm=float(s.get("dtmax",0.) or 0.) or None
         R=run_netlist(cons,net,t_end,m=m,job=job,on_step=on_step,rtol=float(s.get("rtol",1e-3)),dt_max=dtm,nsnap=nsnap,
-                      vapp=vapp)
+                      vapp=vapp,steady=tr_steady(s))
         R.update(tgt=tgt,s=s,t_end=float(R["t"][-1]) if len(R["t"]) else t_end,T=nl_period(net))
         R["metrics"]=tr_metrics(R); R["metrics"].update(nl_metrics(R,net)); mt=R["metrics"]
         for k in ("E","P","eta","Qf","Qr"): mt.pop(k,None)                    # (the device's, below)
+        try:
+            qg=nl_gate_charge(R,net,cons)                                    # (a current into the gate: its charge)
+            if qg: mt.update(qg)
+            else:                                                            # (a voltage through R_G: switching)
+                sw=nl_switching(R,net,cons)
+                if sw: R["switching"]=sw.pop("events",[]); mt.update(sw)
+        except Exception as ex:                                              # (numbers only: never the run)
+            mt["sw_error"]=str(ex)
         if "P_device" in mt: mt["P"]=mt["P_device"]
         if "trr" in mt and "t0" in mt and "device" in (R.get("power") or {}):   # the recovery energy (device)
             tq=np.asarray(R["t"]); a_,b_=mt["t0"],mt["t0"]+2.*mt["trr"]; mk=(tq>=a_)&(tq<=b_)
@@ -5547,11 +6112,48 @@ def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=
     t_end=tr_end_time(s); dtm=float(s.get("dtmax",0.) or 0.) or None
     T=wave_period(w); st=tr_steady(s)
     span=("last" if st else (t_end-T,t_end)) if (last_period and T and t_end>T) else None
+    lw=s.get("light") if isinstance(s.get("light"),dict) and (s.get("light") or {}).get("kind") else None
     R=run_transient(cons,tgt,w,c,t_end,job=job,on_step=on_step,rtol=float(s.get("rtol",1e-3)),dt_max=dtm,
-                    nsnap=nsnap,vapp=vapp,snap_span=span,steady=st)
+                    nsnap=nsnap,vapp=vapp,snap_span=span,steady=st,light=lw)
+    if lw is not None and LIGHT_INFO.get("on"): R["light_abs"]=LIGHT_INFO.get("absorbed")
     R.update(m=m,tgt=tgt,s=s,t_end=float(R["t"][-1]) if len(R["t"]) else t_end)
     R["metrics"]=tr_metrics(R)
     return R
+
+def tr_light_pulse(t,I,Lv,absorbed=None,m=1.):
+    """A light pulse's response: t (s), I the terminal current (A, die), Lv
+    the light's level (0-1).  The photocurrent I_ph = |I - I_dark| (I_dark at
+    the lowest level), its 10-90 % rise after the light's first rise through
+    half its swing and its 90-10 % fall after the next fall, the collected
+    photo-charge Q_ph = int I_ph dt and - with the pairs the full light makes
+    per second in a cell (absorbed) and the cells per die m - the charge the
+    light made, Q_abs = q m absorbed int Lv dt, and their ratio (collection)."""
+    t=np.asarray(t,float); I=np.asarray(I,float); Lv=np.asarray(Lv,float)
+    if len(t)<4 or not (Lv.max()-Lv.min()>1e-9): return None
+    trap=getattr(np,"trapezoid",None) or np.trapz
+    k0=int(np.argmin(Lv)); Id=float(I[k0]); hi=Lv.max(); mid=Lv.min()+0.5*(hi-Lv.min())
+    kh=int(np.argmax(Lv)); sg=1. if I[kh]>=Id else -1.
+    Iph=sg*(I-Id); pk=float(Iph.max())
+    out=dict(Iph=pk,Idark=Id,Qph=float(trap(Iph,t)))
+    def cross(y,lev,i0,up):
+        for k in range(max(i0,1),len(t)):
+            if (y[k-1]<lev<=y[k]) if up else (y[k-1]>lev>=y[k]):
+                return t[k-1]+(t[k]-t[k-1])*(lev-y[k-1])/(y[k]-y[k-1])
+        return None
+    ton=cross(Lv,mid,1,True)
+    if ton is not None and pk>0:
+        kon=int(np.searchsorted(t,ton))
+        a=cross(Iph,0.1*pk,kon,True); b=cross(Iph,0.9*pk,kon,True)
+        if a is not None and b is not None: out.update(t_on=float(ton),tr_ph=float(b-a))
+        toff=cross(Lv,mid,kon,False)
+        if toff is not None:
+            ko=int(np.searchsorted(t,toff)); top=float(Iph[max(ko-1,0)])
+            c=cross(Iph,0.9*top,ko,False); d=cross(Iph,0.1*top,ko,False)
+            if c is not None and d is not None: out.update(t_off=float(toff),tf_ph=float(d-c))
+    if absorbed and absorbed>0:
+        Qa=QE*float(absorbed)*float(m)*float(trap(Lv,t))
+        out.update(Qabs=Qa,coll=out["Qph"]/Qa if Qa>0 else float("nan"))
+    return out
 
 def tr_metrics(R):
     """The numbers of a transient (die values: currents x m): peaks, the
@@ -5567,6 +6169,9 @@ def tr_metrics(R):
     w=s.get("wave") or {}; T=R.get("T") if (s.get("circ") or {}).get("kind")=="net" else (wave_period(w) if w else None)
     trap=getattr(np,"trapezoid",None) or np.trapz
     t0=t[0]
+    if R.get("light") is not None and len(R["light"])==len(t):          # a light pulse
+        lp=tr_light_pulse(t,I,R["light"],R.get("light_abs"),m)
+        if lp: out.update(lp)
     sd=(R.get("stats") or {}).get("steady")
     if isinstance(sd,dict):
         out.update(steady=True,stable=bool(sd.get("converged")),cycles=sd.get("cycles"),
@@ -5625,12 +6230,14 @@ def tr_results(path,device,R,note=""):
         k=int(np.argmin(np.abs(np.asarray(R["t"])-ts)))
         states.append(dict(name=f"snap{i}",label=f"t = {fmt_time(ts)}",t=float(ts),
                            Vs=[float(v) for v in np.asarray(R["V"])[k]],state=st))
-    xa={f"tr_{k}":np.asarray(R[k]) for k in ("t","Vs","V","I","Ic","Q","Qn","Qp","Vo","its","err","order") if k in R}
+    xa={f"tr_{k}":np.asarray(R[k]) for k in ("t","Vs","V","I","Ic","Q","Qn","Qp","Vo","its","err","order","light") if k in R}
     for grp,pre in (("nodes","trn_"),("branches","trb_")):            # a netlist's node voltages, element currents
         for k,v in (R.get(grp) or {}).items(): xa[pre+k]=np.asarray(v)
     st=R.get("stats") or {}
     meta=dict(tool="transient",s=R.get("s"),m=float(R.get("m",1.)),tgt=list(R.get("tgt") or []),metrics=R.get("metrics") or {},
-              stats={k:v for k,v in st.items() if isinstance(v,(int,float,bool,str))},t_end=R.get("t_end"),T=R.get("T"))
+              stats={k:v for k,v in st.items() if isinstance(v,(int,float,bool,str))},t_end=R.get("t_end"),T=R.get("T"),
+             switching=[{k:(list(v) if isinstance(v,tuple) else v) for k,v in e.items()} for e in (R.get("switching") or [])],
+             **({"light_abs":float(R["light_abs"])} if R.get("light_abs") else {}))
     if isinstance(st.get("steady"),dict): meta["stats"]["steady"]=_jsonable(st["steady"])
     return save_results(path,device,states,[],extra=meta,extra_arrays=xa,note=note)
 
@@ -5645,12 +6252,22 @@ def tr_from_results(res):
     R["branches"]={k[4:]:np.asarray(v) for k,v in xa.items() if k.startswith("trb_")}
     R["snaps"]=[(float(st.get("t",0.)),st.get("state")) for st in res.get("states") or [] if st.get("state") is not None]
     R.update(m=float(ex.get("m",1.)),tgt=list(ex.get("tgt") or []),s=ex.get("s"),metrics=ex.get("metrics") or {},
-             stats=ex.get("stats") or {},t_end=ex.get("t_end"),T=ex.get("T"))
+             stats=ex.get("stats") or {},t_end=ex.get("t_end"),T=ex.get("T"),switching=ex.get("switching") or [],
+             light_abs=ex.get("light_abs"))
     return R
 
 def tr_source_text(s):
     """A short description of a transient settings dict's source and circuit."""
-    s=tr_settings(s); w=s["wave"]; c=s["circ"]; k=w.get("kind"); u="A" if c.get("kind")=="I" else "V"
+    s=tr_settings(s)
+    lw=s.get("light") if isinstance(s.get("light"),dict) and (s.get("light") or {}).get("kind") else None
+    txt=_tr_source_text(s)
+    if lw is not None:
+        k=lw.get("kind"); v0,v1=float(lw.get("v0",0.)),float(lw.get("v1",1.))
+        txt+=f"; light {k} {v0:g}→{v1:g}"+(f", {fmt_freq(lw['f'])}" if float(lw.get("f",0.) or 0.)>0 else "")
+    return txt
+
+def _tr_source_text(s):
+    w=s["wave"]; c=s["circ"]; k=w.get("kind"); u="A" if c.get("kind")=="I" else "V"
     v0,v1=float(w.get("v0",0.)),float(w.get("v1",0.))
     if k=="sine": src=f"sine {v0:g}…{v1:g} {u}, {fmt_freq(w.get('f',0.))}"
     elif k in ("square","triangle"): src=f"{k} {v0:g}/{v1:g} {u}, {fmt_freq(w.get('f',0.))}"
@@ -5677,6 +6294,28 @@ def tr_summary(mt,short=False,tiny=False,cycles=None):
     only (a panel's title).  Stabilized cycles: after how many (cycles=None:
     not in the short form unless it was NOT stable)."""
     p=[]
+    def fE(v): return f"{v*1e3:.3g} mJ" if abs(v)>=1e-4 else f"{v*1e6:.3g} µJ"
+    def fQ(v): return f"{v*1e9:.3g} nC" if abs(v)<1e-6 else f"{v*1e6:.3g} µC"
+    if mt.get("Qg_curve"):                                     # a gate-charge run
+        q=[f"Q_g {fQ(mt['Qg'])} at {mt.get('VGSmax',0):.3g} V"]
+        if "Vpl" in mt: q+= [f"plateau {mt['Vpl']:.3g} V",f"Q_gs {fQ(mt['Qgs'])}",f"Q_gd {fQ(mt['Qgd'])}"]
+        return " · ".join(q[:2] if tiny else q)
+    if "Iph" in mt and ("tr_ph" in mt or "coll" in mt):        # a light pulse
+        q=[f"I_ph {mt['Iph']:.4g} A"]
+        if "tr_ph" in mt: q.append(f"rise {fmt_time(mt['tr_ph'])}")
+        if "tf_ph" in mt and not tiny: q.append(f"fall {fmt_time(mt['tf_ph'])}")
+        if "coll" in mt and not tiny: q.append(f"collected {mt['coll']*100:.1f} % of the pairs made")
+        return " · ".join(q)
+    if "Eoff" in mt or "Eon" in mt:                            # a switching run (double pulse)
+        q=[]
+        if "Eon" in mt: q.append(f"E_on {fE(mt['Eon'])}")
+        if "Eoff" in mt: q.append(f"E_off {fE(mt['Eoff'])}")
+        if not tiny:
+            if "tdon" in mt and "tr" in mt: q.append(f"t_d(on) {fmt_time(mt['tdon'])}, t_r {fmt_time(mt['tr'])}")
+            if "tdoff" in mt and "tf" in mt: q.append(f"t_d(off) {fmt_time(mt['tdoff'])}, t_f {fmt_time(mt['tf'])}")
+            if "VDSpk" in mt and not short: q.append(f"V_peak {mt['VDSpk']:.4g} V")
+            if "IDpk" in mt and not short: q.append(f"I_peak {mt['IDpk']:.4g} A")
+        return " · ".join(q)
     if tiny:
         if "eta" in mt: p.append(f"η {mt['eta']:.3f}")
         if "IRM" in mt and mt.get("IRM",0)<0: p.append(f"I_RM {mt['IRM']:.3g} A")
@@ -6152,12 +6791,13 @@ def template_device_json(name,t):
            sweep=dict(tgt=tgt,flt=t.get("ivfloat"),out=t.get("ivout"),Vs=t["ivS"],Ve=t["ivE"],N=t["ivN"],
                       bv=t.get("bv_thr",0.),cap=False),
            run=t.get("run","sweep"),transient=tr_settings(dict(t.get("tran") or {},tgt=(t.get("tran") or {}).get("tgt") or tgt)),
+           **({"light":SO.light_settings(t["light"])} if t.get("light") else {}),
            power=dict(area=float(pw.get("area",0.) or 0.),rsp=float(pw.get("rsp",0.) or 0.),
                       rpkg=float(pw.get("rpkg",0.) or 0.)),
            solver=dict(T=300.,max_p=2000,max_c=1000,max_g=500,tol_p=1e-8,tol_c=1e-6,bgn=bool(mdl&M_BGN),
                        tau=bool(mdl&M_TAU),vsat=bool(mdl&M_VSAT),qc=bool(mdl&M_QC),lombardi=bool(mdl&M_LB),
                        tunnel=bool(mdl&M_TUN),metal_te=bool(mdl&M_TE),metal_tunnel=bool(mdl&M_SBT),
-                       avalanche=bool(mdl&M_II),ionisation=bool(mdl&M_INC),
+                       avalanche=bool(mdl&M_II),ionisation=bool(mdl&M_INC),btbt=bool(mdl&M_BTB),
                        tau0="" if tau is None else ("none" if tau==0 else f"{tau:g}"),caxis=caxis_of(t)))
     if t.get("implants"): d["implants"]=[obj_dict(im) for im in t["implants"]]
     return _jsonable(d)
@@ -6181,12 +6821,13 @@ def device_from_json(d):
            prism=None if ms.get("prism_axis","auto")=="auto" else ms.get("prism_axis"),
            extrude=meta.get("extrude"),tau0=tau0,caxis=caxis_of(so),amr=amr or None,
            ivS=(d.get("sweep") or {}).get("Vs",0.),ivE=(d.get("sweep") or {}).get("Ve",1.),
-           ivN=(d.get("sweep") or {}).get("N",11),wl=meta.get("wl"))
+           ivN=(d.get("sweep") or {}).get("N",11),wl=meta.get("wl"),
+           light=SO.light_settings(d["light"]) if d.get("light") else None)
     dflt=dict(qc=False,lombardi=False,tunnel=False,avalanche=False,metal_te=True,metal_tunnel=True,ionisation=True,
-              bgn=True,tau=True,vsat=True)
+              bgn=True,tau=True,vsat=True,btbt=False)
     models=0
     for k,b in (("bgn",M_BGN),("tau",M_TAU),("vsat",M_VSAT),("qc",M_QC),("lombardi",M_LB),("tunnel",M_TUN),
-                ("metal_te",M_TE),("metal_tunnel",M_SBT),("avalanche",M_II),("ionisation",M_INC)):
+                ("metal_te",M_TE),("metal_tunnel",M_SBT),("avalanche",M_II),("ionisation",M_INC),("btbt",M_BTB)):
         if so.get(k,dflt[k]): models|=b
     solver=(int(so.get("max_p",2000)),int(so.get("max_c",1000)),int(so.get("max_g",500)),
             float(so.get("tol_p",1e-8)),float(so.get("tol_c",1e-6)),1.,1.,dc_method((0,)*7+(so.get("method","auto"),)))
@@ -6815,6 +7456,40 @@ def auto_out(tkey,fkey,cand,gate,gI,vapp=None,groups=None):
             try: vb[k]=abs(float(np.mean([vapp[c] for c in idx])))
             except (IndexError,TypeError,ValueError): pass
     return max(near,key=lambda k:(vb.get(k,0.),big(k)))
+def solar_metrics(V,I,light,Lnm,conv=None):
+    """A solar cell's numbers from one cell's I-V under light (V: the swept
+    terminal's voltage, I: the current into the device there, A per cell;
+    light: its settings, Lnm: the cell (Lx, Ly, Lz) nm): I_sc and J_sc (per
+    lit-face area, shaded part included), V_oc, the maximum power point,
+    FF = P_max/(I_sc V_oc) and the efficiency P_max/(P_in A).  The power
+    quadrant is where -V I > 0 (either terminal may be swept).  None in the
+    dark or when the sweep does not include V = 0."""
+    L=SO.light_settings(light)
+    if not L["on"]: return None
+    V=np.asarray(V,float); I=np.asarray(I,float); ok=np.isfinite(V)&np.isfinite(I)
+    if conv is not None: ok&=np.asarray(conv,bool)
+    V,I=V[ok],I[ok]
+    if len(V)<3 or not (V.min()<=0.<=V.max()): return None
+    o=np.argsort(V,kind="stable"); V,I=V[o],I[o]
+    A=SO.face_area(L,Lnm); Pin=SO.spectrum(L)[2]
+    Isc=float(np.interp(0.,V,I))
+    if Isc==0. or A<=0: return None
+    sg=-np.sign(Isc)                                  # the side of V where the cell gives power
+    u=sg*V; k=np.argsort(u); u,i=u[k],sg*I[k]          # i < 0 until V_oc
+    m=dict(Isc=abs(Isc),Jsc=abs(Isc)/(A*1e4),Pin=Pin,area=A,side=float(sg))
+    keep=u>=0.
+    u,i=u[keep],i[keep]
+    cross=np.where((i[:-1]<0.)&(i[1:]>=0.))[0]
+    if len(cross):
+        c=int(cross[0]); Voc=u[c]+(u[c+1]-u[c])*(-i[c])/(i[c+1]-i[c]) if i[c+1]!=i[c] else u[c]
+        uu=np.linspace(0.,Voc,2001); ii=np.interp(uu,u,i); P=-uu*ii; j=int(np.argmax(P))
+        Pmax=float(P[j]); m.update(Voc=float(Voc),Vmp=float(sg*uu[j]),Imp=float(abs(ii[j])),Pmax=Pmax,
+                                   FF=Pmax/(abs(Isc)*Voc) if Voc>0 else float("nan"),
+                                   eta=Pmax/(Pin*A) if Pin>0 else float("nan"))
+    else:
+        m["Voc_above"]=float(u.max()) if len(u) else 0.
+    return m
+
 def cmp_metrics(R,info):
     """The numbers of one cell's sweep (the I-V tab's rules): the observed
     terminal, BV (impact ionisation on), V_th / SS / I_on / I_off of a
@@ -6855,7 +7530,7 @@ def cmp_metrics(R,info):
             m.update(Ion=Ion,Ioff=Ioff)
         return m
     Aok=gA.get(okey,0.)*1e4
-    aval=bool(int(info.get("models") or 0)&M_II)
+    aval=bool(int(info.get("models") or 0)&(M_II|M_BTB))
     if tkey==okey and Aok>0 and np.max(np.abs(V))>=3.:
         Ja=a/Aok
         if aval:
@@ -6986,7 +7661,7 @@ def cmp_run_cell(cell,folder=None,plane="auto",pos=0.5,job=None,nthreads=None):
         if keep["first"] is None: keep["first"]=st
         keep["last"]=st; keep["lastcut"]=(float(rec["V"]),c); keep["lastpk"]=cmp_peaks(s)
         if k in want and len(keep["cuts"])<CMP_STORE: keep["cuts"].append((float(rec["V"]),c))
-    R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=on_point,vapp=vapp,refine=True,max_fail=2 if models&M_II else 0)
+    R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=on_point,vapp=vapp,refine=True,max_fail=2 if models&(M_II|M_BTB) else 0)
     if job is not None and job.stop: return None
     if keep["last"] is None: raise ValueError(f"'{cell['name']}': no point of the sweep converged")
     cuts=keep["cuts"]
@@ -7606,7 +8281,8 @@ def device_signature(t,solver,models,T,graded):
                  repr(t.get("nodes")),repr(t.get("clear")),repr(t.get("refine")),tuple(solver),models,T,graded,
                  t.get("mesh","rect"),t.get("prism"),t.get("extrude"),
                  [d.key() for d in (t.get("defects") or [])],t.get("tau0"),caxis_of(t),
-                 repr(sorted((k,sorted(v)) for k,v in (t.get("amr") or {}).items()))))
+                 repr(sorted((k,sorted(v)) for k,v in (t.get("amr") or {}).items())),
+                 repr(sorted(SO.light_settings(t["light"]).items())) if (t.get("light") or {}).get("on") else ""))
 
 # ══════════════════════════════════════════════════════════════
 #  GUI TOOLKIT: fonts, two-way scrolling pages, tooltips, help text
@@ -8072,6 +8748,20 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - The generation is a source in both continuity equations (and in the balance of floating regions), updated every Gummel iteration.
 - Near breakdown the multiplication grows without bound (M ~ 10-50) and the Gummel iteration, which solves the equations one after the other, stops converging; the I-V tab takes BV where 1/I, extrapolated from the last converged points, reaches zero. Past breakdown the current is held back only by the series resistance and the space charge of the avalanche carriers, and the solver may converge again on that high-current branch (a jump in the I-V curve).
 - Checked in validate.py section 17: Si p+/n junctions break down where the ionisation integral of the simulated field reaches 1 (within 0.2 %, at 300 and 400 K), 3 % under Baliga's closed form.
+## Band-to-band tunnelling (Solver page; off by default, on in the Zener template)
+- In a field above ~0.7 MV/cm (silicon) an electron tunnels from the valence band straight into the conduction band: Zener breakdown of heavily doped junctions, the gate-induced drain leakage (GIDL) of MOSFETs, the on-current of tunnel FETs.
+- Local model of Hurkx, Klaassen and Knuvers (1992): G = A (F/1 V/cm)^P exp(−B/F) D, F the field at the node; silicon A = 4e14 cm⁻³s⁻¹, B = 1.9e7 V/cm × (E_g(T)/E_g(300 K))^1.5, P = 2.5. The other semiconductors: B scaled with their gap as E_g^1.5 (Kane's exponent; an estimate, not a fit), P = 2 for a direct gap. Wide gaps (SiC, GaN) never reach it before avalanche.
+- D is the occupation of the tunnelling path's two ends: the electron leaves the valence band at x − l/2 and arrives in the conduction band at x + l/2 (l = E_g/qF along the field), at the energy of the node's mid-gap, so D = f_v − f_c with each band filled to its own quasi-Fermi level at that end. With flat quasi-Fermi levels this is Hurkx's (n_i² − np)/((n+n_i)(p+n_i)): nothing in equilibrium, and generation only where the mid-gap lies between the two quasi-Fermi levels (the energy window of a reverse-biased junction). In a junction carrying a large reverse current the drifting carriers push np far above n_i² at the node - Hurkx's own factor turns there into a recombination and stops the current near q n_i v_sat (~0.03 A/cm²) - while at the path's ends the bands are still empty and full: D stays at 1. On a prism mesh the ends' quasi-Fermi levels come from the local gradients.
+- Generation only: negative D (forward bias - the peak and valley of an Esaki diode) is cut to zero. The generation is a source in both continuity equations, re-evaluated every iteration like avalanche, and the Generation map (3D Slicer: log10 G avalanche) shows both.
+- The temperature: the gap shrinks, tunnelling grows - a Zener voltage falls with temperature, an avalanche voltage rises.
+- Checked in validate.py section 33: no generation in equilibrium (a 1e19/1e19 junction with a 1.25 MV/cm built-in field); 30 nm of intrinsic Si between 1e19 layers against the closed form (the field factor over the solved field times the energy window) within 0.001 % from 0.18 to 135 A/cm²; the temperature coefficient of a 2.4 V tunnelling diode (−0.03 %/K) and an 8.3 V avalanche diode (+0.14 %/K).
+## Light (Solver page → Light; on in the solar-cell and photodiode templates)
+- The light enters through one face of the domain (front reflectance R; contacts on that face shade what lies under them unless 'Contacts on that face shade' is off) and is absorbed along its path by Beer-Lambert's law; every absorbed photon makes one electron-hole pair. Insulators are transparent, a metal inclusion is opaque. No reflection at the back or inside, no interference, no light trapping, no free-carrier absorption.
+- Absorption coefficients (300 K): Si from Green (2008), 250-1450 nm; GaAs from Aspnes et al. (1986) to 827 nm and Papatryfonos et al. (2021) at the band edge; Ge from Nunley et al. (2016), 280-1950 nm - via the refractiveindex.info database (CC0), α = 4πk/λ. Other materials stay dark.
+- Spectra: AM1.5G (ASTM G173-03 global tilt, 1000 W/m² per sun; its photons in 10 nm bins from 280 to 2000 nm) or monochromatic light of a given wavelength and power.
+- On the box mesh the photons absorbed in each node's control volume are counted exactly, so the generation adds up to the photons the semiconductor absorbs (contact nodes excluded); on the prism mesh the generation is interpolated from the box-mesh lines.
+- A sweep under light: the I-V tab shows the photocurrent and, for a solar cell, J_sc (per area of the lit face, shaded part included), V_oc, the maximum power point, the fill factor and the efficiency P_max/P_in. A transient can switch the light (Transient page: Light pulse): the Transient tab gives the photocurrent's rise and fall times and the share of the pairs made that the contacts collected. The 3D Slicer shows log10 G light.
+- Checked in validate.py section 34: the generation against Beer-Lambert (1e-6), a p-i-n photodiode's photocurrent against q × the pairs made, a light pulse's collected charge, a silicon cell's J_sc against the pairs AM1.5G makes in it, its V_oc against n kT/q ln(J_sc/J0 + 1) from its own dark I-V, its fill factor against Green's closed form.
 ## Quasi-static f_T (I-V tab, BJT panel)
 - Every sweep point stores the electron and hole charge in the device. Along a Gummel sweep (V_CE held) f_T = g_m / (2π C_in), g_m = dI_C/dV_BE, C_in = dQ/dV_BE with Q the base's majority carrier (holes for an NPN): the charge-control estimate of where |h21| falls to 1. It contains the emitter and collector depletion charges and the stored minority charge (base, emitter, and the collector once the base pushes into it - the Kirk effect); it leaves out the non-quasi-static phase delay and every parasitic outside the simulated cell.
 ## Metal contacts (Solver page; on by default)
@@ -8089,6 +8779,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - Adaptive bias continuation: voltage steps grow while they converge easily and shrink when they fail; inside a ramp each step starts from the extrapolation of the last two.
 - Sweep predictor: when a solve continues the previous bias change in the same direction (the next point of a sweep, or the secant steps of a floating terminal), it starts from the secant extrapolation of the states before and after the previous solve instead of from the old state - 20-30 % fewer Gummel iterations on typical sweeps, about half on the IGBT; the results are unchanged (to ~1e-5).
 - Terminal currents are exact in the discrete Kirchhoff sense and come with a round-off resolution floor. Currents below the floor are shown hollow or omitted.
+- In a steady state each carrier terminal's current is taken by a weight function (since 0.2.9): with w = 1 on the terminal's nodes, 0 on every other terminal's and ∇·(σ∇w) = 0 between them (σ ∝ n + p), the current is Σ over the edges of J_ab (w_a − w_b) - exact for a converged state, and blind to the round-off of the heavily doped contact regions, where the edge fluxes are small differences of huge drift and diffusion terms (the generalised Ramo-Shockley theorem of Yoder, Gärtner & Fichtner 1996). Small currents become path-independent to ~1e-7 instead of 1e-4…1e-3. Where it disagrees with the contact-face flux beyond that one's floor (strong light: the solver's residuals at interior nodes then matter more) the contact flux is kept, with the disagreement as its floor. Checked in validate.py section 35.
 ## Validation
 `validate.py` compares the core with closed-form theory (section 15, defects: see Defects; section 16: adaptive mesh refinement against uniformly refined meshes, and the sweep predictor against plain continuation): built-in voltage, depletion width, Shockley diode current, SiC blocking field, heterojunction offsets, MOS threshold, MOSFET linear current, the BJT Gummel integral and more. Section 14 checks the metal contacts: Schottky diodes against Crowell-Sze thermionic-emission-diffusion theory with image-force lowering (forward and reverse, within 0.3 %), the specific contact resistivity of a 0.65 eV barrier on 1e18-2e20 cm⁻³ n-Si (7 decades) against an independent Tsu-Esaki calculation, and aluminium being ohmic on n+ and rectifying on n− silicon. Section 13 checks the triangular-prism mesh: with every rectangular node kept it reproduces the rectangular solution exactly, the thinned mesh agrees within 1 % on MOSFETs, a GaN HEMT and the FinFET, and a round MOS capacitor (Si wire in an oxide shell) matches the radial Poisson-Boltzmann solution within a few mV where a staircase mesh misses by 20-80 mV. Sections 11-12 check the tunnelling kernel against direct integration, gate leakage against textbook values (1.2 nm SiO2: 1e2-1e3 A/cm² at 1 V; ~5 decades per nm), the Fowler-Nordheim slope against measured Si/SiO2 data, the MLDA threshold shift and inversion-layer centroid against quantum-mechanical results, and Lombardi against the universal mobility curve.
 """),
@@ -8096,20 +8787,21 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 # Limitations and troubleshooting
 ## Not modelled
 - impact ionisation is a local-field model (no dead space, no energy relaxation): very short high-field regions (below ~100 nm) break down at too low a voltage; the voltage-driven contacts make snapback and second breakdown out of reach; the runaway shows only when the leakage it multiplies is above the current resolution (in tiny cells with long lifetimes shorten τ0 on the Solver page - it raises the leakage, not BV); no coefficients for Ge, InP and the alloys;
-- band-to-band tunnelling: Zener behaviour and GIDL are absent; it also adds to avalanche breakdown above ~5e16 cm⁻³, and the silicon ionisation coefficients (van Overstraeten & de Man) are fitted for 1.75–6e5 V/cm only - an abrupt Si junction at 1e17 cm⁻³ breaks down at 14 V here against about 11 V measured;
+- the silicon ionisation coefficients (van Overstraeten & de Man) are fitted for 1.75–6e5 V/cm only - an abrupt Si junction at 1e17 cm⁻³ breaks down at 14 V here against about 11 V measured;
+- band-to-band tunnelling is local (the generation sits at each node's field, not spread along the path), generation only (no forward tunnel current: an Esaki diode has no peak and valley), without phonon- or trap-assisted tunnelling, with silicon's parameters measured and the other materials' scaled; with avalanche on, the local ionisation model (no dead space) multiplies too much in junctions thinner than ~50 nm, so a 2-3 V Zener's temperature coefficient comes out at about −0.03 %/K where real ones show −0.05 to −0.08 %/K;
 - incomplete ionisation of dopants: 4H-SiC only (N, Al), with Boltzmann statistics and in steady state; no Mott transition, so heavily doped n+/p+ SiC stays partly ionised (the level depths fall with doping but not to a metal); p-GaN (Mg) and the other materials are fully ionised - p-GaN is far too conductive;
 - Fermi-Dirac statistics: carriers follow Boltzmann statistics, so degenerate layers (n++/p++ contacts, GaAs above ~4e17 cm⁻³, HEMT channels) are approximate;
 - negative differential mobility: GaAs and InP electrons saturate smoothly at v_sat (no transferred-electron velocity peak, no Gunn effect), so short GaAs/InP channels carry 2–3x too little current near the peak field;
 - temperature dependence: silicon's saturation velocity follows Canali et al.; the other materials keep their 300 K v_sat, and the SiC/GaN Auger and ionisation coefficients have no temperature dependence;
 - currents near avalanche: the multiplied current is converged to its resolution floor; below ~1e-16 A per cell it can still move by a few per cent between solves (the floor shown in the results says by how much);
-- optical generation: solar cells show dark I-V only;
+- light: Beer-Lambert along one axis - no reflections inside the device, no interference or light trapping (texture, back reflector), no free-carrier absorption, one pair per photon; absorption data for Si, GaAs and Ge only (other materials stay dark); the photons of AM1.5G beyond 2000 nm are left out;
 - quantisation beyond MLDA: no subband energies, and MLDA underestimates the dark space at very high fields; no quantum confinement in heterostructure 2DEGs;
 - gate tunnelling: no image-force barrier lowering, no trap-assisted tunnelling, no valence-electron (EVB) tunnelling;
 - thermionic emission at heterointerfaces;
 - ballistic transport, strain and remote-phonon scattering in high-k stacks: nanoscale on-currents are drift-diffusion estimates;
 - self-heating;
-- small-signal AC: f_T is the quasi-static charge-control estimate, and the capacitances are quasi-static (low-frequency) values - no high-frequency MOS C-V with frozen inversion charge, no gate-charge curve; with a channel on, the split of its charge between source and drain is approximate;
-- transients: isothermal (no self-heating); a circuit netlist needs the coupled Newton (quasi-1-D and 2-D devices), holds at most four device nodes and has no stabilized cycles yet; a large 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D or 2-D device takes seconds;
+- small-signal AC: f_T is the quasi-static charge-control estimate, and the capacitances are quasi-static (low-frequency) values - no high-frequency MOS C-V with frozen inversion charge (the gate charge of a switching event comes from a circuit netlist: a current into the gate); with a channel on, the split of its charge between source and drain is approximate;
+- transients: isothermal (no self-heating); a circuit netlist needs the coupled Newton (quasi-1-D and 2-D devices) and holds at most four device nodes; hard switching of a 2-D device takes tens of minutes; a large 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D or 2-D device takes seconds;
 - SiC MOSFET channels: the surface model (Lombardi switch) is checked against measured field-effect mobilities of NO-annealed Si-face devices, not fitted to a process - roughness and the Coulomb parameters vary from oxide to oxide (the thesis's 25.5 nm set gives 3x the mobility); the Coulomb term needs the interface charge to be in the device (band-tail traps, oxide charge) and sees it at the nearest interface only; hole channels and other faces ((11-20) trench sidewalls conduct ~2x better) have no own parameters;
 - anisotropic mobility: only the low-field mobility of 4H-SiC (velocity saturation and impact ionisation stay isotropic, GaN is isotropic), with the c-axis along x, y or z (no 4° off-cut);
 - doping profiles are analytic (Gaussian or erfc through a rectangular mask window on a domain face, added to the regions): no process simulation - no segregation at oxides, no oxidation-enhanced or concentration-dependent diffusion, no channelling tails - and one face per profile;
@@ -8142,7 +8834,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - `install.sh`: installs what is missing, builds the core and adds a launcher (Linux, WSL2, macOS).
 - `install.bat` (double-click; runs `install_win.py`): the same on native Windows - a private Python environment in `.venv`, the core (ready-made from a release zip, or built with MinGW-w64 gcc), a self-test and Start-menu and Desktop shortcuts. No administrator rights.
 - `semibuild.py`: builds the C core (python3 semibuild.py; --portable for any CPU of this kind; --cross CC -o semiconductor_core.dll builds a Windows core with a MinGW-w64 cross-compiler). main.py runs it by itself when the core is missing or out of date.
-- `semimesh.py`: the triangular-prism mesher; `semidefects.py`: the defect library and its mapping onto a mesh. Both must sit next to main.py.
+- `semimesh.py`: the triangular-prism mesher; `semidefects.py`: the defect library and its mapping onto a mesh; `semioptics.py`: the absorption data, the AM1.5G spectrum and the light's generation. All three must sit next to main.py.
 """),
 ("Short-channel effects", f"""
 # Short-channel effects: planar, FinFET and gate-all-around
@@ -8245,6 +8937,22 @@ For an abrupt switch-off from I_F to a reverse current I_R, Kingston (1954) give
 Several terminals in a real circuit - a double-pulse test, a motor drive, a gate driver: the `circuit netlist` circuit (Help → Circuit netlist).
 Not modelled: self-heating (the run is isothermal).
 """),
+("Switching and gate charge", """
+# Switching and gate charge: a gate-driven device in a circuit
+A MOSFET or IGBT whose gate sits on a circuit node (a driver through R_G, or a current source) and whose drain/collector sits on the power circuit is a two-port device: the core solves both ports with it (Help → Circuit netlist). The program recognises the roles by the terminal names of the netlist's device line - Gate…, Drain… or Collector…, Source… or Emitter… - and adds the switching numbers to the transient's numbers (Transient tab title, semiagent `transient`, the results file).
+## Switching (a voltage driver through R_G)
+For every turn-off and turn-on of the gate drive, with the usual datasheet definitions:
+- turn-off: t_d(off) from 90 % of V_GS to 90 % of the drain current, t_f from 90 % to 10 % of it; E_off = ∫ V_DS·I_D from 10 % of the V_DS swing to 2 % of the current; the V_DS peak (V_DC + L_s·di/dt: the stray inductance's overshoot) and dv/dt (10-90 %);
+- turn-on: t_d(on) from 10 % of V_GS to 10 % of the current, t_r from 10 % to 90 %; E_on from 10 % of the current to 2 % of the V_DS swing; the current peak (a freewheeling diode's recovery adds to it) and di/dt.
+The summary takes the first turn-off and the first turn-on; the Transient tab draws V_DS and V_GS with the E_on (red) and E_off (blue) windows shaded. The definitions follow IEC 60747-8/-9 practice; manufacturers differ in details (the 2 % / 10 % points), so compare numbers with their own definitions.
+## Gate charge (a current into the gate)
+A constant current into the gate (JESD24-2 style) with the drain on a clamped load: V_GS rises to the threshold, stalls on the Miller plateau while the drain voltage falls (C_gd is discharged), then rises again until the gate clamp. Q_G = ∫ I_G dt. The numbers: Q_gs (to the start of the plateau: V_DS begins to fall), Q_gd (the plateau: until V_DS has fallen), V_pl (V_GS as V_DS passes half its swing - the V_GS at which the channel carries the load current) and Q_g at the highest V_GS. The Transient tab draws V_GS (and V_DS) against Q_G with the plateau shaded.
+## Templates
+- `Circuit: switching times, Si power MOSFET` - the IRLZ44N datasheet's resistive-load test (28 V, 25 A, R_G 3.4 Ω, 0/5 V); about 4 minutes.
+- `Circuit: gate charge, Si power MOSFET` - 1 mA into the gate, 20 A clamped at 28 V; about 2 minutes.
+- `Circuit: double-pulse test, Si power MOSFET` - clamped inductive switching of 20 A at 28 V with a compact freewheeling diode and 5 nH of stray inductance: E_off with the overshoot, E_on with the diode's recovery. Hard switching in a 2-D device is slow to simulate (the time steps follow the ringing and the coupled Newton converges only linearly where the mobility is lagged): expect tens of minutes.
+The cell of these templates was sized for the datasheet's R_DS(on); its gate-drain overlap is smaller than the real die's (Q_gd a few nC against the datasheet's 25 nC), so it switches faster than the datasheet's times. Validation section 30 checks the method on a small NMOS: the gate charge below the threshold against the DC states' charge difference (exact), the Miller plateau against the DC characteristics (I_D(V_GS, V_DS) = I_load), the gate port's current against R_G's, and the energy balance.
+"""),
 ("Circuit netlist", """
 # Circuit netlist: the device in a circuit, several terminals
 Sweep page → Transient → Circuit `circuit netlist (several terminals)` puts the device into a circuit written as a SPICE-like netlist (Presets ▾ has a double-pulse test, a PWM motor drive, a motor with its speed, the series R-L circuit and a rectifier with an RC load). Every value is a die value (Power device → Active area scales the simulated cell up); node 0 is ground. One element per line, `*` or `;` start a comment, `+` continues the line before; numbers take SPICE suffixes (f p n u m k meg g t: 100n, 4.7k, 2.2u).
@@ -8261,7 +8969,7 @@ Every circuit node with device terminals on it is a port. At every time step the
 The Transient tab plots the circuit's node voltages, the device's current (into the terminal chosen as "Terminal to plot") and the currents of the inductors and switches; the device's reverse recovery as for every transient (I_RM, t_rr, Q_rr and the recovery energy E_rec). The numbers (semiagent `transient --json`, the results file) hold the energy absorbed by every element over the run (E_name; negative: delivered), and with a periodic source the mean power of every element over the last period (P_name) and every inductor's mean current and ripple. Their sum is zero up to the integration (Tellegen's theorem) - a check printed as Ebal.
 ## Templates
 `Circuit: double-pulse test, PiN as the DUT` - 400 V, 10 A, the PiN freewheeling a 100 µH load and an ideal switch with a 2 µH loop (200 A/µs): its recovery under real di/dt. `Circuit: PWM motor drive, PiN freewheeling` - 48 V at 20 kHz into a motor (R 0.5 Ω, L 200 µH, EMF 20 V): mean current and ripple, the diode's recovery at every turn-on, the loss of every part.
-Limits: at most four circuit nodes carry device terminals (not counting held ones); the coupled Newton must fit the mesh (quasi-1-D and 2-D devices); no stabilized cycles for netlists yet (run long enough, or start with ic=); one simulated device per circuit.
+Limits: at most four circuit nodes carry device terminals (not counting held ones); the coupled Newton must fit the mesh (quasi-1-D and 2-D devices); one simulated device per circuit. Stabilized cycles (the Transient settings' checkbox) work with a periodic source or switch in the netlist: the cycles are compared end to end and the circuit's slow states (inductor currents, capacitor voltages, a motor's speed) extrapolated.
 """),
 ("Agent toolkit", """
 # Agent toolkit: design, check, run and judge devices from the command line
@@ -8520,6 +9228,11 @@ class App(tk.Tk):
         # metal contacts: thermionic emission (+ image force), barrier tunnelling
         self.m_te=tk.BooleanVar(value=True); self.m_sbt=tk.BooleanVar(value=True)
         self.m_ii=tk.BooleanVar(value=False)          # impact ionisation (avalanche)
+        self.m_btb=tk.BooleanVar(value=False)         # band-to-band tunnelling (Zener)
+        # light (Solver page): semioptics' settings
+        self.lt_on=tk.BooleanVar(value=False); self.lt_spec=tk.StringVar(value="AM1.5G")
+        self.lt_suns=tk.DoubleVar(value=1.0); self.lt_wl=tk.DoubleVar(value=850.); self.lt_P=tk.DoubleVar(value=10.)
+        self.lt_face=tk.StringVar(value="y-"); self.lt_R=tk.DoubleVar(value=0.); self.lt_shade=tk.BooleanVar(value=True)
         self.m_inc=tk.BooleanVar(value=True)          # incomplete ionisation (4H-SiC N, Al)
         self.tau0=tk.StringVar(value="")              # background SRH lifetime (s); "" = material defaults
         self.caxis=tk.StringVar(value="y")            # c-axis of hexagonal crystals (4H-SiC mobility)
@@ -8545,6 +9258,7 @@ class App(tk.Tk):
         self.tr_periods=tk.DoubleVar(value=3.); self.tr_tend=tk.DoubleVar(value=0.); self.tr_rtol=tk.DoubleVar(value=1e-3)
         self.tr_C=tk.DoubleVar(value=0.); self.tr_Rp=tk.DoubleVar(value=0.)      # load capacitor in series, R across it
         self.tr_ss=tk.BooleanVar(value=False); self.tr_ss_tol=tk.DoubleVar(value=1e-3)   # stabilized cycles
+        self.tr_lp=tk.BooleanVar(value=False); self.tr_lp_t=tk.StringVar(value="1e-9, 1e-11, 5e-9, 1e-11")  # light pulse
         self.tr_ss_max=tk.IntVar(value=100); self.tr_ss_out=tk.IntVar(value=1)
         self.tr_onlyss=tk.BooleanVar(value=False)       # Transient tab: only the stabilized cycles
         self.trd=None                                  # the last transient (run_transient_dev dict + display state)
@@ -10091,6 +10805,7 @@ class App(tk.Tk):
                                       ("Metal contacts: thermionic emission + image-force lowering",self.m_te),
                                       ("Tunnelling through Schottky barriers (field emission)",self.m_sbt),
                                       ("Impact ionisation (avalanche breakdown)",self.m_ii),
+                                      ("Band-to-band tunnelling (Zener breakdown, GIDL; Hurkx)",self.m_btb),
                                       ("Incomplete ionisation of dopants (4H-SiC: N, Al)",self.m_inc)]):
             ttk.Checkbutton(fm,text=txt,variable=var).grid(row=1+k,column=0,columnspan=3,sticky="w",padx=4,pady=1)
         self._hint(fr,"MLDA, Lombardi and gate tunnelling matter for thin-oxide MOS devices: MLDA pushes the "
@@ -10124,6 +10839,31 @@ class App(tk.Tk):
                       "triangular-prism mesh: the tensor projected on each edge). y = the wafer normal of the "
                       "vertical templates (the drift region conducts along c, the MOS channel across it); "
                       "off = isotropic, as before v0.2.5. Velocity saturation stays isotropic.")
+        self._hint(fr,"Band-to-band tunnelling: in a field above ~0.7 MV/cm (silicon) electrons tunnel straight "
+                      "from the valence band into the conduction band - Zener breakdown of heavily doped junctions "
+                      "(below ~5 V in silicon; the voltage falls with temperature, while avalanche's rises) and the "
+                      "gate-induced drain leakage of MOSFETs. Local Hurkx model (A 4e14 cm⁻³s⁻¹, B 1.9e7 V/cm, "
+                      "P 2.5 for Si; other materials: B scaled with the gap), generation only, with the occupation "
+                      "at the two ends of the tunnelling path. See the Help: Band-to-band tunnelling.")
+        fr=self._sec(p,"Light")
+        fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
+        ttk.Checkbutton(fm,text="Light on (optical generation)",variable=self.lt_on).grid(row=0,column=0,columnspan=3,
+                                                                                         sticky="w",padx=4,pady=1)
+        self._L(fm,"Spectrum",1,0); self._CB(fm,self.lt_spec,["AM1.5G","monochromatic"],1,1,w=14)
+        self._L(fm,"AM1.5G: suns",2,0); self._E(fm,self.lt_suns,2,1,8); self._L(fm,"1 sun = 1000 W/m²",2,2)
+        self._L(fm,"Monochromatic: λ (nm)",3,0); self._E(fm,self.lt_wl,3,1,8)
+        self._L(fm,"power (W/m²)",4,0); self._E(fm,self.lt_P,4,1,8); self._L(fm,"10 W/m² = 1 mW/cm²",4,2)
+        self._L(fm,"Enters through the face",5,0); self._CB(fm,self.lt_face,list(SO.FACES),5,1,w=5)
+        self._L(fm,"y- = the top (y = 0)",5,2)
+        self._L(fm,"Front reflectance (%)",6,0); self._E(fm,self.lt_R,6,1,8)
+        ttk.Checkbutton(fm,text="Contacts on that face shade",variable=self.lt_shade).grid(row=7,column=0,columnspan=3,
+                                                                                          sticky="w",padx=4,pady=1)
+        self._hint(fr,"Light makes electron-hole pairs where the semiconductor absorbs it (Beer-Lambert along the "
+                      "light, absorption of Si (Green 2008), GaAs (Aspnes 1986) and Ge (Nunley 2016); other "
+                      "materials stay dark, insulators are transparent; no multiple reflections or interference). "
+                      "A sweep under light gives the photocurrent and, for a solar cell, J_sc, V_oc, FF and the "
+                      "efficiency (I-V tab); a transient can switch it (the Transient page's light pulse); the 3D "
+                      "Slicer shows 'log10 G light'. Templates set it on for the photodiodes and solar cells.")
         fr=self._sec(p,"Iterations & tolerances")
         fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
         self._L(fm,"Solver",0,0); cb=self._CB(fm,self.dc_method,list(DC_METHODS),0,1,w=9)
@@ -10313,7 +11053,7 @@ class App(tk.Tk):
         self._radio_axes(cf,self.sl_axis,self._upd_slice,"Slice normal")
         tk.Label(cf,text="Quantity",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(12,2))
         qtys=["phi","log10(n)","log10(p)","Ec","Ev","Efn","Efp","log10|J|","mobility µn","log10|R|","net doping","ionised doping",
-              "log10|J gate|","Λn quantum","trap density","trapped charge","log10 G avalanche"]
+              "log10|J gate|","Λn quantum","trap density","trapped charge","log10 G avalanche","log10 G light"]
         cb=ttk.Combobox(cf,textvariable=self.sl_qty,values=qtys,state="readonly",width=13,font=self.F["ui"])
         cb.pack(side=tk.LEFT,padx=2); cb.bind("<<ComboboxSelected>>",lambda _:self._upd_slice())
         ttk.Separator(cf,orient="vertical").pack(side=tk.LEFT,fill=tk.Y,padx=6,pady=2)
@@ -10641,6 +11381,16 @@ class App(tk.Tk):
         self.tr_lMax=self._L(fm,"At most (cycles)",13,0); self.tr_eMax=self._E(fm,self.tr_ss_max,13,1,11)
         self.tr_lOut=self._L(fm,"Record (cycles)",13,2); self.tr_eOut=self._E(fm,self.tr_ss_out,13,3,11)
         Tip(self.tr_eOut,"Stabilized cycles recorded after the search (the slider and the numbers use them)",self.F["small"])
+        cb=tk.Checkbutton(fm,text="Light pulse",variable=self.tr_lp,bg=C["panel"],fg=C["text"],selectcolor=C["field"],
+                          activebackground=C["panel"],activeforeground=C["text"],font=self.F["ui"],anchor="w")
+        cb.grid(row=14,column=0,columnspan=2,sticky="w",padx=2,pady=1)
+        Tip(cb,"Switch the light (Solver page → Light, on) during the run: dark, then on for the\n"
+               "width, then dark again - a photodiode's response. Hold the terminal with a 'constant'\n"
+               "source at its bias. The Transient tab then gives the photocurrent, its rise and fall\n"
+               "times and the share of the pairs the light made that the contacts collected.",self.F["small"])
+        self._L(fm,"delay, rise, width, fall (s)",14,2); e=self._E(fm,self.tr_lp_t,14,3,22)
+        Tip(e,"The light pulse: delay, rise, width (at full light), fall - in seconds, separated by commas\n"
+              "(add a fifth number, a frequency in Hz, to repeat it)",self.F["small"])
         self.tr_info=tk.Label(box,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w",justify="left")
         self.tr_info.pack(fill=tk.X,padx=8)
         self._hint(box,"One terminal (a net) follows the source through the series R and L (and a load capacitor, "
@@ -10672,7 +11422,6 @@ class App(tk.Tk):
         else: self.tr_netf.grid_remove()
         if net and not self._tr_net_get().strip(): self._tr_net_set(NL_PRESETS[0][1])
         self.tr_lTgt.configure(text="Terminal to plot" if net else "Driven terminal")
-        if net and self.tr_ss.get(): self.tr_ss.set(False)
         for key,(lb,en) in self._tr_rowsw.items():
             if key in show: lb.grid(); en.grid()
             else: lb.grid_remove(); en.grid_remove()
@@ -10758,6 +11507,14 @@ class App(tk.Tk):
                                        max=int(f(self.tr_ss_max,"at most (cycles)",0.)),
                                        out=int(f(self.tr_ss_out,"record (cycles)",0.)),
                                        acc=bool(getattr(self,"_tr_acc",True)))))   # (device files only: acc)
+        if self.tr_lp.get():
+            try: nums=[float(x) for x in str(self.tr_lp_t.get()).replace(";",",").split(",") if x.strip()]
+            except Exception: nums=[]
+            if len(nums)<4 or any(not math.isfinite(x) or x<0 for x in nums):
+                if strict: raise ValueError("Transient: the light pulse needs delay, rise, width, fall (s) ≥ 0")
+                nums=(nums+[0.]*4)[:4]
+            s["light"]=dict(kind="pulse",v0=0.,v1=1.,td=nums[0],tr=nums[1],tw=nums[2],tf=nums[3],
+                            f=nums[4] if len(nums)>4 else 0.,duty=0.5,pts=[])
         return s
     def _tr_apply(self,s):
         """Put a transient settings dict into the form."""
@@ -10776,6 +11533,11 @@ class App(tk.Tk):
         self.tr_ss_max.set(int(st.get("max",100) or 100)); self.tr_ss_out.set(int(st.get("out",1) or 1))
         self.tr_periods.set(float(s.get("periods",3.) or 0.)); self.tr_tend.set(float(s.get("t_end",0.) or 0.))
         self.tr_rtol.set(float(s.get("rtol",1e-3)))
+        lw=s.get("light") if isinstance(s.get("light"),dict) and (s.get("light") or {}).get("kind") else None
+        self.tr_lp.set(lw is not None)
+        if lw is not None:
+            self.tr_lp_t.set(", ".join(f"{float(lw.get(k,0.) or 0.):g}" for k in ("td","tr","tw","tf"))
+                             +(f", {float(lw['f']):g}" if float(lw.get("f",0.) or 0.)>0 else ""))
         self._tr_net_set(s.get("netlist") or "")
         rev={k:d for d,k in self._gmap.items()}
         if s.get("tgt") in rev: self.tr_tgt.set(rev[s["tgt"]])
@@ -10975,7 +11737,51 @@ class App(tk.Tk):
             k=max(0,min(d.get("k",0),len(R["snaps"])-1)); cur=R["snaps"][k][0]/tf
         for i,key in enumerate(vis):
             ax=fig.add_subplot(gs[i//cols,i%cols]); self._tr_ax(ax)
-            if key=="wave" and ck=="net" and R is not None and R.get("nodes"):
+            if key=="wave" and ck=="net" and R is not None and mt.get("Qg_curve") and not live:
+                # a gate-charge run: V_GS (and V_DS) against the gate charge
+                try:
+                    s_=R.get("s") or {}; net_=parse_netlist(s_.get("netlist") or "")
+                    cons_=d.get("cons") or []
+                    _,g_=_nl_role(net_,cons_,"gate","trench gate","g"); _,so_=_nl_role(net_,cons_,"source","emitter")
+                    _,dr_=_nl_role(net_,cons_,"drain","collector")
+                    VV=np.asarray(R["V"],float); II=np.asarray(R["I"],float); tq=np.asarray(R["t"],float)
+                    vs_=VV[:,so_[0]] if so_ else 0.*tq; vg_=VV[:,g_[0]]-vs_; ig_=m*II[:,g_].sum(axis=1)
+                    Qg_=np.concatenate([[0.],np.cumsum(0.5*(ig_[1:]+ig_[:-1])*np.diff(tq))])
+                    qs=1e9 if np.max(np.abs(Qg_))<1e-6 else 1e6; qu="nC" if qs==1e9 else "µC"
+                    ax.plot(Qg_*qs,vg_,color=TCOLS[0],lw=1.6,label="V_GS")
+                    if dr_:
+                        ax2=ax.twinx(); vd_=VV[:,dr_[0]]-vs_
+                        ax2.plot(Qg_*qs,vd_,color=TCOLS[2],lw=1.1,ls="--",label="V_DS")
+                        ax2.set_ylabel("V_DS (V)",color=TCOLS[2]); ax2.tick_params(colors=C["sub"],labelsize=8)
+                    if "Vpl" in mt:
+                        ax.axvspan(mt["Qgs"]*qs,(mt["Qgs"]+mt["Qgd"])*qs,color=C["border"],alpha=0.35,lw=0)
+                        ax.axhline(mt["Vpl"],color=C["sub"],lw=0.7,ls=":")
+                    ax.set_xlabel(f"gate charge Q_G ({qu})"); ax.set_ylabel("V_GS (V)")
+                    ax.set_title("Gate charge: "+tr_summary(mt,tiny=True),fontsize=10,color=C["text"])
+                    ax.legend(loc="upper left",fontsize=8,framealpha=0.5)
+                except Exception as ex:
+                    ax.text(0.5,0.5,f"gate charge: {ex}",transform=ax.transAxes,ha="center",color=C["sub"])
+            elif key=="wave" and ck=="net" and R is not None and R.get("switching") and not live:
+                # a switching run: V_DS and V_GS of the device, the E_on / E_off windows shaded
+                try:
+                    s_=R.get("s") or {}; net_=parse_netlist(s_.get("netlist") or "")
+                    cons_=d.get("cons") or []
+                    _,g_=_nl_role(net_,cons_,"gate","trench gate","g"); _,so_=_nl_role(net_,cons_,"source","emitter")
+                    _,dr_=_nl_role(net_,cons_,"drain","collector")
+                    VV=np.asarray(R["V"],float); vs_=VV[:,so_[0]] if so_ else 0.*VV[:,0]
+                    vd_=VV[:,dr_[0]]-vs_; vg_=VV[:,g_[0]]-vs_
+                    if sel is not None: vd_,vg_=vd_[sel],vg_[sel]
+                    ax.plot(tt,vd_,color=TCOLS[0],lw=1.5,label="V_DS")
+                    ax2=ax.twinx(); ax2.plot(tt,vg_,color=TCOLS[2],lw=1.1,ls="--",label="V_GS")
+                    ax2.set_ylabel("V_GS (V)",color=TCOLS[2]); ax2.tick_params(colors=C["sub"],labelsize=8)
+                    for ev_ in R["switching"]:
+                        w_=ev_.get("win")
+                        if w_: ax.axvspan(w_[0]/tf,w_[1]/tf,color=(TCOLS[3] if ev_["kind"]=="on" else TCOLS[1]),alpha=0.18,lw=0)
+                    ax.set_ylabel("V_DS (V)"); ax.legend(loc="upper left",fontsize=8,framealpha=0.5)
+                    ax.set_title("Switching: "+tr_summary(mt,tiny=True),fontsize=10,color=C["text"])
+                except Exception as ex:
+                    ax.text(0.5,0.5,f"switching: {ex}",transform=ax.transAxes,ha="center",color=C["sub"])
+            elif key=="wave" and ck=="net" and R is not None and R.get("nodes"):
                 ns=[n for n in R["nodes"] if "." not in n][:6]
                 for j,n in enumerate(ns):
                     y=np.asarray(R["nodes"][n]); y=y[sel] if sel is not None else y
@@ -11161,7 +11967,8 @@ class App(tk.Tk):
         mdl=int(t.get("models",M_DEFAULT))
         for v,b in ((self.m_bgn,M_BGN),(self.m_tau,M_TAU),(self.m_vsat,M_VSAT),(self.m_qc,M_QC),
                     (self.m_lb,M_LB),(self.m_tun,M_TUN),(self.m_te,M_TE),(self.m_sbt,M_SBT),
-                    (self.m_ii,M_II),(self.m_inc,M_INC)): v.set(bool(mdl&b))
+                    (self.m_ii,M_II),(self.m_inc,M_INC),(self.m_btb,M_BTB)): v.set(bool(mdl&b))
+        self._light_set(t.get("light"))
         groups=con_groups(self.cons)
         tgt=t.get("ivnet")
         if not tgt:
@@ -11234,7 +12041,7 @@ class App(tk.Tk):
                     refine=cp(self.tmeta.get("refine")),
                     mesh=self.mesh_type.get(),prism=None if self.prism_ax.get()=="auto" else self.prism_ax.get(),
                     extrude=self.tmeta.get("extrude"),tau0=self._tau0(strict=False),caxis=self.caxis.get(),
-                    amr=copy.deepcopy(self.amr_nodes) if self.amr_nodes else None)
+                    amr=copy.deepcopy(self.amr_nodes) if self.amr_nodes else None,light=self._light())
     def _amr_clear(self):
         if self.busy: return
         had=bool(self.amr_nodes); self.amr_nodes={}; self._amr_label()
@@ -11622,12 +12429,28 @@ class App(tk.Tk):
                                  f"this computer's free memory allows. Reduce Nx/Ny/Nz.")
         return t,solver,models,T,graded
 
+    def _light(self):
+        """The light settings of the Solver page (semioptics.light_settings)."""
+        try: R=float(self.lt_R.get())/100.
+        except Exception: R=0.
+        def num(v,d):
+            try: return float(v.get())
+            except Exception: return d
+        return SO.light_settings(dict(on=self.lt_on.get(),spectrum="mono" if self.lt_spec.get().startswith("mono") else "AM1.5G",
+                                      suns=num(self.lt_suns,1.),wl=num(self.lt_wl,850.),P=num(self.lt_P,10.),
+                                      face=self.lt_face.get(),R=R,shade=self.lt_shade.get()))
+    def _light_set(self,d):
+        L=SO.light_settings(d)
+        self.lt_on.set(L["on"]); self.lt_spec.set("monochromatic" if L["spectrum"]=="mono" else "AM1.5G")
+        self.lt_suns.set(L["suns"]); self.lt_wl.set(L["wl"]); self.lt_P.set(L["P"]); self.lt_face.set(L["face"])
+        self.lt_R.set(round(L["R"]*100.,6)); self.lt_shade.set(L["shade"])
     def _models(self):
         return ((M_BGN if self.m_bgn.get() else 0)|(M_TAU if self.m_tau.get() else 0)|
                 (M_VSAT if self.m_vsat.get() else 0)|(M_QC if self.m_qc.get() else 0)|
                 (M_LB if self.m_lb.get() else 0)|(M_TUN if self.m_tun.get() else 0)|
                 (M_TE if self.m_te.get() else 0)|(M_SBT if self.m_sbt.get() else 0)|
-                (M_II if self.m_ii.get() else 0)|(M_INC if self.m_inc.get() else 0))
+                (M_II if self.m_ii.get() else 0)|(M_INC if self.m_inc.get() else 0)|
+                (M_BTB if self.m_btb.get() else 0))
     def _forget(self):
         self._c_sig=None; self._c_ok=False; self._log("Solution forgotten - next run starts from equilibrium")
 
@@ -11950,7 +12773,8 @@ class App(tk.Tk):
         job=Job("sweep",Np); job.nthreads=self._nthreads()
         self._live=[]; self._live_meta=dict(cons=cons,groups=groups,tkey=tkey,fkey=fkey if flt else None,
                                             okey=okey,bv=bv,Vs=Vs,Ve=Ve,wl=self.tmeta.get("wl"),models=models,T=T,
-                                            cap=cap,L=(t["Lx"],t["Ly"],t["Lz"]),power=self._power(),vapp=vapp)
+                                            cap=cap,L=(t["Lx"],t["Ly"],t["Lz"]),power=self._power(),vapp=vapp,
+                                            light=t.get("light") if (t.get("light") or {}).get("on") else None)
         self.sv.set(f"Sweeping {tkey}: {Vs:g} → {Ve:g} V, {Np} points"+(f", {fkey} floating" if flt else "")+"…")
         self._log(f"Sweep {self.tname}: {tkey} {Vs:g}→{Ve:g} V ({Np} pts)"+(f", floating {fkey}" if flt else ""))
         refine=bool(self.iv_refine.get()); reuse=bool(self.reuse_sol.get())
@@ -11958,7 +12782,7 @@ class App(tk.Tk):
         def work(job):
             fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
             R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,on_point=lambda k,rec:self._q.put(("point",rec)),
-                        vapp=vapp,refine=refine,max_fail=2 if models&M_II else 0,cap=cap)
+                        vapp=vapp,refine=refine,max_fail=2 if models&(M_II|M_BTB) else 0,cap=cap)
             self._c_ok=True
             A=np.array([api_conA(c) for c in range(len(cons))])
             s=pull()
@@ -11984,13 +12808,14 @@ class App(tk.Tk):
         self.ivd=dict(R=R,A=r["A"],cons=cons,groups=con_groups(cons),tkey=m["tkey"],fkey=m["fkey"],
                       okey=m["okey"],bv=m["bv"],labels=[c.label for c in cons],bcs=[c.bc for c in cons],
                       vapp=r["vapp"],tname=self.tname,wl=m.get("wl"),models=m.get("models"),
-                      Vs=m.get("Vs"),Ve=m.get("Ve"),T=m.get("T"),cap=m.get("cap"),L=m.get("L"),power=m.get("power"))
+                      Vs=m.get("Vs"),Ve=m.get("Ve"),T=m.get("T"),cap=m.get("cap"),L=m.get("L"),power=m.get("power"),
+                      light=m.get("light"))
         n=len(R["V"]); nc=int(np.sum(R["conv"])) if n else 0
         state="STOPPED" if r["stopped"] else "done"
         sf=R.get("stop_fail",float("nan"))
         if sf==sf:
             self._log(f"Sweep ended early at V = {sf:g} V: the last points did not converge"
-                      +(" (avalanche breakdown)" if (m.get("models") or 0)&M_II else ""))
+                      +(" (breakdown)" if (m.get("models") or 0)&(M_II|M_BTB) else ""))
         self.cv2.set(f"sweep {nc}/{n} converged · {r['dt']:.1f} s")
         self.sv.set(f"Sweep {state}: {nc}/{n} points converged in {r['dt']:.1f} s (fields show the last point)")
         self._log(f"Sweep {state}: {nc}/{n} converged, {r['dt']:.1f} s")
@@ -12013,7 +12838,7 @@ class App(tk.Tk):
                   models=d.get("models"),tname=d.get("tname",""),labels=list(d.get("labels") or []),
                   bcs=list(d.get("bcs") or [c.bc for c in d["cons"]]),vapp=list(d.get("vapp") or []),
                   Vs=d.get("Vs"),Ve=d.get("Ve"),T=d.get("T"),cap=copy.deepcopy(d.get("cap")),L=d.get("L"),
-                  power=dict(d.get("power") or {}))
+                  power=dict(d.get("power") or {}),light=copy.deepcopy(d.get("light")))
         if s is not None and s.get("nodes",0)>self.PIN_FIELDS_MAX: s=None
         if color is None:
             used={p["color"] for p in self.pins}
@@ -12134,7 +12959,8 @@ class App(tk.Tk):
 
     # ─── A/B COMPARE ───────────────────────────────────────────
     MODEL_NAMES={M_BGN:"BGN",M_TAU:"τ(N)",M_VSAT:"v_sat",M_QC:"MLDA",M_LB:"Lombardi",M_TUN:"tunnelling",
-                 M_TE:"TE",M_SBT:"barrier tunnelling",M_II:"avalanche",M_INC:"incomplete ionisation"}
+                 M_TE:"TE",M_SBT:"barrier tunnelling",M_II:"avalanche",M_INC:"incomplete ionisation",
+                 M_BTB:"band-to-band tunnelling"}
     def _ab_win(self):
         top=self._ab_top
         if top is not None and top.winfo_exists():
@@ -12281,7 +13107,7 @@ class App(tk.Tk):
                 sig=device_signature(t,solver,models,T,graded)
                 self._prepare(job,t,solver,models,T,graded,sig,False)
                 vapp=[c.V for c in cons]
-                R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,vapp=vapp,refine=refine,max_fail=2 if models&M_II else 0)
+                R=run_sweep(cons,tgt,Vs,Ve,Np,flt,job,vapp=vapp,refine=refine,max_fail=2 if models&(M_II|M_BTB) else 0)
                 self._c_ok=True
                 Aa=np.array([api_conA(c) for c in range(len(cons))])
                 s=None
@@ -13667,10 +14493,15 @@ class App(tk.Tk):
                 Qt=np.nan_to_num(s.get("Qtrap",np.zeros_like(s["phi"])))
                 return (np.where(semi,np.sign(Qt)*np.log10(1.+np.abs(Qt)),np.nan),cmap_for("dop"),
                         "trapped charge ±log₁₀(1+|ρ/q|) (cm⁻³, + = positive)")
+            if qty=="log10 G light":
+                G=np.nan_to_num(s.get("Gopt",np.zeros_like(s["phi"])))
+                return (np.where(semi&(G>0),np.log10(np.maximum(G,1e-300)),np.nan),cmap_for("gen"),
+                        "log₁₀ G light (cm⁻³s⁻¹)"+("" if np.any(G>0) else " - dark (Solver page → Light)"))
             if qty=="log10 G avalanche":
                 G=np.nan_to_num(s.get("Gii",np.zeros_like(s["phi"])))
                 return (np.where(semi&(G>0),np.log10(np.maximum(G,1e-300)),np.nan),cmap_for("gen"),
-                        "log₁₀ G impact ionisation (cm⁻³s⁻¹)"+("" if self.sol.get("models",0)&M_II else " - avalanche off"))
+                        "log₁₀ G impact ionisation + band-to-band (cm⁻³s⁻¹)"
+                        +("" if self.sol.get("models",0)&(M_II|M_BTB) else " - avalanche and band-to-band off"))
             if qty=="Λn quantum":
                 return (np.where(semi,s.get("Lqn",np.zeros_like(s["phi"])),np.nan),cmap_for("trap"),
                         "Λn quantum potential (eV)"+("" if self.sol.get("models",0)&M_QC else " - MLDA off"))
@@ -13689,7 +14520,7 @@ class App(tk.Tk):
         Zxy=Q3[sz,:,:]; Zxz=Q3[:,sy,:]; Zyz=Q3[:,:,sx]
         fin=Q3[np.isfinite(Q3)]
         vmin,vmax=(float(fin.min()),float(fin.max())) if fin.size else (0.,1.)
-        if qty in ("log10|J gate|","log10 G avalanche"): vmin=max(vmin,vmax-8.)          # the top 8 decades
+        if qty in ("log10|J gate|","log10 G avalanche","log10 G light"): vmin=max(vmin,vmax-8.)   # the top 8 decades
         if vmin==vmax: vmax=vmin+1e-10
         norm=plt.Normalize(vmin,vmax); sm=plt.cm.ScalarMappable(norm=norm,cmap=cmap)
         fig=self.fsl; fig.clear()
@@ -13790,7 +14621,7 @@ class App(tk.Tk):
                    Qp=np.array([r.get("Qp",np.nan) for r in recs],float)[o])
             return dict(R=R,A=None,cons=m["cons"],groups=m["groups"],tkey=m["tkey"],fkey=m["fkey"],
                         okey=m["okey"],bv=m["bv"],wl=m.get("wl"),models=m.get("models"),tname=self.tname,
-                        vapp=m.get("vapp"))
+                        vapp=m.get("vapp"),L=m.get("L"),light=m.get("light"))
         return self.ivd
 
     def _iv_prep(self,d):
@@ -13814,7 +14645,8 @@ class App(tk.Tk):
         return dict(V=V,cv=cv,gI=gI,gF=gF,gA=gA,gate=gate,tkey=tkey,fkey=fkey,okey=okey,cand=cand,
                     groups=groups,R=R,models=d.get("models"),bv=d.get("bv",0.),wl=d.get("wl"),
                     tname=d.get("tname",""),vtc=bool(fkey) and okey!=tkey,T=d.get("T"),vapp=d.get("vapp"),
-                    cap=d.get("cap"),L=d.get("L"),power=d.get("power") or {},bcs=bcs,cons=d.get("cons"))
+                    cap=d.get("cap"),L=d.get("L"),power=d.get("power") or {},bcs=bcs,cons=d.get("cons"),
+                    light=d.get("light"))
 
     @staticmethod
     def _bjt_roles(P):
@@ -13989,6 +14821,26 @@ class App(tk.Tk):
         a=np.abs(Io); okp=good&(a>0)
         box=lambda ax,txt: ax.text(0.03,0.97,txt,transform=ax.transAxes,va="top",fontsize=8,color=C["yellow"],
                                    bbox=dict(boxstyle="round,pad=0.4",facecolor=C["panel"],edgecolor=C["border"],alpha=0.9))
+        lt=P.get("light")
+        if (lt or {}).get("on") and P.get("L") and tkey in gI and not gate.get(tkey,False):
+            sm=solar_metrics(V,gI[tkey],lt,P["L"],conv=cv)
+            if sm:
+                par.append(f"Light: {SO.describe(SO.light_settings(lt))}")
+                par.append(f"J_sc = {sm['Jsc']*1e3:.4g} mA/cm² (I_sc {sm['Isc']:.4g} A per cell, per lit-face area)")
+                put("J_sc",sm["Jsc"]*1e3,"mA/cm²","p")
+                if "Voc" in sm:
+                    par.append(f"V_oc = {sm['Voc']:.4f} V, FF = {sm['FF']*100:.1f} %, efficiency η = {sm['eta']*100:.2f} % "
+                               f"(P_max {sm['Pmax']/sm['area']/10.:.4g} mW/cm² at {sm['Vmp']:.3f} V; "
+                               f"P_in {sm['Pin']/10.:.4g} mW/cm²)")
+                    put("V_oc",sm["Voc"],"V","d"); put("Fill factor FF",sm["FF"]*100.,"%","d")
+                    put("Efficiency η",sm["eta"]*100.,"%","d")
+                    if draw:
+                        for x,lab in ((sm["side"]*sm["Voc"],"V_oc"),(sm["Vmp"],"MPP")):
+                            aL.axvline(x,color=C["yellow"],lw=1,ls=":",alpha=0.7)
+                            aL.text(x,0.02,f" {lab} {abs(x):.3f} V",color=C["yellow"],fontsize=8,va="bottom",
+                                    transform=aL.get_xaxis_transform())
+                else:
+                    par.append(f"V_oc lies beyond the sweep (> {sm['Voc_above']:.3g} V): extend it")
         if gate.get(okey,False) and okp.any():
             j=int(np.argmax(a[okp])); Aa=gA.get(okey,0.)
             Jg=a[okp][j]/(Aa*1e4) if Aa>0 else float("nan")
@@ -14071,7 +14923,7 @@ class App(tk.Tk):
                             label=f"V_A = {ev['VA']:.3g} V (line meets I = 0 at -V_A)")
         # breakdown
         mdl=P.get("models")
-        aval=mdl is not None and bool(int(mdl)&M_II)
+        aval=mdl is not None and bool(int(mdl)&(M_II|M_BTB))
         if Aok_cm2>0 and not gate.get(okey,False) and np.max(np.abs(V))>=3.:
             Ja=np.abs(Io)/Aok_cm2                    # (failed points: their partial state)
             Vbd=None; how=""
@@ -14655,13 +15507,13 @@ class App(tk.Tk):
                               out=self._gmap.get(self.iv_out.get()),Vs=self.ivS.get(),Ve=self.ivE.get(),
                               N=self.ivN.get(),bv=self.bv_thr.get(),cap=bool(self.iv_cap.get())),
                    power=dict(area=self._fnum(self.pw_area),rsp=self._fnum(self.pw_rsp),rpkg=self._fnum(self.pw_rpkg)),
-                   run=self.run_mode.get(),transient=self._tr_settings(strict=False),
+                   run=self.run_mode.get(),transient=self._tr_settings(strict=False),light=self._light(),
                    solver=dict(T=self.T.get(),max_p=self.max_p.get(),max_c=self.max_c.get(),max_g=self.max_g.get(),
                                tol_p=self.tol_p.get(),tol_c=self.tol_c.get(),method=self.dc_method.get(),bgn=self.m_bgn.get(),
                                tau=self.m_tau.get(),vsat=self.m_vsat.get(),qc=self.m_qc.get(),
                                lombardi=self.m_lb.get(),tunnel=self.m_tun.get(),
                                metal_te=self.m_te.get(),metal_tunnel=self.m_sbt.get(),
-                               avalanche=self.m_ii.get(),ionisation=self.m_inc.get(),
+                               avalanche=self.m_ii.get(),ionisation=self.m_inc.get(),btbt=self.m_btb.get(),
                                tau0=self.tau0.get(),caxis=self.caxis.get()))
     def _open_device(self):
         if self.busy: return
@@ -14688,7 +15540,8 @@ class App(tk.Tk):
                               fkey=d.get("fkey"),okey=d.get("okey"),bv=d.get("bv",0.),wl=d.get("wl"),
                               models=d.get("models"),tname=d.get("tname",""),labels=list(d.get("labels") or []),
                               bcs=list(d.get("bcs") or []),vapp=list(d.get("vapp") or []),Vs=d.get("Vs"),
-                              Ve=d.get("Ve"),T=d.get("T"),cap=d.get("cap"),L=d.get("L"),power=d.get("power") or {}))
+                              Ve=d.get("Ve"),T=d.get("T"),cap=d.get("cap"),L=d.get("L"),power=d.get("power") or {},
+                              **({"light":d["light"]} if d.get("light") else {})))
     def _ivd_from(self,sw,cons):
         """A sweep record (self.ivd form) from a results-file sweep."""
         i=sw["info"]; A=i.get("A")
@@ -14700,7 +15553,7 @@ class App(tk.Tk):
                     labels=i.get("labels") or [c.label for c in cons],bcs=i.get("bcs") or [c.bc for c in cons],
                     vapp=i.get("vapp") or [c.V for c in cons],tname=i.get("tname",""),wl=i.get("wl"),
                     models=i.get("models"),Vs=i.get("Vs"),Ve=i.get("Ve"),T=i.get("T"),cap=cap,
-                    L=tuple(i["L"]) if i.get("L") else None,power=i.get("power") or {})
+                    L=tuple(i["L"]) if i.get("L") else None,power=i.get("power") or {},light=i.get("light"))
     def _save_results(self):
         if self.busy: return
         s=self.sol
@@ -16184,6 +17037,7 @@ class App(tk.Tk):
         self._amr_label()
         self.dense_x,self.dense_y,self.dense_z=d.get("dense_x",[]),d.get("dense_y",[]),d.get("dense_z",[])
         self.regs,self.cons,self.sheets,self.defects=regs,cons,sheets,defects
+        self._light_set(d.get("light"))
         self.implants=[Implant(**x) for x in (d.get("implants") or [])]
         sw=d.get("sweep",{})
         self.ivS.set(sw.get("Vs",0.)); self.ivE.set(sw.get("Ve",1.)); self.ivN.set(sw.get("N",11)); self.bv_thr.set(sw.get("bv",0.))
@@ -16196,8 +17050,8 @@ class App(tk.Tk):
                     (self.tol_p,"tol_p"),(self.tol_c,"tol_c"),(self.m_bgn,"bgn"),(self.m_tau,"tau"),(self.m_vsat,"vsat"),
                     (self.m_qc,"qc"),(self.m_lb,"lombardi"),(self.m_tun,"tunnel"),
                     (self.m_te,"metal_te"),(self.m_sbt,"metal_tunnel"),(self.m_ii,"avalanche"),
-                    (self.m_inc,"ionisation")):
-            v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche") else
+                    (self.m_inc,"ionisation"),(self.m_btb,"btbt")):
+            v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche","btbt") else
                                          True if k in ("metal_te","metal_tunnel","ionisation") else v.get()))
         self.tau0.set(str(so.get("tau0","") or ""))
         self.caxis.set(caxis_of(so))
@@ -16334,7 +17188,7 @@ class App(tk.Tk):
 - negative differential mobility (GaAs, InP, GaN), thermionic heterointerfaces, ballistic transport, self-heating, transient trapping
 ## Build
 - the core is built from `semiconductor_3d.c` on the first start (and after an update of it) by `semibuild.py`: gcc or clang, -O3 -ffast-math, OpenMP (on macOS through Homebrew's libomp); `python3 semibuild.py` rebuilds it by hand
-- `semimesh.py` (the triangular-prism mesher), `semidefects.py` (defects) and `semibuild.py` must sit next to main.py
+- `semimesh.py` (the triangular-prism mesher), `semidefects.py` (defects), `semioptics.py` (light) and `semibuild.py` must sit next to main.py
 """
         render_markup(t,body); t.configure(state="disabled")
 

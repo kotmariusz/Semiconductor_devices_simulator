@@ -189,6 +189,23 @@ def has_ionisation(mat):
     return bool(MATERIALS.get(mat, {}).get("ii"))
 
 
+DIRECT_GAP = ("GaAs", "InP", "GaN", "AlGaAs", "AlGaN")
+
+
+def btbt_G(mat, F, T=300.):
+    """Band-to-band generation (cm^-3 s^-1) at the field F (V/cm) with full
+    occupation (D = 1): the core's btbt_F - Hurkx's A 4e14, B 1.9e7 V/cm,
+    P 2.5 for silicon, B scaled with Eg(T)^1.5 and P 2 for a direct gap."""
+    F = np.asarray(F, float)
+    if mat not in MATERIALS:
+        return np.zeros_like(F)
+    P = 2.0 if mat in DIRECT_GAP else 2.5
+    B = 1.9e7 * (Eg(mat, T) / 1.1245) ** 1.5
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        e = B / np.where(F > 0, F, 1e-300)
+        return np.where((F > 1e4) & (e < 700.), 4e14 * np.where(F > 0, F, 0.) ** P * np.exp(-np.minimum(e, 700.)), 0.)
+
+
 def alpha(mat, F, carrier, T=300.):
     """Impact-ionisation coefficient (1/cm) at field F (V/cm): the core's ii_alpha (vectorised)."""
     ii = MATERIALS[mat].get("ii")
@@ -374,6 +391,49 @@ class Profile:
         K = np.cumsum((an - ap) * self.ds) - 0.5 * (an - ap) * self.ds
         return float(np.sum(an * np.exp(-K)) * self.ds)
 
+    def tunnel_J(self, r, T=None):
+        """Band-to-band tunnelling current density (A/cm^2) of a junction at a
+        reverse bias (r from at_bias): q times the generation of the local
+        model integrated over the line, each sample's field factor times the
+        occupation of the energy window (Hurkx's factor with flat quasi-Fermi
+        levels: the valence band filled to the p side's level, the conduction
+        band to the n side's, at the sample's mid-gap)."""
+        T = T or self.T; VT = KQ * T
+        G = np.zeros(len(self.N))
+        for mname in set(self.mats):
+            if mname in MATERIALS:
+                msk = np.array([m == mname for m in self.mats])
+                G[msk] = btbt_G(mname, r["E"][msk], T)
+        E = np.asarray(r["E"], float); VR = float(r.get("VR", 0.))
+        pl = r.get("ptype_left", True); sj = r.get("sj", 0.)
+        u = np.cumsum(E) * self.ds if pl else np.cumsum(E[::-1])[::-1] * self.ds   # bending from the p side (V)
+        kp = int(np.argmin(np.abs(self.s - (sj - r.get("xl", 0.) - self.ds if pl else sj + r.get("xr", 0.) + self.ds))))
+        NA = max(abs(float(self.N[kp])), 1.)
+        m0 = self.mats[kp] if self.mats[kp] in MATERIALS else "Si"
+        a = math.log(NA / ni(m0, T))
+        fv = 0.5 * (1. - np.tanh(0.5 * (a - u / VT)))                   # 1/(1 + (NA/ni) exp(-u/VT))
+        fc = 0.5 * (1. - np.tanh(0.5 * (a + (VR - u) / VT)))            # 1/(1 + (NA/ni) exp((VR - u)/VT))
+        return float(Q * np.sum(G * np.clip(fv - fc, 0., 1.)) * self.ds)
+
+    def zener(self, j, J0=1., T=None, Vmax=200.):
+        """Reverse voltage (V) at which tunnelling carries J0 (A/cm^2), None
+        if not below Vmax."""
+        T = T or self.T
+        if self.tunnel_J(self.at_bias(j, Vmax, T), T) < J0:
+            return None
+        lo, hi = 0., Vmax
+        if self.tunnel_J(self.at_bias(j, 0., T), T) >= J0:
+            return 0.
+        for _ in range(50):
+            mid = 0.5 * (lo + hi)
+            if self.tunnel_J(self.at_bias(j, mid, T), T) < J0:
+                lo = mid
+            else:
+                hi = mid
+            if hi - lo < max(1e-4 * hi, 1e-3):
+                break
+        return 0.5 * (lo + hi)
+
     def at_bias(self, j, VR, T=None):
         """The junction at reverse bias VR (V, forward < 0 is clipped to 0 V)."""
         T = T or self.T; VT = KQ * T
@@ -517,7 +577,8 @@ MODEL_NAMES = [(M.M_BGN, "bgn", "band-gap narrowing"), (M.M_TAU, "tau", "lifetim
                (M.M_LB, "lombardi", "surface mobility (Lombardi; SiC channel)"), (M.M_TUN, "tunnel", "gate tunnelling"),
                (M.M_TE, "metal_te", "metal contacts: thermionic emission"),
                (M.M_SBT, "metal_tunnel", "metal contacts: barrier tunnelling"),
-               (M.M_II, "avalanche", "impact ionisation (avalanche)"), (M.M_INC, "ionisation", "incomplete ionisation")]
+               (M.M_II, "avalanche", "impact ionisation (avalanche)"), (M.M_INC, "ionisation", "incomplete ionisation"),
+               (M.M_BTB, "btbt", "band-to-band tunnelling")]
 
 
 def models_text(models):
@@ -1081,7 +1142,8 @@ def _classify_stop(S, jp, ax, prof, r, side, conds):
     return "punch", far
 
 
-def _junction_axis(S, R, jp, ax, name, VRmax, VRmin, cname, floating, shorted, active, conds, aval, sw, T, common=False):
+def _junction_axis(S, R, jp, ax, name, VRmax, VRmin, cname, floating, shorted, active, conds, aval, sw, T, common=False,
+                   btbt=False):
     t = S.t
     prof = line_profile(t, ax, jp["points"][ax], T)
     js = prof.junctions()
@@ -1179,6 +1241,36 @@ def _junction_axis(S, R, jp, ax, name, VRmax, VRmin, cname, floating, shorted, a
         elif VRmax > 0:
             R.add("ok", "junction.below_bv", f"{tag}: {VRmax:.3g} V reverse at most, below the estimated "
                   f"breakdown voltage {BV:.3g} V (peak field {rmax['Emax'] / 1e6:.3g} MV/cm).")
+    # band-to-band tunnelling (Zener breakdown): the local model on the 1-D field
+    if VRmax > 0 and not shorted and any(m in MATERIALS for m in prof.mats):
+        try:
+            Jt = prof.tunnel_J(rmax, T)
+        except Exception:
+            Jt = 0.
+        rec["Jt_VRmax"] = Jt
+        if Jt > 1e-6:
+            try:
+                Vz = prof.zener(j, 1., T, Vmax=max(2. * VRmax, 10.))
+            except Exception:
+                Vz = None
+            rec["Vz_1Acm2"] = Vz
+            vz = f"; it reaches 1 A/cm² at ≈ {Vz:.3g} V" if Vz is not None else ""
+            first = ""
+            if Vz is not None and BV:
+                first = (" - tunnelling (Zener) breakdown comes first, the voltage falls with temperature"
+                         if Vz < 0.85 * BV else
+                         " - avalanche comes first, tunnelling adds a soft pre-breakdown current" if Vz > 1.15 * BV else
+                         f" - close to the avalanche estimate ({BV:.3g} V): both mechanisms act, and their temperature "
+                         "coefficients (tunnelling negative, avalanche positive) partly cancel")
+            if btbt:
+                R.add("info", "junction.tunnelling", f"{tag}: band-to-band tunnelling carries ≈ {Jt:.2g} A/cm² at "
+                      f"{VRmax:.3g} V reverse (peak field {rmax['Emax'] / 1e6:.3g} MV/cm; local model, 1-D "
+                      f"estimate){vz}{first}.")
+            else:
+                R.add("warn", "junction.no_btbt", f"{tag}: the peak field reaches {rmax['Emax'] / 1e6:.3g} MV/cm at "
+                      f"{VRmax:.3g} V reverse - band-to-band tunnelling would carry ≈ {Jt:.2g} A/cm² (local model, "
+                      f"1-D estimate){vz}, but it is off: the simulated reverse current misses it{first}.",
+                      "Switch on 'btbt' (Solver page: Band-to-band tunnelling / solver.btbt).")
     # mesh across the junction
     if W0 > 0 and nodes0 <= 2:
         lvl = "warn" if (nodes0 <= 1 and active) else "info"
@@ -1301,6 +1393,27 @@ def check_device(spec):
         if c.bc == 1 and Nc_ >= 1e19:
             R.add("info", "contacts.schottky_ohmic", f"Schottky contact '{c.label}' sits on {Nc_:.1e} cm⁻³: the barrier "
                   "is only a few nm thick, tunnelling through it makes it nearly ohmic.")
+    # ---- light ------------------------------------------------------------------
+    try:
+        le = M.light_estimate(t)
+    except Exception:
+        le = None
+    if le:
+        R.facts["light"] = M.SO.describe(le["L"])
+        if le["photons"] <= 0:
+            R.add("warn", "light.shaded", "The light is on but nothing enters: contacts cover the whole lit face "
+                  f"({le['L']['face']}).", "Set 'shade' off for a transparent contact (light.shade = false), or "
+                  "light another face.")
+        elif le["made"] <= 0:
+            R.add("warn", "light.dark", "The light is on but no semiconductor on its path absorbs it"
+                  + (f" ({', '.join(le['mats'])} have no absorption data: only Si, GaAs and Ge do)" if le["mats"] else
+                     " (its photons lie beyond the gap)") + ".", "Check the spectrum, the wavelength and the face.")
+        else:
+            R.add("info", "light.absorbed", f"Light: {M.SO.describe(le['L'])} - the semiconductor absorbs "
+                  f"{le['frac'] * 100:.1f} % of the photons that enter"
+                  + (f" ({(1 - le['lit']) * 100:.0f} % of the face shaded)" if le["lit"] < 0.999 else "")
+                  + f": at most {le['Jmade'] * 1e3:.4g} mA/cm² of photocurrent (q × the pairs made, per area of the lit "
+                  "face)." + (f" No absorption data for {', '.join(le['mats'])}: dark there." if le["mats"] else ""))
     # ---- junctions ----------------------------------------------------------
     conds = S.conditions()
     carrier_v = [vs[c] for _, vs in conds for c in range(len(cons)) if cons[c].bc != 2 and vs[c] is not None]
@@ -1334,7 +1447,7 @@ def check_device(spec):
         active = (VRmax > 0.5 or VRmin < -0.3) and not shorted
         for ax in jp["axes"]:
             rec = _junction_axis(S, R, jp, ax, name, VRmax, VRmin, cname, floating, shorted, active, conds, aval, sw, T,
-                                 common)
+                                 common, btbt=bool(models & M.M_BTB))
             if rec is None:
                 continue
             seen.setdefault(sig, rec)
@@ -2181,12 +2294,33 @@ def analyse_sweep(t, d, R, info, groups, S=None):
     cv = np.asarray(R["conv"], bool); A = info.get("A") or []
     gd = dict(groups); okey = m.get("okey"); tkey = info.get("tkey")
     ex = {}
+    lit = bool((t.get("light") or {}).get("on"))
+    if lit and len(V) and I.ndim == 2 and tkey in gd:
+        li = dict(M.LIGHT_INFO)
+        L = M.SO.light_settings(t["light"])
+        ex["light"] = dict(desc=M.SO.describe(L), mono=L["spectrum"] == "mono", wl_nm=float(L["wl"]),
+                           P_in_W_m2=float(li.get("P_in", 0.)), area_m2=float(li.get("area", 0.)),
+                           made_A_cm2=float(li.get("Jph", float("nan"))),
+                           photons_per_s=float(li.get("photons", 0.)), made_per_s=float(li.get("absorbed", 0.)))
+        It = I[:, gd[tkey]].sum(axis=1)
+        sm = M.solar_metrics(V, It, L, (t["Lx"], t["Ly"], t["Lz"]), conv=cv)
+        if sm:
+            ex["solar"] = {k: float(v) for k, v in sm.items()}
+        rv = cv & (np.sign(V) == np.sign(V[np.argmax(np.abs(V))]))
+        if rv.any() and li.get("absorbed"):
+            k = np.where(rv)[0][np.argmax(np.abs(V[rv]))]
+            P = float(li.get("P_in", 0.)) * float(li.get("area", 0.)) * float(li.get("lit", 1.))
+            ex["photo"] = dict(V=float(V[k]), I_A=float(abs(It[k])),
+                               collection=float(abs(It[k]) / (M.QE * li["absorbed"])) if li["absorbed"] > 0 else None,
+                               responsivity_A_W=float(abs(It[k]) / P) if P > 0 else None)
+            if L["spectrum"] == "mono" and P > 0:
+                ex["photo"]["EQE"] = float(abs(It[k]) / P * 1239.84198 / L["wl"])
     if len(V) and I.ndim == 2 and okey in gd:
         Io = I[:, gd[okey]].sum(axis=1); Fo = F[:, gd[okey]].sum(axis=1); Ar = _group_area(cons, gd[okey], A)
         carriers = [k for k, idx in groups if not all(cons[c].bc == 2 for c in idx)]
         gates = [k for k, idx in groups if all(cons[c].bc == 2 for c in idx)]
         # diode forward branch: two carrier terminals, no gate, the swept terminal observed
-        if len(carriers) == 2 and not gates and tkey == okey and Ar > 0:
+        if len(carriers) == 2 and not gates and tkey == okey and Ar > 0 and not lit:
             r = _forward_ideality(V, Io / Ar, cv, T, floor=Fo / Ar)
             if r:
                 ex["diode"] = dict(n=r["n"], J0_A_cm2=r["J0"], fit_V=[r["V0"], r["V1"]])
@@ -2334,7 +2468,7 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
         t0 = time.time()
         log(f"sweep {tkey}: {Vs:g} → {Ve:g} V, {Np} points{' with C-V' if capd else ''} ...")
         R = M.run_sweep(cons, tgt, Vs, Ve, Np, flt, None, on_point=on_point, vapp=vapp, refine=True,
-                        max_fail=2 if models & M.M_II else 0, cap=capd)
+                        max_fail=2 if models & (M.M_II | M.M_BTB) else 0, cap=capd)
         dt = time.time() - t0
         A = [M.api_conA(c) for c in range(nc)]
         info = dict(tkey=tkey, fkey=fkey if flt else None, okey=sw.get("out") or "auto", bv=float(sw.get("bv", 0.) or 0.),
@@ -2668,6 +2802,42 @@ def assess(spec):
     # ---- device-class physics --------------------------------------------------------
     semis = sorted(set(r.mat for r in t["regs"] if is_semi(r.mat)))
     mat = semis[0] if semis else "Si"
+    lx = ex.get("light")
+    if lx:
+        sol = ex.get("solar"); ph = ex.get("photo")
+        made = lx.get("made_A_cm2") or 0.
+        if ph and lx.get("mono"):
+            R.add("info", "light.photo", f"Under {lx['desc']}: {ph['I_A']:.4g} A at {ph['V']:.3g} V"
+                  + (f", responsivity {ph['responsivity_A_W']:.3f} A/W" if ph.get("responsivity_A_W") else "")
+                  + (f", external quantum efficiency {ph['EQE'] * 100:.1f} % (the ideal: {1239.84 / lx['wl_nm']:.3f} A/W "
+                     "at 100 %)" if "EQE" in ph else "") + ".")
+        if sol and "Voc" in sol:
+            R.add("info", "light.solar", f"{'Under ' + lx['desc'] if not lx.get('mono') else 'Photovoltaic mode'}: "
+                  f"J_sc {sol['Jsc'] * 1e3:.4g} mA/cm², V_oc {sol['Voc']:.4f} V, FF {sol['FF'] * 100:.1f} %, efficiency "
+                  f"{sol['eta'] * 100:.2f} % (P_max {sol['Pmax'] / sol['area'] / 10:.4g} mW/cm² at {sol['Vmp']:.3f} V).")
+            v = sol["Voc"] / VT
+            if v > 3:
+                ff0 = (v - math.log(v + 0.72)) / (v + 1.)
+                lvl = "ok" if sol["FF"] >= 0.95 * ff0 else ("info" if sol["FF"] >= 0.85 * ff0 else "warn")
+                R.add(lvl, "light.ff", f"Fill factor {sol['FF'] * 100:.1f} % against {ff0 * 100:.1f} % for an ideal diode "
+                      "(n = 1) with this V_oc (Green's closed form)" + ("." if lvl == "ok" else
+                      ": series resistance, recombination in the depletion layer (n > 1) or a shunt pull it down."))
+        elif sol and not lx.get("mono"):
+            R.add("info", "light.solar", f"Under {lx['desc']}: J_sc {sol['Jsc'] * 1e3:.4g} mA/cm²; V_oc lies beyond the "
+                  f"sweep (> {sol.get('Voc_above', 0.):.3g} V).", "Extend the sweep for V_oc, FF and the efficiency.")
+        cur = (sol["Jsc"] if sol else None) if not (ph and lx.get("mono")) else \
+            (ph["I_A"] / (lx["area_m2"] * 1e4) if lx.get("area_m2") else None)
+        if cur and made > 0:
+            coll = cur / made
+            lvl = "ok" if coll >= 0.9 else ("info" if coll >= 0.7 else "warn")
+            R.add(lvl, "light.collection", f"The contacts collect {coll * 100:.1f} % of the pairs the light makes "
+                  f"(q × pairs made = {made * 1e3:.4g} mA/cm² per lit-face area)" + ("." if coll >= 0.9 else
+                  ": the rest recombines - a short lifetime, an ohmic contact on the lit surface or a thick, heavily "
+                  "doped layer in front takes them."))
+        if sol and "Voc" in sol and not lx.get("mono") and mat == "Si":
+            R.add("info", "light.limits", "For scale: a silicon cell's Auger-limited efficiency is 29.4 % (Richter, "
+                  "Hermle & Glunz 2013); the best laboratory cells are near 27 %, with light trapping that this "
+                  "model leaves out (one pass of Beer-Lambert absorption).")
     dio = ex.get("diode")
     if dio:
         nval = dio["n"]
@@ -3612,7 +3782,7 @@ def _parse_pwl(txt):
 def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=None, duty=None, rise=None, fall=None,
                        delay=None, width=None, pwl=None, circuit=None, R=None, L=None, periods=None, t_end=None,
                        rtol=None, C=None, Rload=None, stabilize=None, cycle_tol=None, max_cycles=None,
-                       record_cycles=None, accel=None, netlist=None):
+                       record_cycles=None, accel=None, netlist=None, light_pulse=None):
     """The device's transient block (Sweep page → Transient; main.tr_settings
     fills what it lacks) with the given overrides: (settings, [changes])."""
     s = M.tr_settings(d.get("transient")); ch = []
@@ -3677,6 +3847,23 @@ def transient_settings(d, terminal=None, shape=None, low=None, high=None, freq=N
         if t_end is None:
             put(None, "t_end", 0., "end time (s)")
     put(None, "rtol", None if rtol is None else float(rtol), "accuracy (rtol)")
+    if light_pulse is not None:                  # 'delay, rise, width, fall[, frequency]' (s, Hz); 'off'
+        txt = str(light_pulse).strip().lower()
+        if txt in ("off", "none", "no", ""):
+            if s.pop("light", None) is not None:
+                ch.append("light pulse: off")
+        else:
+            try:
+                nums = [float(x) for x in txt.replace(";", ",").split(",") if x.strip()]
+            except ValueError:
+                nums = []
+            if len(nums) < 4 or any(not math.isfinite(x) or x < 0 for x in nums):
+                raise AgentError("--light-pulse: 'delay, rise, width, fall' in seconds (and a frequency in Hz to "
+                                 "repeat it), all >= 0")
+            lw = dict(kind="pulse", v0=0., v1=1., td=nums[0], tr=nums[1], tw=nums[2], tf=nums[3],
+                      f=nums[4] if len(nums) > 4 else 0., duty=0.5, pts=[])
+            if s.get("light") != lw:
+                s["light"] = lw; ch.append(f"light pulse: {txt}")
     return s, ch
 
 
@@ -3807,6 +3994,19 @@ def transient_text(P):
         out.append("  no reverse recovery to time: the reverse current stays below 0.5 % of the forward peak")
     if m.get("Erec") is not None:
         out.append(f"  recovery energy in the device E_rec = {m['Erec'] * 1e6:.4g} µJ")
+    if m.get("Qg_curve"):                        # a gate-charge run (a current source into the gate)
+        q = [f"Q_g {m['Qg'] * 1e9:.4g} nC at V_GS {m.get('VGSmax', 0):.3g} V"]
+        if "Vpl" in m:
+            q += [f"Miller plateau {m['Vpl']:.4g} V", f"Q_gs {m['Qgs'] * 1e9:.4g} nC", f"Q_gd {m['Qgd'] * 1e9:.4g} nC"]
+        out.append("  gate charge: " + ", ".join(q))
+    sw = [(k, lab, u, f) for k, lab, u, f in (("Eon", "E_on", "µJ", 1e6), ("Eoff", "E_off", "µJ", 1e6),
+                                               ("tdon", "t_d(on)", "ns", 1e9), ("tr", "t_r", "ns", 1e9),
+                                               ("tdoff", "t_d(off)", "ns", 1e9), ("tf", "t_f", "ns", 1e9),
+                                               ("VDSpk", "V_DS peak", "V", 1.), ("IDpk", "I_D peak", "A", 1.),
+                                               ("dvdt", "dv/dt", "V/ns", 1e-9), ("didt", "di/dt", "A/ns", 1e-9))
+          if m.get(k) is not None]
+    if sw and not m.get("Qg_curve"):             # a gate-driven switch in the netlist
+        out.append("  switching: " + ", ".join(f"{lab} {m[k] * f:.4g} {u}" for k, lab, u, f in sw))
     Es = {k[2:]: v for k, v in m.items() if k.startswith("E_")}
     if Es:                                       # a netlist: the energy of every element
         out.append("  energy absorbed over the run (negative: delivered): "
@@ -4093,6 +4293,378 @@ def _assess_transient(R, P, d, t, models):
 # ══════════════════════════════════════════════════════════════════════
 #  CATALOGUE: templates, families, what a device is made of
 # ══════════════════════════════════════════════════════════════════════
+# ── tune and calibrate (E1): search a device's parameters ──────────────────
+def _metric(P, name):
+    """A number from a run's params (run_device): a dotted path ('metrics.BV',
+    'metrics.extras.bjt.beta_max', 'bias_point.I.Drain') or a bare key found
+    anywhere in P['metrics'] (first match, depth first).  NaN if absent."""
+    cur = P
+    if "." in name:
+        for part in name.split("."):
+            if isinstance(cur, dict) and part in cur:
+                cur = cur[part]
+            elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+                cur = cur[int(part)]
+            else:
+                cur = None; break
+        if cur is not None:
+            try:
+                return float(cur)
+            except (TypeError, ValueError):
+                return float("nan")
+
+    def find(o):
+        if isinstance(o, dict):
+            if name in o and isinstance(o[name], (int, float)) and not isinstance(o[name], bool):
+                return float(o[name])
+            for v in o.values():
+                r = find(v)
+                if r is not None:
+                    return r
+        return None
+    r = find(P.get("metrics") or {})
+    if r is None:
+        r = find(P)
+    return float("nan") if r is None else r
+
+
+def _parse_vary(spec):
+    """'path=lo:hi[:log]' -> (path, lo, hi, log)."""
+    if "=" not in spec:
+        raise AgentError(f"--vary {spec!r}: path=lo:hi[:log]")
+    p, r = spec.split("=", 1); parts = r.split(":")
+    if len(parts) < 2:
+        raise AgentError(f"--vary {spec!r}: path=lo:hi[:log]")
+    lo, hi = float(parts[0]), float(parts[1]); lg = len(parts) > 2 and parts[2].strip().lower() == "log"
+    if not hi > lo or (lg and lo <= 0):
+        raise AgentError(f"--vary {spec!r}: need lo < hi (and lo > 0 for log)")
+    return p.strip(), lo, hi, lg
+
+
+def _parse_target(spec):
+    """'metric>=v', 'metric<=v' or 'metric=v' -> (metric, op, v)."""
+    m = re.fullmatch(r"\s*([^<>=]+?)\s*(>=|<=|=)\s*([-+0-9.eE]+)\s*", spec)
+    if not m:
+        raise AgentError(f"--target {spec!r}: metric>=value, metric<=value or metric=value")
+    return m.group(1), m.group(2), float(m.group(3))
+
+
+def _to_u(v, lo, hi, lg):
+    return (math.log(v / lo) / math.log(hi / lo)) if lg else (v - lo) / (hi - lo)
+
+
+def _from_u(u, lo, hi, lg):
+    u = min(max(u, 0.), 1.)
+    return lo * (hi / lo) ** u if lg else lo + u * (hi - lo)
+
+
+def tune(spec, vary, targets=(), minimize=None, maximize=None, budget=12, out=None, sweep=True, threads=None, log=None,
+         tol=0.01, sets=()):
+    """Search the parameters `vary` (path=lo:hi[:log]) of a device for the
+    targets (metric>=v, <=v, =v) and the objective (minimize / maximize a
+    metric): one parameter with one '=' target - bracketing and secant /
+    bisection on the metric; otherwise a penalty objective (the targets'
+    relative violations squared, x100) - golden section in one parameter,
+    Nelder-Mead in the unit cube (log axes where asked) in more.  Every
+    evaluation is a full run (run_device) of the derived device, in its own
+    folder under `out`; tune.csv lists them; best.json is the best device.
+    Returns a dict (best params, its metrics, evaluations, why it stopped)."""
+    log = log or (lambda *a: None)
+    V = [_parse_vary(v) for v in vary]
+    T = [_parse_target(t) for t in (targets or ())]
+    if not V:
+        raise AgentError("tune: give at least one --vary path=lo:hi[:log]")
+    if not T and not minimize and not maximize:
+        raise AgentError("tune: give --target(s) and/or --minimize / --maximize")
+    d0, src = load_device(spec)
+    name = d0.get("name") or "device"
+    out = out or (_safe(name) + "_tune")
+    os.makedirs(out, exist_ok=True)
+    evals = []; cache = {}
+    metr = [t[0] for t in T] + [x for x in (minimize, maximize) if x]
+
+    def run(vals):
+        key = tuple(round(v, 12) for v in vals)
+        if key in cache:
+            return cache[key]
+        if len(evals) >= budget:
+            raise StopIteration
+        sets_ = [f"{p}={v:.6g}" for (p, _, _, _), v in zip(V, vals)]
+        d, ch = derive(spec, sets=list(sets) + sets_)
+        sub = os.path.join(out, f"eval{len(evals) + 1:02d}")
+        t0 = time.time()
+        try:
+            P = run_device(d, out=sub, sweep=sweep, point=True, threads=threads, plot=False)
+            mv = {k: _metric(P, k) for k in metr}
+            ok = True
+        except Exception as e:                   # (a run that fails counts as infeasible)
+            mv = {k: float("nan") for k in metr}; ok = False; P = None
+            log(f"  eval {len(evals) + 1}: failed: {e}")
+        f = objective(mv)
+        rec = dict(n=len(evals) + 1, values=list(vals), sets=sets_, metrics=mv, f=f, ok=ok, seconds=time.time() - t0,
+                   folder=sub)
+        evals.append(rec); cache[key] = rec
+        log(f"  eval {rec['n']}: " + ", ".join(sets_) + " -> " + ", ".join(f"{k} {v:.5g}" for k, v in mv.items())
+            + f" (f {f:.4g})")
+        return rec
+
+    def objective(mv):
+        pen = 0.
+        for k, op, v in T:
+            x = mv.get(k, float("nan"))
+            if x != x:
+                return 1e12
+            sc = max(abs(v), 1e-30)
+            if op == ">=" and x < v: pen += ((v - x) / sc) ** 2
+            elif op == "<=" and x > v: pen += ((x - v) / sc) ** 2
+            elif op == "=": pen += ((x - v) / sc) ** 2
+        f = 100. * pen
+        if minimize:
+            x = mv.get(minimize, float("nan")); f += x if x == x else 1e12
+        if maximize:
+            x = mv.get(maximize, float("nan")); f -= x if x == x else -1e12
+        return f
+    how = ""; stop = "budget"
+    try:
+        if len(V) == 1 and len(T) == 1 and T[0][1] == "=" and not minimize and not maximize:
+            # a root: metric(u) = v - bracket on the ends, then secant safeguarded by bisection
+            how = "root (bracketing, secant/bisection)"
+            p, lo, hi, lg = V[0]; k, _, v = T[0]
+            ua, ub = 0., 1.
+            fa = run([_from_u(ua, lo, hi, lg)])["metrics"][k] - v
+            fb = run([_from_u(ub, lo, hi, lg)])["metrics"][k] - v
+            if not (fa == fa and fb == fb) or fa * fb > 0:
+                stop = "the target is not bracketed by the range"
+            else:
+                side = 0; bis = False
+                for _ in range(budget):
+                    us = ub - fb * (ub - ua) / (fb - fa) if (fb != fa and not bis) else 0.5 * (ua + ub)
+                    if not (min(ua, ub) < us < max(ua, ub)) or abs(us - ua) < 0.05 * abs(ub - ua) or \
+                            abs(us - ub) < 0.05 * abs(ub - ua):
+                        us = 0.5 * (ua + ub)
+                    bis = False
+                    r = run([_from_u(us, lo, hi, lg)]); fs = r["metrics"][k] - v
+                    if fs != fs or not (min(fa, fb) - 1e-12 <= fs <= max(fa, fb) + 1e-12):
+                        # (a run that failed, or a value outside the bracket's - a noisy metric: not trusted,
+                        #  the next point by bisection)
+                        r["trusted"] = False; bis = True
+                        log(f"  eval {r['n']}: {k} outside the bracket's values - not used")
+                        continue
+                    if abs(fs) <= tol * max(abs(v), 1e-30):
+                        stop = f"converged (|{k} - {v:g}| <= {tol:g} relative)"; break
+                    if fa * fs < 0:
+                        ub, fb = us, fs
+                        if side == -1: fa *= 0.5            # (Illinois: no end stays stuck)
+                        side = -1
+                    else:
+                        ua, fa = us, fs
+                        if side == 1: fb *= 0.5
+                        side = 1
+        elif len(V) == 1:
+            how = "golden section on the penalty objective"
+            p, lo, hi, lg = V[0]; g = (math.sqrt(5.) - 1.) / 2.
+            a, b = 0., 1.; c = b - g * (b - a); e = a + g * (b - a)
+            fc = run([_from_u(c, lo, hi, lg)])["f"]; fe = run([_from_u(e, lo, hi, lg)])["f"]
+            while abs(b - a) > 1e-3:
+                if fc <= fe:
+                    b, e, fe = e, c, fc; c = b - g * (b - a); fc = run([_from_u(c, lo, hi, lg)])["f"]
+                else:
+                    a, c, fc = c, e, fe; e = a + g * (b - a); fe = run([_from_u(e, lo, hi, lg)])["f"]
+            stop = "converged (the bracket below 0.1 % of the range)"
+        else:
+            how = "Nelder-Mead on the penalty objective (unit cube)"
+            n = len(V); x0 = np.full(n, 0.5)
+            simplex = [x0] + [x0 + 0.25 * np.eye(n)[i] for i in range(n)]
+
+            def F(u):
+                u = np.clip(u, 0., 1.)
+                return run([_from_u(u[i], *V[i][1:]) for i in range(n)])["f"]
+            fs = [F(u) for u in simplex]
+            for _ in range(10 * budget):
+                o = np.argsort(fs); simplex = [simplex[i] for i in o]; fs = [fs[i] for i in o]
+                if np.max(np.abs(np.array(simplex[1:]) - simplex[0])) < 1e-3:
+                    stop = "converged (the simplex below 0.1 % of the ranges)"; break
+                cen = np.mean(simplex[:-1], axis=0); xr = np.clip(cen + (cen - simplex[-1]), 0, 1); fr = F(xr)
+                if fr < fs[0]:
+                    xe = np.clip(cen + 2. * (cen - simplex[-1]), 0, 1); fe = F(xe)
+                    simplex[-1], fs[-1] = (xe, fe) if fe < fr else (xr, fr)
+                elif fr < fs[-2]:
+                    simplex[-1], fs[-1] = xr, fr
+                else:
+                    xc = np.clip(cen + 0.5 * (simplex[-1] - cen), 0, 1); fc = F(xc)
+                    if fc < fs[-1]:
+                        simplex[-1], fs[-1] = xc, fc
+                    else:
+                        simplex = [simplex[0]] + [simplex[0] + 0.5 * (x - simplex[0]) for x in simplex[1:]]
+                        fs = [fs[0]] + [F(x) for x in simplex[1:]]
+    except StopIteration:
+        stop = f"the budget ({budget} runs)"
+    if not evals:
+        raise AgentError("tune: no run was made")
+    best = min(evals, key=lambda r: (r["f"] if r["f"] == r["f"] else 1e300))
+    if how.startswith("root"):
+        k, _, v = T[0]
+        okr = [r for r in evals if r["metrics"][k] == r["metrics"][k] and r.get("trusted", True)]
+        if okr:
+            best = min(okr, key=lambda r: abs(r["metrics"][k] - v))
+    feas = all((op == ">=" and best["metrics"][k] >= v * (1 - tol)) or (op == "<=" and best["metrics"][k] <= v * (1 + tol))
+               or (op == "=" and abs(best["metrics"][k] - v) <= tol * max(abs(v), 1e-30)) for k, op, v in T)
+    d, _ = derive(spec, sets=best["sets"])
+    save_device(d, os.path.join(out, "best.json"))
+    with open(os.path.join(out, "tune.csv"), "w", encoding="utf-8") as f:
+        f.write(",".join(["run"] + [p for p, *_ in V] + metr + ["objective", "ok"]) + "\n")
+        for r in evals:
+            f.write(",".join([str(r["n"])] + [f"{v:.6g}" for v in r["values"]] + [f"{r['metrics'][k]:.6g}" for k in metr]
+                             + [f"{r['f']:.6g}", str(r["ok"])]) + "\n")
+    res = dict(device=name, source=src, method=how, stop=stop, evaluations=len(evals), budget=budget,
+               best=dict(sets=best["sets"], metrics=best["metrics"], objective=best["f"], folder=best["folder"]),
+               targets=[dict(metric=k, op=op, value=v) for k, op, v in T], feasible=bool(feas),
+               minimize=minimize, maximize=maximize, files=["tune.csv", "best.json"], out=out)
+    with open(os.path.join(out, "tune.json"), "w", encoding="utf-8") as f:
+        json.dump(M._jsonable(res), f, indent=1, default=str)
+    return res
+
+
+def tune_text(r):
+    out = [f"tune {r['device']}: {r['method']} - {r['evaluations']} runs, stopped: {r['stop']}"]
+    out.append("  best: " + ", ".join(r["best"]["sets"]) + " -> "
+               + ", ".join(f"{k} {v:.5g}" for k, v in r["best"]["metrics"].items()))
+    if r["targets"]:
+        out.append("  targets " + ("met" if r["feasible"] else "NOT met") + ": "
+                   + ", ".join(f"{t['metric']} {t['op']} {t['value']:g}" for t in r["targets"]))
+    out.append(f"  files in {r['out']}: tune.csv (every run), best.json (the best device), eval*/ (each run)")
+    return "\n".join(out)
+
+
+def _read_xy(path):
+    """Two columns (x, y) of a CSV / whitespace file; a header line is skipped."""
+    xs, ys = [], []
+    with open(path, encoding="utf-8") as f:
+        for ln in f:
+            p = [q for q in re.split(r"[,;\s]+", ln.strip()) if q]
+            if len(p) < 2:
+                continue
+            try:
+                x, y = float(p[0]), float(p[1])
+            except ValueError:
+                continue
+            xs.append(x); ys.append(y)
+    if len(xs) < 3:
+        raise AgentError(f"{path}: fewer than 3 data points (two columns: V, I)")
+    return np.array(xs), np.array(ys)
+
+
+def calibrate(spec, data, fit, terminal=None, budget=20, out=None, threads=None, log=None, scale="log"):
+    """Fit device parameters (fit: path=lo:hi[:log]) to a measured curve
+    (data: V, I columns - the device's sweep terminal or `terminal` swept over
+    the data's voltages, its current compared): bounded Levenberg-Marquardt
+    on log|I| (scale='log', for currents over decades) or on I (scale='lin'),
+    the Jacobian by differences in the parameters' unit coordinates.  Refuses
+    fewer points than parameters.  Returns the fitted values with their
+    standard errors (from J^T J and the residual variance), the residual and
+    the files (calibrate.csv, calib.png when matplotlib draws)."""
+    log = log or (lambda *a: None)
+    F = [_parse_vary(v) for v in fit]
+    Vd, Id = _read_xy(data)
+    if len(Vd) <= len(F):
+        raise AgentError(f"calibrate: {len(Vd)} points for {len(F)} parameters - give more data")
+    d0, src = load_device(spec)
+    name = d0.get("name") or "device"
+    out = out or (_safe(name) + "_calibrate")
+    os.makedirs(out, exist_ok=True)
+    sw = d0.get("sweep") or {}
+    term = terminal or sw.get("tgt") or sw.get("tkey")
+    nev = [0]
+
+    def model(u):
+        if nev[0] >= budget:
+            raise StopIteration
+        nev[0] += 1
+        sets = [f"{p}={_from_u(ui, lo, hi, lg):.6g}" for (p, lo, hi, lg), ui in zip(F, u)]
+        d, _ = derive(spec, sets=sets)
+        t, solver, models, T, graded = unpack(d)
+        cons = t["cons"]; g = M.group_of(cons, term) if term else []
+        if not g:
+            raise AgentError(f"calibrate: the device has no terminal {term!r} (--terminal)")
+        M.setup_device(t, solver=solver, models=models, T=T, graded=graded); M.api_resolve()
+        I = []
+        for v in Vd:
+            for c in g:
+                M.api_setV(c, float(v))
+            M.api_resolve()
+            I.append(sum(M.api_conI(c) for c in g))
+        I = np.array(I) * float(M.tr_cells((t["Lx"], t["Ly"], t["Lz"]), d.get("power")))
+        log(f"  run {nev[0]}: " + ", ".join(sets))
+        return I
+
+    def resid(I):
+        if scale == "log":
+            fl = 1e-3 * np.max(np.abs(Id))
+            return np.log(np.maximum(np.abs(I), 1e-30) + fl * 1e-6) - np.log(np.maximum(np.abs(Id), 1e-30) + fl * 1e-6)
+        return (I - Id) / max(np.max(np.abs(Id)), 1e-30)
+    n = len(F); u = np.full(n, 0.5); lam = 1e-2; stop = "budget"
+    try:
+        r = resid(model(u)); cost = float(r @ r)
+        for it in range(50):
+            J = np.zeros((len(r), n))
+            for j in range(n):
+                du = 1e-3 if u[j] < 0.999 else -1e-3
+                u2 = u.copy(); u2[j] += du; J[:, j] = (resid(model(u2)) - r) / du
+            A = J.T @ J; gr = J.T @ r
+            while True:
+                step = -np.linalg.solve(A + lam * np.diag(np.diag(A) + 1e-12), gr)
+                un = np.clip(u + step, 0., 1.)
+                if np.max(np.abs(un - u)) < 1e-7:           # (no step left: at the minimum, or on a bound)
+                    cn = cost; break
+                rn = resid(model(un)); cn = float(rn @ rn)
+                if cn < cost:
+                    lam = max(lam / 3., 1e-6); break
+                lam *= 4.
+                if lam > 1e8:
+                    break
+            if cn >= cost:
+                stop = "no further decrease"; break
+            dec = (cost - cn) / max(cost, 1e-300); u, r, cost = un, rn, cn
+            if dec < 1e-4 or np.max(np.abs(step)) < 1e-4:
+                stop = "converged"; break
+    except StopIteration:
+        stop = f"the budget ({budget} runs)"
+    # standard errors in the parameters' own units (from the unit coordinates' covariance)
+    dof = max(len(r) - n, 1); s2 = cost / dof
+    try:
+        cov = np.linalg.inv(J.T @ J) * s2
+    except Exception:
+        cov = np.full((n, n), np.nan)
+    vals = [_from_u(ui, lo, hi, lg) for (p, lo, hi, lg), ui in zip(F, u)]
+    errs = []
+    for j, (p, lo, hi, lg) in enumerate(F):
+        su = math.sqrt(max(cov[j, j], 0.)) if cov[j, j] == cov[j, j] else float("nan")
+        errs.append(vals[j] * math.log(hi / lo) * su if lg else (hi - lo) * su)
+    at_bound = [bool(ui <= 1e-6 or ui >= 1 - 1e-6) for ui in u]
+    cond = float(np.linalg.cond(J.T @ J)) if np.all(np.isfinite(J)) else float("inf")
+    res = dict(device=name, source=src, data=data, terminal=term, points=int(len(Vd)), scale=scale, stop=stop,
+               runs=nev[0], rms=float(math.sqrt(cost / len(r))),
+               fit=[dict(path=p, value=v, stderr=e, at_bound=b) for (p, *_), v, e, b in zip(F, vals, errs, at_bound)],
+               ill_conditioned=bool(cond > 1e10), out=out)
+    with open(os.path.join(out, "calibrate.json"), "w", encoding="utf-8") as f:
+        json.dump(M._jsonable(res), f, indent=1, default=str)
+    d, _ = derive(spec, sets=[f"{p}={v:.6g}" for (p, *_), v in zip(F, vals)])
+    save_device(d, os.path.join(out, "fitted.json"))
+    return res
+
+
+def calibrate_text(r):
+    out = [f"calibrate {r['device']} to {r['data']} ({r['points']} points, {r['scale']} current): {r['runs']} runs, "
+           f"stopped: {r['stop']}, rms residual {r['rms']:.3g}"]
+    for f in r["fit"]:
+        out.append(f"  {f['path']} = {f['value']:.5g} ± {f['stderr']:.2g}" + ("  (at the bound of its range!)"
+                                                                            if f["at_bound"] else ""))
+    if r["ill_conditioned"]:
+        out.append("  ill-conditioned: the data do not decide these parameters separately")
+    out.append(f"  files in {r['out']}: calibrate.json, fitted.json (the device with the fitted values)")
+    return "\n".join(out)
+
+
 def list_templates(search=None, group=None):
     out = []
     for cat, names in M.template_groups():
@@ -4301,11 +4873,31 @@ def main(argv=None):
     s.add_argument("--no-accel", action="store_false", dest="accel", default=None,
                    help="stabilized: plain cycling - no extrapolation of the load capacitor's voltage")
     s.add_argument("--rtol", type=float, help="local error per step (default 1e-3)")
+    s.add_argument("--light-pulse", dest="light_pulse",
+                   help="switch the device's light (its 'light' block, on) during the run: 'delay, rise, width, fall' "
+                        "(s; a fifth number, Hz, repeats it) - a photodiode's response; 'off' removes it")
     s.add_argument("--tau", type=float, help="SRH lifetime of every semiconductor (s; solver.tau0)")
     s.add_argument("--area", type=float, help="die area (mm²): currents, R and L are die values")
     s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
     s.add_argument("--json", action="store_true"); s.add_argument("--assess", action="store_true")
     s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
+    s = sub.add_parser("tune", help="search parameters for targets: --vary path=lo:hi[:log] --target 'BV>=600'")
+    s.add_argument("device"); s.add_argument("--vary", action="append", default=[], metavar="PATH=LO:HI[:log]")
+    s.add_argument("--target", action="append", default=[], metavar="METRIC>=V|<=V|=V")
+    s.add_argument("--minimize", metavar="METRIC"); s.add_argument("--maximize", metavar="METRIC")
+    s.add_argument("--budget", type=int, default=12, help="the most runs (default 12)")
+    s.add_argument("--tol", type=float, default=0.01, help="an '=' target's relative tolerance (default 0.01)")
+    s.add_argument("--point", action="store_true", help="bias point only (no sweep) - for bias-point metrics")
+    s.add_argument("--set", action="append", default=[], metavar="PATH=VALUE",
+                   help="an edit applied to every run (e.g. sweep.N=241: a finer sweep resolves BV better)")
+    s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("calibrate", help="fit parameters to a measured I-V: --data v_i.csv --fit path=lo:hi[:log]")
+    s.add_argument("device"); s.add_argument("--data", required=True, help="two columns: V, I (A, die)")
+    s.add_argument("--fit", action="append", default=[], metavar="PATH=LO:HI[:log]")
+    s.add_argument("--terminal", help="the swept terminal (default: the device's sweep terminal)")
+    s.add_argument("--scale", choices=["log", "lin"], default="log", help="compare log|I| (default) or I")
+    s.add_argument("--budget", type=int, default=20, help="the most runs (default 20)")
+    s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
     s = sub.add_parser("waveform", help="EXPERIMENTAL quasi-static response to V(t) on one terminal")
     s.add_argument("device"); s.add_argument("--terminal", required=True)
     s.add_argument("--shape", default="sine", choices=["sine", "square", "pulse", "triangle", "pwl"])
@@ -4407,11 +4999,19 @@ def main(argv=None):
                           circuit=args.circuit, R=args.R, L=args.L, periods=args.periods, t_end=args.t_end, rtol=args.rtol,
                           C=args.C, Rload=args.Rload, stabilize=args.stabilize, cycle_tol=args.cycle_tol,
                           max_cycles=args.max_cycles, record_cycles=args.record_cycles, accel=args.accel,
-                          netlist=args.netlist)
+                          netlist=args.netlist, light_pulse=args.light_pulse)
             txt = transient_text(P)
             if args.assess:
                 Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n\n" + Ra.text(show_ok=True)
             _emit(P, args.json, txt)
+        elif args.cmd == "tune":
+            r = tune(args.device, args.vary, args.target, args.minimize, args.maximize, args.budget, args.out,
+                     sweep=not args.point, threads=args.threads, log=say, tol=args.tol, sets=args.set)
+            _emit(r, args.json, tune_text(r))
+        elif args.cmd == "calibrate":
+            r = calibrate(args.device, args.data, args.fit, args.terminal, args.budget, args.out, args.threads, log=say,
+                          scale=args.scale)
+            _emit(r, args.json, calibrate_text(r))
         elif args.cmd == "waveform":
             r = waveform(args.device, args.terminal, args.shape, args.offset, args.amplitude, args.freq, args.cycles,
                          args.points, args.phase, args.duty, args.rise, args.pwl, args.tend, args.out, args.threads, log=say)

@@ -6,7 +6,7 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 68 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 85 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect and avalanche breakdown), MOSFETs, FinFETs, a CMOS inverter,
@@ -14,10 +14,16 @@ JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
 photodiodes. New in 0.2.9: circuit netlists - the device as a multi-port in
 a SPICE-like circuit (R, L, C, sources, diodes, switches, controlled sources,
 a DC motor; up to four device nodes solved together with the device in the
-coupled Newton), with a double-pulse test and a PWM motor drive as
-templates; and a BJT design grid that shows how a bipolar transistor's
-designs fight emitter crowding, the Kirk effect, the Early effect and
-breakdown against speed. In 0.2.8: a coupled Newton solver with its own sparse
+coupled Newton), with a double-pulse test, a PWM motor drive and MOSFET
+switching times and gate charge as templates, and stabilized cycles for
+circuits; band-to-band tunnelling (Zener breakdown: a 5.1 V Zener that meets
+the 1N4733A data sheet, its temperature coefficient included); light
+(AM1.5G or one wavelength, absorption of Si, GaAs and Ge: a solar cell's
+J_sc, V_oc, fill factor and efficiency, a photodiode's responsivity and its
+response to a light pulse); `tune` and `calibrate` in the agent toolkit
+(parameters for a target, or fitted to a measured I-V); and a BJT design
+grid that shows how a bipolar transistor's designs fight emitter crowding,
+the Kirk effect, the Early effect and breakdown against speed. In 0.2.8: a coupled Newton solver with its own sparse
 direct solver for 2-D devices - DC sweeps of the 2-D power templates run
 5-25× faster than before and transients ~15× faster, with more accurate
 results (the Gummel loop stays as an option and as the fallback); the sweep
@@ -192,8 +198,10 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 - The physics is checked against textbook theory (`validate.py`, 344
   checks), not yet against measurements of real devices.
-- Results can be wrong; band-to-band tunnelling, light and self-heating are
-  not modelled, transients put the device into a circuit of at most four
+- Results can be wrong; self-heating is not modelled, band-to-band
+  tunnelling is a local model, light is absorbed in one pass (no
+  reflections inside the device or light trapping), transients put the
+  device into a circuit of at most four
   device nodes (one simulated device) and are fast for 1-D and 2-D devices,
   avalanche breakdown is a local-field model,
   f_T and the capacitances are quasi-static estimates, and the SiC MOSFET

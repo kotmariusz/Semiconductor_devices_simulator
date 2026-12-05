@@ -302,11 +302,92 @@ def t_cli():
     check("a bad netlist is refused with its line", r.returncode != 0 and "line 2" in r.stderr, r.stderr.strip()[-200:])
 
 
+def t_029():
+    section("12. 0.2.9: tune and calibrate from the command line, light (check, run, assess, a light pulse), "
+            "band-to-band tunnelling in the check, a netlist with stabilized cycles")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    # tune: the solar template's emitter doping for the highest efficiency, four runs
+    r = subprocess.run(exe + ["tune", "Si Solar", "--vary", "regs[1].doping=1e18:3e19:log", "--maximize", "eta",
+                              "--budget", "4", "--json", "-o", os.path.join(TMP, "tune")],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout); ok = js["evaluations"] == 4 and js["best"]["metrics"]["eta"] > 0.05
+    except Exception:
+        ok = False
+    check("tune --maximize eta: four runs of the solar cell, the best efficiency found", ok, r.stderr.strip()[-200:])
+    # calibrate: a diode's lifetime from three points of its own forward I-V
+    dd, _ = SA.derive("PN Diode", sets=["solver.tau0=1e-6"])
+    tt, solver, models, T, graded = SA.unpack(dd); cons = tt["cons"]; g = M.group_of(cons, "Anode")
+    M.setup_device(tt, solver=solver, models=models, T=T, graded=graded); M.api_resolve()
+    data = os.path.join(TMP, "iv.csv")
+    with open(data, "w") as f:
+        f.write("V,I\n")
+        for v in (0.35, 0.45, 0.55):
+            for c in g:
+                M.api_setV(c, v)
+            M.api_resolve(); f.write(f"{v},{sum(M.api_conI(c) for c in g):.8e}\n")
+    r = subprocess.run(exe + ["calibrate", "PN Diode", "--data", data, "--fit", "solver.tau0=1e-7:1e-5:log",
+                              "--terminal", "Anode", "--budget", "12", "--json", "-o", os.path.join(TMP, "cal")],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout); v = js["fit"][0]["value"]; ok = rel(v, 1e-6) < 0.02
+    except Exception:
+        ok = False; v = float("nan")
+    check("calibrate: the lifetime back from the diode's own I-V", ok, f"{v:.4g} s " + r.stderr.strip()[-200:])
+    # light: the check's estimate, a run, the assessment
+    sol = os.path.join(TMP, "solar.json")
+    d, _ = SA.derive("Si Solar"); SA.save_device(d, sol)
+    rc = SA.check_device(sol)
+    lv = {f["code"]: f["level"] for f in rc.findings}
+    check("check: the light's absorbed share (Si Solar)", lv.get("light.absorbed") == "info", str(lv))
+    P = SA.run_device(sol, out=os.path.join(TMP, "solar_run"), plot=False)
+    ex = (P.get("metrics") or {}).get("extras") or {}
+    sm = ex.get("solar") or {}
+    check("run under AM1.5G: J_sc, V_oc, FF and the efficiency in the extras",
+          0.015 < sm.get("Jsc", 0) < 0.025 and 0.45 < sm.get("Voc", 0) < 0.6 and 0.7 < sm.get("FF", 0) < 0.86, str(sm))
+    ra = SA.assess(os.path.join(TMP, "solar_run"))
+    lv = {f["code"]: f["level"] for f in ra.findings}
+    check("assess: the fill factor against Green's, the collection", lv.get("light.ff") == "ok"
+          and lv.get("light.collection") == "ok", str(lv))
+    r = subprocess.run(exe + ["transient", "RW: Ge photodiode 1550nm", "--terminal", "Anode (p+)", "--shape", "dc",
+                              "--high", "-2", "--circuit", "V", "--t-end", "1.5e-9", "--light-pulse",
+                              "1e-10, 1e-11, 8e-10, 1e-11", "--no-plot", "--json", "-o", os.path.join(TMP, "ge_tr")],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        m = json.loads(r.stdout)["transient"]["metrics"]
+        ok = 2e-11 < m.get("tr_ph", 0) < 5e-10 and 0.8 < m.get("coll", 0) < 1.01
+    except Exception:
+        ok = False; m = {}
+    check("transient --light-pulse: a Ge photodiode's photocurrent rise and collected charge", ok,
+          f"rise {m.get('tr_ph')}, collected {m.get('coll')} " + r.stderr.strip()[-200:])
+    # band-to-band tunnelling: the check estimates it, and warns when it is off
+    zen = os.path.join(TMP, "zen.json"); zoff = os.path.join(TMP, "zen_off.json")
+    d, _ = SA.derive("RW: Si Zener 5.1V (1N4733A)"); SA.save_device(d, zen)
+    d, _ = SA.derive("RW: Si Zener 5.1V (1N4733A)", sets=["solver.btbt=false"]); SA.save_device(d, zoff)
+    lv = {f["code"]: f["level"] for f in SA.check_device(zen).findings}
+    lw = {f["code"]: f["level"] for f in SA.check_device(zoff).findings}
+    check("check: the Zener's tunnelling estimate; a warning with tunnelling off",
+          lv.get("junction.tunnelling") == "info" and lw.get("junction.no_btbt") == "warn", f"{lv} / {lw}")
+    # a netlist with stabilized cycles: a half-wave rectifier into 2 uF || 100 ohm, 100 kHz
+    net = os.path.join(TMP, "half_ss.cir")
+    with open(net, "w", encoding="utf-8") as f:
+        f.write("V1 in 0 sin(0 100 100k)\nR1 in a 10\nCL k 0 2u\nRL k 0 100\ndevice Anode=a Cathode=k\n")
+    r = subprocess.run(exe + ["transient", "PiN rectifier", "--netlist", net, "--stabilize", "--max-cycles", "8",
+                              "--no-plot", "--json", "-o", os.path.join(TMP, "net_ss")],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        m = json.loads(r.stdout)["transient"]["metrics"]; ok = bool(m.get("steady")) and m.get("cycles", 99) <= 8
+    except Exception:
+        ok = False; m = {}
+    check("transient --netlist --stabilize: the cycles compared, the run stops when they repeat", ok,
+          f"cycles {m.get('cycles')} " + r.stderr.strip()[-200:])
+
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli):
+                   t_waveform, t_transient, t_cli, t_029):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
