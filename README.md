@@ -1,4 +1,4 @@
-# SemiSim 3D — semiconductor device simulator (v0.2.9)
+# SemiSim 3D — semiconductor device simulator (v0.2.10)
 
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
@@ -11,7 +11,9 @@ comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes. New in 0.2.9: circuit netlists - the device as a multi-port in
+photodiodes. In 0.2.10: the MOSFET double-pulse template runs in minutes
+(snubbers, the real die's gate charge) and switching runs are judged as
+switching. New in 0.2.9: circuit netlists - the device as a multi-port in
 a SPICE-like circuit (R, L, C, sources, diodes, switches, controlled sources,
 a DC motor; up to four device nodes solved together with the device in the
 coupled Newton), with a double-pulse test, a PWM motor drive and MOSFET
@@ -43,7 +45,7 @@ lengths), comparison grids you build yourself (up to 6 × 6 devices side by
 side as field maps, curves and a table), results files, a light theme and
 adjustable plot colours. Since 0.2.5 it runs natively on Windows.
 
-> **v0.2.9 is an early public version and still a test version.** Its results
+> **v0.2.10 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
@@ -199,7 +201,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 344
+- The physics is checked against textbook theory (`validate.py`, 363
   checks), not yet against measurements of real devices.
 - Results can be wrong; self-heating is not modelled, band-to-band
   tunnelling is a local model, light is absorbed in one pass (no

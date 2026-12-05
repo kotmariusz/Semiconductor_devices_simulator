@@ -2889,11 +2889,13 @@ def assess(spec):
     R.facts.update(device=P.get("device"), temperature_K=T, models=models_text(models))
     if P.get("transient"):
         _assess_transient(R, P, d, t, models)
+        cs = (P["transient"].get("settings") or {}).get("circ") or {}
         R.add("info", "next.reality", "These are simulations checked against textbook theory, not measurements: the "
               "models' parameters are literature values (docs/SOURCES.md); the run is isothermal (no self-heating) "
-              "and the circuit is one source with a series R and L"
-              + (" and a load capacitor." if float(((P["transient"].get("settings") or {}).get("circ") or {}).get("C", 0.)
-                                                or 0.) > 0 else "."))
+              + ("and the netlist's other elements are ideal (linear R, L, C; compact diodes; no parasitics that the "
+                 "netlist does not list)." if cs.get("kind") == "net" else
+                 "and the circuit is one source with a series R and L"
+                 + (" and a load capacitor." if float(cs.get("C", 0.) or 0.) > 0 else ".")))
         return R
     VT = KQ * T
     chk = check_device(d)
@@ -4115,26 +4117,30 @@ def transient_text(P):
            f"  {st.get('steps', '?')} steps ({st.get('rejected', 0)} rejected), {tr['path']}, {P['seconds']:.1f} s"
            + ("" if m.get("done", True) else "  ⚠ stopped before the end"),
            "  " + M.tr_summary(m)]
-    if m.get("IF") is not None:
+    gate = M.tr_gate_driven(m)                   # a gate-driven switch: no diode recovery to report
+    if m.get("IF") is not None and not gate:
         out.append(f"  forward current before the turn-off {m['IF']:.4g} A" + (f", di/dt {m['didt'] / 1e6:.3g} A/µs"
                                                                                if m.get("didt") else ""))
-    if m.get("no_recovery"):
+    if m.get("no_recovery") and not gate:
         out.append("  no reverse recovery to time: the reverse current stays below 0.5 % of the forward peak")
-    if m.get("Erec") is not None:
+    if m.get("Erec") is not None and not gate:
         out.append(f"  recovery energy in the device E_rec = {m['Erec'] * 1e6:.4g} µJ")
     if m.get("Qg_curve"):                        # a gate-charge run (a current source into the gate)
         q = [f"Q_g {m['Qg'] * 1e9:.4g} nC at V_GS {m.get('VGSmax', 0):.3g} V"]
         if "Vpl" in m:
             q += [f"Miller plateau {m['Vpl']:.4g} V", f"Q_gs {m['Qgs'] * 1e9:.4g} nC", f"Q_gd {m['Qgd'] * 1e9:.4g} nC"]
         out.append("  gate charge: " + ", ".join(q))
-    sw = [(k, lab, u, f) for k, lab, u, f in (("Eon", "E_on", "µJ", 1e6), ("Eoff", "E_off", "µJ", 1e6),
-                                               ("tdon", "t_d(on)", "ns", 1e9), ("tr", "t_r", "ns", 1e9),
-                                               ("tdoff", "t_d(off)", "ns", 1e9), ("tf", "t_f", "ns", 1e9),
-                                               ("VDSpk", "V_DS peak", "V", 1.), ("IDpk", "I_D peak", "A", 1.),
-                                               ("dvdt", "dv/dt", "V/ns", 1e-9), ("didt", "di/dt", "A/ns", 1e-9))
-          if m.get(k) is not None]
-    if sw and not m.get("Qg_curve"):             # a gate-driven switch in the netlist
-        out.append("  switching: " + ", ".join(f"{lab} {m[k] * f:.4g} {u}" for k, lab, u, f in sw))
+    if gate and not m.get("Qg_curve"):           # a gate-driven switch in the netlist: turn-off, turn-on
+        for head, I_, V_, keys in (("turn-off", "Ioff", "Voff", (("Eoff", "E_off", "µJ", 1e6), ("tdoff", "t_d(off)", "ns", 1e9),
+                                                                  ("tf", "t_f", "ns", 1e9), ("VDSpk", "V_DS peak", "V", 1.),
+                                                                  ("dvdt", "dv/dt", "V/ns", 1e-9))),
+                                   ("turn-on", "Ion", "Von", (("Eon", "E_on", "µJ", 1e6), ("tdon", "t_d(on)", "ns", 1e9),
+                                                              ("tr", "t_r", "ns", 1e9), ("IDpk", "I_D peak", "A", 1.),
+                                                              ("didt", "di/dt", "A/ns", 1e-9)))):
+            q = [f"{lab} {m[k] * f:.4g} {u}" for k, lab, u, f in keys if m.get(k) is not None]
+            if q and any(m.get(k) is not None for k, _, _, _ in keys[:3]):      # (an event: not a 0.2.9 di/dt alone)
+                at = (f" of {m[I_]:.4g} A at {m[V_]:.4g} V" if m.get(I_) is not None and m.get(V_) is not None else "")
+                out.append(f"  {head}{at}: " + ", ".join(q))
     Es = {k[2:]: v for k, v in m.items() if k.startswith("E_")}
     if Es:                                       # a netlist: the energy of every element
         out.append("  energy absorbed over the run (negative: delivered): "
@@ -4306,6 +4312,90 @@ def _assess_load(R, m, s):
               "from those.")
 
 
+def _blocking_bv(d):
+    """The lowest avalanche breakdown estimate (V; 1-D ionisation integral, check_device) of the device's
+    junctions that are not shorted by a contact - for a MOSFET or an IGBT the body / drift junction that
+    blocks the drain or collector.  None when no junction has one."""
+    try:
+        js = check_device(d).facts.get("junctions") or []
+    except Exception:
+        return None
+    bvs = [float(r["BV"]) for r in js if r.get("BV") and not r.get("shorted")]
+    return min(bvs) if bvs else None
+
+
+def _assess_switching(R, d, t, models, m):
+    """assess(): a gate-driven switch in a netlist - a MOSFET or an IGBT turned off and on through its gate
+    resistor (double-pulse test, resistive load) or fed a gate current (gate charge).  Its current goes to
+    zero because the channel turns off: the diode's reverse-recovery checks (Q_rr against the stored charge,
+    t_a, softness, t_rr classes) do not apply.  Reports the switching numbers and judges the drain's voltage
+    peak against the device's breakdown."""
+    igbt = any(str(c.label).lower().startswith(("collector", "emitter")) for c in t["cons"])
+    VL, IL = ("V_CE", "I_C") if igbt else ("V_DS", "I_D")
+    if m.get("Qg_curve"):
+        q = [f"Q_g {m['Qg'] * 1e9:.4g} nC at V_GS {m.get('VGSmax', 0.):.3g} V"]
+        if "Vpl" in m:
+            q += [f"the Miller plateau at {m['Vpl']:.4g} V", f"Q_gs {m['Qgs'] * 1e9:.4g} nC", f"Q_gd {m['Qgd'] * 1e9:.4g} nC"]
+        R.add("info", "physics.gate_charge", "Gate charge (a current into the gate, JESD24-2 style): " + ", ".join(q) + ".")
+        return
+
+    def num(v, u, f):
+        return M.fmt_time(v) if u == "s" else "%.4g %s" % (v * f, u)
+
+    def part(keys):
+        return ", ".join(lab + " " + num(m[k], u, f) for k, lab, u, f in keys if m.get(k) is not None)
+    off = part((("tdoff", "t_d(off)", "s", 1.), ("tf", "t_f", "s", 1.), ("Eoff", "E_off", "µJ", 1e6),
+                ("dvdt", "dv/dt", "V/ns", 1e-9)))
+    on = part((("tdon", "t_d(on)", "s", 1.), ("tr", "t_r", "s", 1.), ("Eon", "E_on", "µJ", 1e6),
+               ("didt", "di/dt", "A/ns", 1e-9))) \
+        if any(m.get(k) is not None for k in ("tdon", "tr", "Eon")) else ""   # (a 0.2.9 run: di/dt of its turn-off)
+    txt = []
+    if off:
+        txt.append("Turn-off" + (f" of {m['Ioff']:.4g} A at {m['Voff']:.4g} V" if m.get("Ioff") is not None and
+                                 m.get("Voff") is not None else "") + f": {off}.")
+    if on:
+        pk = m.get("IDpk"); Ion = m.get("Ion")
+        txt.append("Turn-on" + (f" of {Ion:.4g} A" if Ion is not None else "") + f": {on}"
+                   + (f"; {IL} peaks at {pk:.4g} A" + (f", {pk - Ion:.3g} A above the load current - the freewheeling "
+                                                      "diode's reverse recovery (and the capacitances' discharge) flows "
+                                                      "through the switch as it turns on" if Ion and pk > 1.02 * Ion else "")
+                      if pk is not None else "") + ".")
+    if txt:
+        R.add("info", "physics.switching", " ".join(txt) + f"  The datasheet definitions: t_d(off) from 90 % of V_GS to "
+              f"90 % of {IL}, t_f from 90 % to 10 % of {IL}, E_off from 10 % of {VL} to 2 % of {IL}; t_d(on) from 10 % "
+              f"of V_GS to 10 % of {IL}, t_r from 10 % to 90 %, E_on from 10 % of {IL} to 2 % of {VL}.  The device's "
+              "current goes to zero because its channel turns off, not by a diode's reverse recovery: the recovery "
+              "checks (Q_rr, t_a, softness, t_rr) do not apply to it.")
+    Vpk, Voff = m.get("VDSpk"), m.get("Voff")
+    if Vpk is None:
+        return
+    aval = bool(models & M.M_II); bv = _blocking_bv(d)
+    R.facts.update(breakdown_estimate_V=bv, voltage_peak_V=Vpk)
+    head = f"{VL} peaks at {Vpk:.4g} V at the turn-off" + (
+        f", {Vpk - Voff:.3g} V above its off-state value {Voff:.4g} V (the stray inductance's L·di/dt while the "
+        "current moves over to the diode, and the diode's forward recovery)" if Voff is not None and Vpk > Voff else "")
+    fix = ("A slower turn-off (a larger R_G, or more gate-drain capacitance), less stray inductance in the loop, or "
+           "an RC snubber across the switch")
+    if bv is None:
+        R.add("info", "physics.overshoot", head + ".")
+    elif Vpk >= bv and not aval:
+        R.add("warn", "physics.overshoot_bv", head + f" - above the device's breakdown, about {bv:.3g} V (1-D "
+              "ionisation integral of its blocking junction).  Impact ionisation is off, so the simulated device "
+              "blocks any voltage; a real one would avalanche and clamp the drain near its breakdown, taking the "
+              "stray inductance's energy (an unclamped inductive switching event): the overshoot, E_off and the "
+              "ringing after the peak are not those of a real device.",
+              fix + "; or impact ionisation on (models: avalanche) to see the clamp.")
+    elif Vpk >= 0.85 * bv:
+        R.add("info" if aval else "warn", "physics.overshoot_bv", head + f" - {Vpk / bv * 100:.0f} % of the device's "
+              f"breakdown estimate, about {bv:.3g} V (1-D ionisation integral; a curved junction edge breaks down "
+              "earlier)" + (": impact ionisation is on - if the drain gets there, avalanche clamps it."
+                            if aval else ": impact ionisation is off, so an avalanche there would not show."),
+              None if aval else fix + ".")
+    else:
+        R.add("ok", "physics.overshoot", head + f" - below the device's breakdown estimate, about {bv:.3g} V "
+              f"({(1 - Vpk / bv) * 100:.0f} % margin).")
+
+
 def _assess_transient(R, P, d, t, models):
     """assess() for a transient run (semiagent.py transient)."""
     tr = P["transient"]; m = tr.get("metrics") or {}; st = tr.get("stats") or {}; s = tr.get("settings") or {}
@@ -4321,6 +4411,9 @@ def _assess_transient(R, P, d, t, models):
               "semiagent.py diagnose for the DC start.")
     _assess_steady(R, m, st, s)
     _assess_load(R, m, s)
+    if M.tr_gate_driven(m):                     # a MOSFET / IGBT switched through its gate: no diode recovery
+        _assess_switching(R, d, t, models, m)
+        return
     lt = tr.get("lifetime")
     if not lt:
         return

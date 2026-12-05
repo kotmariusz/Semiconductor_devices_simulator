@@ -173,7 +173,14 @@ recovery), Kingston's storage time for an abrupt switch-off, the softness, the h
 against the lifetime for a rectifier (with the remedies: a shorter lifetime, a Schottky
 diode), the t_rr classes of real diodes; stabilized cycles (stable or not, and what to change),
 the ripple against the capacitor's charge balance (I_load·T + Q_rr)/C, the load's share of
-the power, and a load voltage still drifting (the start-up: `--stabilize`). `derive` edits the transient settings with
+the power, and a load voltage still drifting (the start-up: `--stabilize`). A gate-driven MOSFET or
+IGBT in a netlist (switching times, a double pulse, a gate charge) has no diode-recovery numbers
+or checks - its current goes to zero because the channel turns off (since 0.2.10; `assess` skips
+them for 0.2.9 results too): `assess` reports the switching numbers (`physics.switching`) and
+judges the drain's voltage peak against the device's breakdown estimate (the 1-D ionisation
+integral of its blocking junction): `physics.overshoot` below it, `physics.overshoot_bv` close
+to or above it - a warning with impact ionisation off, when the simulated device blocks a
+voltage a real one would avalanche at. `derive` edits the transient settings with
 paths such as `transient.wave.f=1e6`, `transient.circ.R=5`; `grid DEVICE --vary
 "transient.wave.f=1e3,1e5,1e6" --vary2 "solver.tau0=1e-7,1e-6,1e-5"` makes the frequency ×
 lifetime grid of the Compare devices example.

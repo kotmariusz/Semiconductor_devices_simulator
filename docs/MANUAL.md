@@ -1,10 +1,10 @@
-# SemiSim 3D 0.2.9 — user manual
+# SemiSim 3D 0.2.10 — user manual
 
 The long form of the program's Help (F1). Short version: [README](../README.md);
 the physics and the numerics, illustrated: [PHYSICS](PHYSICS.md); every
 reference: [SOURCES](SOURCES.md).
 
-**Status.** 0.2.9 is an early public version and it is still being tested. The
+**Status.** 0.2.10 is an early public version and it is still being tested. The
 physics is checked against textbook theory (see Validation), not yet against
 measurements of real devices; the effects under Limitations are not modelled.
 Check important results independently. Free to use, copy, change and share
@@ -1104,11 +1104,19 @@ Source…/Emitter…) tell the program the roles, and the transient gains:
   style): V_GS against Q_G = ∫I_G dt, Q_gs, Q_gd, the Miller plateau V_pl
   (V_GS as V_DS passes half its swing) and Q_g.
 
+Such a run carries no diode-recovery numbers (I_RM, t_rr, Q_rr, softness,
+E_rec - since 0.2.10): the device's current goes to zero because its channel
+turns off, not by a reverse recovery. `semiagent.py assess` reports the
+switching numbers and judges the drain's voltage peak against the device's
+breakdown estimate - a warning when the peak passes it with impact
+ionisation off (the simulated device then blocks a voltage a real one would
+avalanche at).
+
 | Template | Result |
 |---|---|
 | `Circuit: switching times, Si power MOSFET` - the IRLZ44N datasheet's resistive-load test (28 V, 25 A, R_G 3.4 Ω, 0/5 V), ~4 min | t_d(on) 1.8 ns, t_r 0.75 ns, t_d(off) 2.2 ns, t_f 1.4 ns (datasheet 11 / 84 / 26 / 15 ns: the cell's gate-drain overlap is smaller than the real die's) |
 | `Circuit: gate charge, Si power MOSFET` - 1 mA into the gate, 20 A clamped at 28 V, ~2 min | plateau 3.1 V, Q_gs 2.2 nC, Q_gd 0.9 nC (datasheet: Q_gs 8.6 nC, Q_gd 25 nC max) |
-| `Circuit: double-pulse test, Si power MOSFET` - 20 A at 28 V, 5 nH stray, compact freewheeling diode | E_off, E_on with the diode's recovery; hard switching in 2-D is slow: tens of minutes |
+| `Circuit: double-pulse test, Si power MOSFET` - 20 A at 28 V, R_G 10 Ω, 5 nH stray, compact freewheeling diode; external C_GS 1 nF and C_GD 150 pF (gate charge the cell lacks), RC snubbers across the MOSFET and the diode; ~6 min | E_off 7.7 µJ, t_d(off) 14 ns, t_f 23 ns (the snubbers take up to 4 A while V_DS rises; the commutation itself ~7 ns), V_DS peak 42 V (breakdown ~62 V); E_on 7.5 µJ, t_d(on) 14 ns, t_r 10 ns, I_D peak 41 A (the diode's recovery) |
 
 Validation (section 30, a small NMOS so that it is fast): the gate charge
 below the threshold equals the DC states' charge difference (exact), the
@@ -1541,7 +1549,8 @@ In short:
 * **Not modelled:** self-heating, field plates, small-signal AC. Transients
   are isothermal; a circuit netlist holds one simulated device on at most
   four circuit nodes; a large 3-D mesh or a prism mesh runs on the
-  Gummel loop (minutes to hours); hard switching of a 2-D device takes tens of minutes. Capacitances
+  Gummel loop (minutes to hours); hard switching of a 2-D device takes minutes - hours if the circuit
+  rings undamped (give the stray inductance a snubber: the time steps follow every cycle). Capacitances
   are quasi-static (low frequency): no high-frequency MOS C-V (the gate charge of a switching event:
   a netlist with a current into the gate); with a channel on, the split of its charge between
   source and drain is approximate.

@@ -408,11 +408,68 @@ def t_029():
           and sb["Vh"] < 22., str(sb))
 
 
+def t_0210():
+    section("13. 0.2.10: a gate-driven switch in a netlist - its switching numbers, no diode-recovery checks; "
+            "the drain's voltage peak against the device's breakdown")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    recovery = ("physics.qrr_charge", "physics.storage", "physics.ta", "physics.triangle", "physics.softness",
+                "physics.kingston", "typical.trr", "physics.recovery")
+    # a small NMOS turned off and on through R_G (validate.py section 30's double pulse), from the command line
+    net = os.path.join(TMP, "dp_nmos.cir")
+    with open(net, "w", encoding="utf-8") as f:
+        f.write("Vdc dc 0 1\nLload dc sw 1 ic=1e-5\nDfw sw dc is=1e-12 n=1 cj=1e-17\n"
+                "Vg gd 0 pwl(0 1.5 0.2n 1.5 0.3n 0 3n 0 3.1n 1.5)\nRg gd g 2meg\n"
+                "device Gate=g Drain=sw Source=0 Bulk=0\n")
+    out = os.path.join(TMP, "dp_nmos")
+    r = subprocess.run(exe + ["transient", "NMOS", "--netlist", net, "--t-end", "6e-9", "--no-plot", "--json", "-o", out],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        m = json.loads(r.stdout)["transient"]["metrics"]
+        rk = [k for k in M.TR_RECOVERY_KEYS if k in m and k != "didt"]     # (di/dt: the turn-on's)
+        ok = m.get("Eoff", 0) > 0 and m.get("Eon", 0) > 0 and not rk
+    except Exception:
+        ok = False; m = {}; rk = []
+    check("transient --netlist, an NMOS double pulse: E_off and E_on, and none of a diode's recovery numbers", ok,
+          f"{rk} " + r.stderr.strip()[-200:])
+    lv = {}
+    if ok:
+        lv = {f["code"]: f["level"] for f in SA.assess(out).findings}
+    check("assess: the switching numbers, no diode-recovery check", lv.get("physics.switching") == "info"
+          and not [c for c in recovery if c in lv], str(lv))
+    # a run of 0.2.9 (its metrics still carry the recovery numbers): the 2-D MOSFET's drain overshooting to 103 V
+    d, _ = SA.load_device("Circuit: double-pulse test, Si power MOSFET")
+    m = dict(Eoff=1.46e-6, tdoff=8.512e-9, tf=2.33e-9, VDSpk=103.1, dvdt=6.231e9, Ioff=20.07, Voff=28.7,
+             IRM=-4.2, trr=3.1e-9, Qrr=6e-9, S=0.4, ta=2.2e-9, tb=0.9e-9, t0=3.3e-8, IF=20.07, didt=-1.47e10,
+             QsF=2e-9, Qs0=1e-9, Erec=-1e-7, done=False, npts=900, t_end=1.359e-7)
+    run = os.path.join(TMP, "dpt029"); os.makedirs(run, exist_ok=True)
+    P = dict(device=d.get("name"), kind="transient", seconds=9780., die_cells=1., out=run,
+             transient=dict(settings=M.tr_settings(d.get("transient")), text="circuit netlist", t_end=1.359e-7,
+                            metrics=m, stats=dict(steps=900, rejected=40), path="coupled Newton",
+                            lifetime=dict(tau_n=1e-6, tau_p=1e-6, region="n epi", material="Si", doping=8e15)))
+    SA.save_device(d, os.path.join(run, "device.json"))
+    with open(os.path.join(run, "params.json"), "w", encoding="utf-8") as f:
+        json.dump(P, f)
+    ra = SA.assess(run); lv = {f["code"]: f["level"] for f in ra.findings}
+    bv = ra.facts.get("breakdown_estimate_V")
+    check("assess of a 0.2.9 run: no recovery checks; the 103 V peak past the breakdown estimate (impact ionisation "
+          "off) is a warning", lv.get("physics.overshoot_bv") == "warn" and lv.get("physics.switching") == "info"
+          and not [c for c in recovery if c in lv] and bv is not None and 50. < bv < 80., f"BV ≈ {bv} V, {lv}")
+    txt = SA.transient_text(P)
+    check("transient text: turn-off on its own line, no recovery lines", "turn-off of 20.07 A at 28.7 V" in txt
+          and "recovery energy" not in txt and "forward current before" not in txt and "turn-on" not in txt, txt[-300:])
+    m.update(VDSpk=42.)
+    with open(os.path.join(run, "params.json"), "w", encoding="utf-8") as f:
+        json.dump(P, f)
+    lv = {f["code"]: f["level"] for f in SA.assess(run).findings}
+    check("... a 42 V peak is below it (ok)", lv.get("physics.overshoot") == "ok" and "physics.overshoot_bv" not in lv,
+          str(lv))
+
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029):
+                   t_waveform, t_transient, t_cli, t_029, t_0210):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

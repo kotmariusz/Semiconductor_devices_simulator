@@ -2341,12 +2341,24 @@ NL_DPT_MOS="""* Double-pulse test of the power MOSFET: clamped inductive switchi
 * the diode takes the current), the current freewheels, and it turns on
 * again into the diode (E_on with the diode's recovery).  The gate driver:
 * 0 / 5 V through R_G; L_s is the stray inductance of the loop.
+* Cgs and Cgd make up gate charge the simulated cell lacks (the real die
+* has more gate-drain overlap: C_iss 1700 pF, C_rss 150 pF at 25 V).
+* RC snubbers across the MOSFET and the diode damp the ringing of L_s with
+* the MOSFET's output capacitance (after the turn-off) and with the diode's
+* junction capacitance (after its recovery) - undamped, it lasts hundreds
+* of ns and the time steps follow every cycle.
 Vdc   dc 0   28
 Lload dc sw  10u ic=20
 Dfw   sw dc  is=1e-9 n=1.5 rs=5m cj=300p tt=10n   ; the freewheeling diode (compact)
+Rsd   sw sd  4.7                                  ; its RC snubber
+Csd   sd dc  680p
 Ls    sw d   5n
-Vg    gd 0   pwl(0 5 20n 5 30n 0 250n 0 260n 5)
+Rsn   d  sn  3.3                                  ; the MOSFET's RC snubber
+Csn   sn 0   1n
+Vg    gd 0   pwl(0 5 20n 5 30n 0 100n 0 110n 5)
 Rg    gd g   10
+Cgs   g  0   1n                                   ; gate charge the cell lacks
+Cgd   g  d   150p
 device Gate=g Drain=d Source=0
 """
 NL_QG_MOS="""* Gate charge (JESD24-2 style): a constant current into the gate, the
@@ -2388,17 +2400,25 @@ def T_nl_dpt_mos():
     """Circuit: double-pulse test of the Si power MOSFET (IRLZ44N-like cell, a 4.6 mm^2 die).
 
     28 V, 20 A, a 0/5 V gate driver through 10 Ohm, 5 nH of stray loop
-    inductance, a compact freewheeling diode.  The run starts with the
-    current in the MOSFET (the end of the first pulse): turn-off at 20 ns
-    (E_off, t_d(off), t_f, the V_DS overshoot L_s di/dt), the current
-    freewheels, turn-on at 250 ns (E_on, t_d(on), t_r, the current peak of
-    the diode's recovery).  The Transient tab shades the E_on/E_off windows.
-    SLOW: the device is 2-D and hard switching keeps the coupled Newton at
-    small steps - the run takes tens of minutes (40-60 min on 2 cores); the
-    gate-charge and resistive-switching templates take one to two."""
-    return _mos_switch_tpl(NL_DPT_MOS,400e-9,"Circuit: double-pulse test - the Si power MOSFET (IRLZ44N-like, 4.6 mm²) "
-                           "switching 20 A at 28 V through R_G = 10 Ω: E_on, E_off, switching times (slow: tens of "
-                           "minutes)")
+    inductance, a compact freewheeling diode.  External C_GS 1 nF and C_GD
+    150 pF make up gate charge the simulated cell lacks (it was sized for
+    R_DS(on), with less gate-drain overlap than the real die: C_iss 1700 pF,
+    C_rss 150 pF at 25 V), so it switches at a datasheet part's speed and
+    the overshoot L_s di/dt stays below the breakdown (~62 V).  RC snubbers
+    across the MOSFET (3.3 Ohm, 1 nF) and the diode (4.7 Ohm, 680 pF) damp
+    the ringing of L_s with the output capacitance and with the diode's
+    junction capacitance.  The run starts with the current in the MOSFET
+    (the end of the first pulse): turn-off at 20 ns (E_off ~7.7 uJ, t_d(off),
+    t_f, V_DS peak ~42 V), the current freewheels, turn-on at 100 ns (E_on
+    ~7.5 uJ, t_d(on), t_r, the current peak ~41 A of the diode's recovery).
+    The snubbers and C_GD take up to 4 A while V_DS rises, so I_D passes
+    90 % before the current moves over to the diode: t_f (90 -> 10 %)
+    ~23 ns, the commutation itself ~7 ns.  The Transient tab shades the
+    E_on/E_off windows.  About 6 minutes on 2 cores (without the snubbers
+    and C_GD: hours, the drain overshooting past the breakdown)."""
+    return _mos_switch_tpl(NL_DPT_MOS,200e-9,"Circuit: double-pulse test - the Si power MOSFET (IRLZ44N-like, 4.6 mm²) "
+                           "switching 20 A at 28 V through R_G = 10 Ω, RC snubbers: E_on, E_off, switching times "
+                           "(~6 min)")
 def T_nl_res_mos():
     """Circuit: switching times of the Si power MOSFET in the datasheet's
     resistive-load test (IRLZ44N-like cell, a 4.6 mm^2 die).
@@ -6363,10 +6383,13 @@ def run_transient_dev(cons,s,L,power=None,vapp=None,job=None,on_step=None,nsnap=
         for k in ("E","P","eta","Qf","Qr"): mt.pop(k,None)                    # (the device's, below)
         try:
             qg=nl_gate_charge(R,net,cons)                                    # (a current into the gate: its charge)
+            sw=None if qg else nl_switching(R,net,cons)                      # (a voltage through R_G: switching)
+            if qg or (sw and sw.get("events")):
+                # a gate-driven switch: its current falling to zero is the channel turning off, not a diode's
+                # reverse recovery - the recovery numbers of tr_metrics do not apply to it
+                for k in TR_RECOVERY_KEYS: mt.pop(k,None)
             if qg: mt.update(qg)
-            else:                                                            # (a voltage through R_G: switching)
-                sw=nl_switching(R,net,cons)
-                if sw: R["switching"]=sw.pop("events",[]); mt.update(sw)
+            elif sw: R["switching"]=sw.pop("events",[]); mt.update(sw)
         except Exception as ex:                                              # (numbers only: never the run)
             mt["sw_error"]=str(ex)
         if "P_device" in mt: mt["P"]=mt["P_device"]
@@ -6425,6 +6448,16 @@ def tr_light_pulse(t,I,Lv,absorbed=None,m=1.):
         Qa=QE*float(absorbed)*float(m)*float(trap(Lv,t))
         out.update(Qabs=Qa,coll=out["Qph"]/Qa if Qa>0 else float("nan"))
     return out
+
+# tr_metrics' numbers of a diode's reverse recovery (the last turn-off of the driven terminal's current)
+TR_RECOVERY_KEYS=("t0","IRM","ta","tb","trr","S","Qrr","recovered","didt","ton","IF","QsF","Qs0","no_recovery","Erec")
+
+def tr_gate_driven(mt):
+    """True for the metrics of a gate-driven switch in a netlist (switching
+    times and energies, or a gate-charge curve): its drain current going to
+    zero is not a diode's reverse recovery.  (Results files of 0.2.9 still
+    carry the recovery numbers for these runs.)"""
+    return bool(mt) and any(k in mt for k in ("Eon","Eoff","tdon","tdoff","Qg_curve"))
 
 def tr_metrics(R):
     """The numbers of a transient (die values: currents x m): peaks, the
@@ -8584,7 +8617,7 @@ import queue, json, copy, textwrap
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
-VERSION="0.2.9"
+VERSION="0.2.10"
 # the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
 SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
@@ -9100,7 +9133,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - ballistic transport, strain and remote-phonon scattering in high-k stacks: nanoscale on-currents are drift-diffusion estimates;
 - self-heating;
 - small-signal AC: f_T is the quasi-static charge-control estimate, and the capacitances are quasi-static (low-frequency) values - no high-frequency MOS C-V with frozen inversion charge (the gate charge of a switching event comes from a circuit netlist: a current into the gate); with a channel on, the split of its charge between source and drain is approximate;
-- transients: isothermal (no self-heating); a circuit netlist needs the coupled Newton (quasi-1-D and 2-D devices) and holds at most four device nodes; hard switching of a 2-D device takes tens of minutes; a large 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D or 2-D device takes seconds;
+- transients: isothermal (no self-heating); a circuit netlist needs the coupled Newton (quasi-1-D and 2-D devices) and holds at most four device nodes; hard switching of a 2-D device takes minutes, and hours if the circuit rings undamped (give the stray inductance a snubber); a large 3-D mesh runs on the Gummel loop - minutes where a quasi-1-D or 2-D device takes seconds;
 - SiC MOSFET channels: the surface model (Lombardi switch) is checked against measured field-effect mobilities of NO-annealed Si-face devices, not fitted to a process - roughness and the Coulomb parameters vary from oxide to oxide (the thesis's 25.5 nm set gives 3x the mobility); the Coulomb term needs the interface charge to be in the device (band-tail traps, oxide charge) and sees it at the nearest interface only; hole channels and other faces ((11-20) trench sidewalls conduct ~2x better) have no own parameters;
 - anisotropic mobility: only the low-field mobility of 4H-SiC (velocity saturation and impact ionisation stay isotropic, GaN is isotropic), with the c-axis along x, y or z (no 4° off-cut);
 - doping profiles are analytic (Gaussian or erfc through a rectangular mask window on a domain face, added to the regions): no process simulation - no segregation at oxides, no oxidation-enhanced or concentration-dependent diffusion, no channelling tails - and one face per profile;
@@ -9249,8 +9282,8 @@ A constant current into the gate (JESD24-2 style) with the drain on a clamped lo
 ## Templates
 - `Circuit: switching times, Si power MOSFET` - the IRLZ44N datasheet's resistive-load test (28 V, 25 A, R_G 3.4 Ω, 0/5 V); about 4 minutes.
 - `Circuit: gate charge, Si power MOSFET` - 1 mA into the gate, 20 A clamped at 28 V; about 2 minutes.
-- `Circuit: double-pulse test, Si power MOSFET` - clamped inductive switching of 20 A at 28 V with a compact freewheeling diode and 5 nH of stray inductance: E_off with the overshoot, E_on with the diode's recovery. Hard switching in a 2-D device is slow to simulate (the time steps follow the ringing and the coupled Newton converges only linearly where the mobility is lagged): expect tens of minutes.
-The cell of these templates was sized for the datasheet's R_DS(on); its gate-drain overlap is smaller than the real die's (Q_gd a few nC against the datasheet's 25 nC), so it switches faster than the datasheet's times. Validation section 30 checks the method on a small NMOS: the gate charge below the threshold against the DC states' charge difference (exact), the Miller plateau against the DC characteristics (I_D(V_GS, V_DS) = I_load), the gate port's current against R_G's, and the energy balance.
+- `Circuit: double-pulse test, Si power MOSFET` - clamped inductive switching of 20 A at 28 V with a compact freewheeling diode and 5 nH of stray inductance: E_off with the overshoot, E_on with the diode's recovery. External C_GS 1 nF and C_GD 150 pF make up gate charge the simulated cell lacks (the real die has more gate-drain overlap), so it switches at a datasheet part's speed and the overshoot stays below the breakdown; RC snubbers across the MOSFET and the diode damp the ringing of the stray inductance - undamped, the time steps follow every cycle for hundreds of nanoseconds. About 6 minutes on 2 cores: E_off ~7.7 µJ, E_on ~7.5 µJ (the diode's recovery: I_D peaks at ~41 A), V_DS peak ~42 V. The snubbers take up to 4 A while V_DS rises, so I_D passes 90 % before the current moves over to the diode: t_f ~23 ns, the commutation itself ~7 ns.
+The cell of these templates was sized for the datasheet's R_DS(on); its gate-drain overlap is smaller than the real die's (Q_gd a few nC against the datasheet's 25 nC), so it switches faster than the datasheet's times (the double-pulse template adds C_GS and C_GD outside it). A gate-driven run has no diode-recovery numbers (I_RM, t_rr, Q_rr: since 0.2.10) - its current goes to zero because the channel turns off. Validation section 30 checks the method on a small NMOS: the gate charge below the threshold against the DC states' charge difference (exact), the Miller plateau against the DC characteristics (I_D(V_GS, V_DS) = I_load), the gate port's current against R_G's, and the energy balance.
 """),
 ("Circuit netlist", """
 # Circuit netlist: the device in a circuit, several terminals
@@ -12118,7 +12151,7 @@ class App(tk.Tk):
                     y=np.asarray(R["branches"][k]); y=y[sel] if sel is not None else y
                     ax.plot(tt,y,color=TCOLS[(j+2)%len(TCOLS)],lw=1.1,ls="--" if j%2 else "-",label=f"I({k})")
                 ax.axhline(0,color=C["sub"],lw=0.6); ax.set_ylabel("I (A, die)")
-                if "IRM" in mt and not live: ax.axhline(mt["IRM"],color=TCOLS[3],lw=0.8,ls=":")
+                if "IRM" in mt and not live and not tr_gate_driven(mt): ax.axhline(mt["IRM"],color=TCOLS[3],lw=0.8,ls=":")
                 ax.legend(loc="best",fontsize=8,framealpha=0.5); ax.set_title("Currents",fontsize=10,color=C["text"])
             elif key=="wave":
                 if ck=="I":
@@ -12142,7 +12175,7 @@ class App(tk.Tk):
             elif key=="cur":
                 ax.plot(tt,I,color=TCOLS[1],lw=1.4); ax.axhline(0,color=C["sub"],lw=0.6)
                 ax.set_ylabel("I (A, die)" if m!=1. else "I (A, cell)")
-                if "IRM" in mt and not live:
+                if "IRM" in mt and not live and not tr_gate_driven(mt):
                     ax.axhline(mt["IRM"],color=TCOLS[3],lw=0.8,ls=":")
                     if "t0" in mt: ax.axvline(mt["t0"]/tf,color=TCOLS[3],lw=0.8,ls=":")
                     if "trr" in mt and "t0" in mt: ax.axvline((mt["t0"]+mt["trr"])/tf,color=TCOLS[3],lw=0.8,ls="--")
@@ -17284,7 +17317,7 @@ class App(tk.Tk):
                 if span>=f_*0.999: tu,tf=u,f_; break
         col=col or C["accent"]
         ax.plot(t/tf,I,color=col,lw=1.2,label=label); ax.axhline(0,color=C["sub"],lw=0.5)
-        if label is None and "IRM" in m: ax.axhline(m["IRM"],color=C["red"],ls=":",lw=0.9)
+        if label is None and "IRM" in m and not tr_gate_driven(m): ax.axhline(m["IRM"],color=C["red"],ls=":",lw=0.9)
         if label is None:
             if xlabel: ax.set_xlabel(("t / T (periods)"+(", stabilized" if tss is not None else "")) if tu=="periods"
                                      else f"t ({tu})",fontsize=7.5,labelpad=1)

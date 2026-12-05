@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run the slow 2-D template "Circuit: double-pulse test, Si power MOSFET"
-# (tens of minutes on two cores) and keep everything it makes in one folder,
+# Run the 2-D template "Circuit: double-pulse test, Si power MOSFET"
+# (about 6 minutes on two cores) and keep everything it makes in one folder,
 # ./dpt_mosfet_run/ - the switching numbers (t_d, t_r, t_f, E_on, E_off,
 # peaks), the waveforms (transient.csv, transient.png), the results file
 # (File -> Open results), the run's log and timing.

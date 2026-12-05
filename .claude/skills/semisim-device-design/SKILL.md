@@ -173,8 +173,9 @@ gains the energy of every element (`E_name`), the balance `Ebal` (~0), with a pe
 numbers (t_d(on), t_r, E_on, t_d(off), t_f, E_off) and, with a current source into the gate,
 the gate charge (Q_g, Q_gs, Q_gd, the plateau). Templates `Circuit: double-pulse test, PiN as
 the DUT`, `Circuit: PWM motor drive, PiN freewheeling`, `Circuit: switching times / gate
-charge / double-pulse test, Si power MOSFET` (the 2-D MOSFET double pulse takes tens of
-minutes). Limits: the coupled Newton must fit
+charge / double-pulse test, Si power MOSFET` (the 2-D MOSFET double pulse takes about six
+minutes: RC snubbers damp its ringing). A gate-driven switch gets no diode-recovery numbers;
+`assess` judges its V_DS peak against the breakdown (`physics.overshoot_bv`). Limits: the coupled Newton must fit
 (1-D, 2-D), at most four device nodes; `--stabilize` with a periodic source. Ideal switches with fast ramps and a
 loop inductance give large overshoots - give them ramps (the switch's di/dt) or a snubber.
 For the steady periodic response (after a capacitor has charged, stored charge has built up)

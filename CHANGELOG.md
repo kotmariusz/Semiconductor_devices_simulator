@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.2.10 (2026-12-05) - the MOSFET double-pulse template in minutes (snubbers, the real die's gate charge); switching runs judged as switching
+
+- `Circuit: double-pulse test, Si power MOSFET`, as run on a laptop: it
+  stopped at 136 of 400 ns after 163 minutes, its drain overshooting to
+  103 V - past the 55 V device's breakdown, with impact ionisation off -
+  and ringing at ~100 MHz all the way; the report judged the MOSFET's
+  turn-off as a diode's reverse recovery. Now:
+  - RC snubbers across the MOSFET (3.3 Ω, 1 nF) and the freewheeling diode
+    (4.7 Ω, 680 pF) damp the ringing of the 5 nH stray inductance with the
+    MOSFET's output capacitance (after the turn-off) and with the diode's
+    junction capacitance (after its recovery). Undamped, the time steps
+    follow every cycle for hundreds of nanoseconds;
+  - external C_GS 1 nF and C_GD 150 pF make up gate charge the simulated
+    cell lacks (sized for R_DS(on), it has less gate-drain overlap than the
+    real die: C_iss 1700 pF, C_rss 150 pF at 25 V). The turn-off's di/dt
+    falls from 14.7 to at most 2.6 A/ns and the V_DS peak from 103 V to
+    42 V, below the breakdown estimate of ~62 V;
+  - the second turn-on at 100 ns instead of 250, the run 200 ns instead
+    of 400: 401 steps, about 6 minutes on two cores. E_off 7.7 µJ,
+    t_d(off) 14 ns, t_f 23 ns (the snubbers take up to 4 A while V_DS
+    rises, so I_D passes 90 % before the commutation, which itself takes
+    ~7 ns); E_on 7.5 µJ, t_d(on) 14 ns, t_r 10 ns, I_D peak 41 A with the
+    diode's recovery.
+- Switching runs judged as switching: the current of a gate-driven MOSFET
+  or IGBT in a netlist goes to zero because its channel turns off, not by
+  a diode's reverse recovery. Such a run (switching times or a gate
+  charge) no longer carries the recovery numbers (I_RM, t_rr, Q_rr, t_a,
+  t_b, softness, the stored charge, E_rec); the Transient tab and the
+  comparison cells draw no I_RM line for it; `semiagent.py transient`
+  prints the turn-off and the turn-on on lines of their own, with the
+  current and the voltage switched. `assess` skips the recovery checks
+  (`physics.qrr_charge`, `storage`, `ta`, `triangle`, `softness`,
+  `kingston`, `typical.trr`) for it - results of 0.2.9 too - and reports
+  the switching numbers (`physics.switching`) and the drain's voltage peak
+  against the device's breakdown estimate (`physics.overshoot`; a warning,
+  `physics.overshoot_bv`, when the peak passes it with impact ionisation
+  off: the simulated device then blocks a voltage a real one would
+  avalanche at).
+- `assess` of a netlist run no longer calls the circuit "one source with a
+  series R and L".
+- `tests/test_agent.py` section 13: an NMOS double pulse from the command
+  line (no recovery numbers, the switching assessment) and a 0.2.9 run of
+  the MOSFET double pulse (no recovery checks, its 103 V peak flagged).
+
 ## 0.2.9 (2026-12-05) - circuit netlists (several terminals, a double-pulse test, a motor drive); the BJT design grid; switching and gate charge; band-to-band tunnelling; light; trap dynamics; current drive and snapback
 
 - Circuit netlists (Sweep page → Transient → Circuit `circuit netlist
