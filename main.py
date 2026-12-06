@@ -8118,6 +8118,168 @@ def cap_matrix(cons,groups,vapp=None,dV=None,ref=None,restore=True,job=None):
     neu=max((abs(float(np.sum(K[:,j])))/sc for j in others),default=0.) if sc>0 else 0.
     return dict(K=K,Q=Q0[:nt],meet=meet,recip=rec,neutral=neu,ok=ok,nsolve=ns,dV=dV)
 
+# ── small-signal AC (0.3; core api3_ac) ──
+api_ac      = _opt("api3_ac",I,I,IP,I,DP,DP,DP,default=0)              # np, port masks, nf, f (Hz), Y out (2 np np nf), its out
+api_acfield = _opt("api3_ac_field",I,I,I,I,DP,default=0)                # port, 0 psi/1 n/2 p, 0 re/1 im/2 abs/3 phase, out[N]
+api_acset   = _opt("api3_ac_set",D,I,D,default=0.)                     # 0: trap dynamics in AC on/off
+
+def ac_matrix(groups,freqs,job=None,chunk=4):
+    """Small-signal admittance matrices at the present steady state (the
+    last solve): Y[f, j, i] = dI_j/dV_i (complex, A/V per simulated cell) of
+    the terminals `groups` (con_groups: every contact in one) at the
+    frequencies freqs (Hz).  The core linearises the coupled drift-diffusion
+    equations about the state and solves (J + j w M) dx = -b dV for each
+    terminal (Laux 1985); the currents are conduction + displacement.
+    Returns dict(f, Y (nf x n x n complex), its (GMRES iterations per
+    frequency, -1 not converged), ok) or None when the device has no Newton
+    path (unstructured mesh, or too large for a direct solver)."""
+    f=np.asarray(freqs,float).ravel(); nt=len(groups)
+    if nt<1 or nt>4 or not len(f): return None
+    masks=[0]*nt
+    for t,(_,idx) in enumerate(groups):
+        for c in idx: masks[t]|=1<<int(c)
+    Y=np.full((len(f),nt,nt),np.nan+0j); its=np.full(len(f),-1.); ok=True
+    for a in range(0,len(f),chunk):
+        if job is not None and getattr(job,"stop",False): ok=False; break
+        fs=f[a:a+chunk]; out=(D*(2*nt*nt*len(fs)))(); inf=(D*len(fs))()
+        r=int(api_ac(nt,(I*nt)(*masks),len(fs),(D*len(fs))(*fs),out,inf))
+        if r==0: return None if a==0 else dict(f=f,Y=Y,its=its,ok=False)
+        o=np.frombuffer(out,dtype=np.float64,count=2*nt*nt*len(fs)).reshape(len(fs),nt,nt,2)
+        Y[a:a+len(fs)]=o[...,0]+1j*o[...,1]; its[a:a+len(fs)]=np.frombuffer(inf,dtype=np.float64,count=len(fs))
+        ok=ok and r==1
+        if job is not None: job.k=min(job.N,a+len(fs)); job.msg=f"AC {a+len(fs)}/{len(f)} frequencies"
+    return dict(f=f,Y=Y,its=its,ok=ok)
+
+AC_ONEPORT="(none: one-port)"
+
+def ac_freqs(f0,f1,ppd):
+    """Log-spaced frequencies from f0 to f1 (Hz), ppd points per decade (both ends in)."""
+    f0=float(f0); f1=float(f1); ppd=max(1,int(ppd))
+    if not (f0>0 and f1>0): raise ValueError("frequencies must be > 0")
+    if f1<f0: f0,f1=f1,f0
+    n=max(2,int(round(np.log10(f1/f0)*ppd))+1) if f1>f0 else 1
+    return np.logspace(np.log10(f0),np.log10(f1),n)
+
+def ac_ports(groups,inkey,outkey=None):
+    """The ports of an AC run: the input terminal, the output terminal (None
+    or the input: a one-port) and every other terminal tied together as the
+    common one (AC ground).  -> [(key, contacts)], the common last."""
+    gd=dict(groups)
+    if inkey not in gd: raise ValueError(f"no terminal {inkey!r}")
+    one = outkey is None or outkey==inkey
+    if not one and outkey not in gd: raise ValueError(f"no terminal {outkey!r}")
+    used={inkey} | (set() if one else {outkey})
+    rest=[c for k,idx in groups if k not in used for c in idx]
+    if not rest: raise ValueError("an AC run needs a common terminal besides the input"+("" if one else " and the output"))
+    ports=[(inkey,list(gd[inkey]))]+([] if one else [(outkey,list(gd[outkey]))])
+    return ports+[("common",rest)]
+
+def _cross_log(f,y,level=1.):
+    """First frequency where y falls through level (log-log interpolation), or None."""
+    f=np.asarray(f,float); y=np.asarray(y,float)
+    for k in range(1,len(f)):
+        if np.isfinite(y[k-1]) and np.isfinite(y[k]) and y[k-1]>=level>y[k] and y[k]>0:
+            a=np.log(y[k-1]/level)/np.log(y[k-1]/y[k])
+            return float(np.exp(np.log(f[k-1])+a*np.log(f[k]/f[k-1])))
+    return None
+
+def _extrap_20db(f,y,level=1.):
+    """Where a quantity falling at -20 dB/decade (y ~ 1/f) reaches level, from
+    the highest-frequency points that fall that way (slope within -0.8...-1.2
+    per decade); None if none do."""
+    f=np.asarray(f,float); y=np.asarray(y,float)
+    for k in range(len(f)-1,0,-1):
+        if not (y[k]>0 and y[k-1]>0): continue
+        sl=np.log(y[k]/y[k-1])/np.log(f[k]/f[k-1])
+        if -1.2<=sl<=-0.8: return float(f[k]*y[k]/level)
+    return None
+
+def ac_metrics(f,Y):
+    """Two-port numbers from the admittance matrices Y (nf x 2 x 2: input,
+    output; the common terminal grounded) or a one-port (nf x 1 x 1).
+    Two-port: |h21| = |Y21/Y11| (short-circuit current gain), Mason's
+    unilateral gain U = |Y21 - Y12|^2 / (4 (Re Y11 Re Y22 - Re Y12 Re Y21)),
+    f_T (|h21| = 1) and f_max (U = 1) - where the curve crosses 1 inside the
+    range, else extrapolated at -20 dB/decade from the highest frequencies
+    (flagged); the low-frequency g_m = Re Y21, g_out = Re Y22, and C_in,
+    C_out, C_rss from Im Y / w.  One-port: C(f) = Im Y/w, G(f) = Re Y, |Z|."""
+    f=np.asarray(f,float); Y=np.asarray(Y,complex); w=2*np.pi*f
+    out=dict(f=f)
+    if Y.shape[1]==1:
+        y=Y[:,0,0]
+        with np.errstate(divide="ignore",invalid="ignore"):
+            out.update(kind="one",C=y.imag/w,G=y.real,Z=np.abs(1./y),phase=np.degrees(np.angle(y)))
+        return out
+    Y11,Y12,Y21,Y22=Y[:,0,0],Y[:,0,1],Y[:,1,0],Y[:,1,1]
+    with np.errstate(divide="ignore",invalid="ignore"):
+        h21=np.abs(Y21/Y11)
+        den=4*(Y11.real*Y22.real-Y12.real*Y21.real)
+        U=np.where(den>0,np.abs(Y21-Y12)**2/den,np.nan)
+    fT=_cross_log(f,h21); fTx=False
+    if fT is None: fT=_extrap_20db(f,h21); fTx=fT is not None
+    su=np.sqrt(np.where(U>0,U,np.nan))
+    fmax=_cross_log(f,su); fmx=False
+    if fmax is None: fmax=_extrap_20db(f,su); fmx=fmax is not None
+    with np.errstate(divide="ignore",invalid="ignore"):
+        out.update(kind="two",h21=h21,U=U,fT=fT,fT_extrap=fTx,fmax=fmax,fmax_extrap=fmx,
+                   gm=float(Y21[0].real),gout=float(Y22[0].real),gin=float(Y11[0].real),
+                   Cin=Y11.imag/w,Cout=Y22.imag/w,Crss=-Y12.imag/w,
+                   Cin0=float(Y11[0].imag/w[0]),Cout0=float(Y22[0].imag/w[0]),Crss0=float(-Y12[0].imag/w[0]))
+    return out
+
+def run_ac(cons,inkey,outkey,freqs,job=None):
+    """Small-signal AC at the present steady state: the admittance matrix of
+    the ports of ac_ports (input, output, common), the two-port (or
+    one-port) numbers of ac_metrics.  -> dict(f, ports (keys), Y (nf x n x n,
+    every port), Y2 (the common grounded), m (ac_metrics), its, ok) or None
+    when the device has no Newton path."""
+    groups=con_groups(cons)
+    ports=ac_ports(groups,inkey,outkey)
+    r=ac_matrix(ports,freqs,job=job)
+    if r is None: return None
+    n=len(ports)-1
+    Y2=r["Y"][:,:n,:n]
+    return dict(f=r["f"],ports=[k for k,_ in ports],Y=r["Y"],Y2=Y2,m=ac_metrics(r["f"],Y2),its=r["its"],ok=r["ok"])
+
+def fmt_si(v,unit=""):
+    """A number with an SI prefix: 2.84e10 Hz -> '28.4 GHz' (3 significant digits)."""
+    try: v=float(v)
+    except Exception: return "—"
+    if not math.isfinite(v): return "—"
+    if v==0: return f"0 {unit}".strip()
+    e=int(math.floor(math.log10(abs(v))/3)); e=max(-6,min(4,e))
+    pre={-6:"a",-5:"f",-4:"p",-3:"n",-2:"µ",-1:"m",0:"",1:"k",2:"M",3:"G",4:"T"}[e]
+    return f"{v/10**(3*e):.3g} {pre}{unit}".strip()
+
+def safe_name(s):
+    """A file-name-safe version of a device name."""
+    return re.sub(r"[^A-Za-z0-9._-]+","_",str(s or "device")).strip("_") or "device"
+
+def ac_summary(R):
+    """One line of an AC run's numbers."""
+    m=R["m"]
+    if m["kind"]=="two":
+        def fx(v,x): return "—" if not v else fmt_si(v,"Hz")+(" (extrap.)" if x else "")
+        return (f"f_T {fx(m['fT'],m['fT_extrap'])}, f_max {fx(m['fmax'],m['fmax_extrap'])}, g_m {fmt_si(m['gm'],'S')}, "
+                f"C_in {fmt_si(m['Cin0'],'F')}, C_out {fmt_si(m['Cout0'],'F')} (per simulated cell, at {fmt_si(m['f'][0],'Hz')})")
+    return (f"C {fmt_si(m['C'][0],'F')} at {fmt_si(m['f'][0],'Hz')}, {fmt_si(m['C'][-1],'F')} at {fmt_si(m['f'][-1],'Hz')}; "
+            f"G {fmt_si(m['G'][0],'S')} (per simulated cell)")
+
+def ac_csv_text(R,cells=1.):
+    """CSV of an AC run: f, every Y_ij (re, im; A/V per simulated cell) and,
+    for a two-port, |h21|, U; cells: simulated cells per die (for die values)."""
+    P=R["ports"]; n=len(P); Y=R["Y"]; m=R["m"]
+    hdr=["f (Hz)"]+[f"{a} {P[j]}<-{P[i]} (A/V)" for j in range(n) for i in range(n) for a in ("Re Y","Im Y")]
+    if m["kind"]=="two": hdr+=["|h21|","U"]
+    lines=["# SemiSim 3D small-signal AC: Y[j,i] = dI_j/dV_i, total current into the device at port j for a "
+           f"unit voltage on port i, per simulated cell (x {cells:.6g} for the die); '{P[-1]}' is every other terminal",
+           ",".join(hdr)]
+    for k in range(len(R["f"])):
+        row=[f"{R['f'][k]:.6g}"]+[f"{v:.8g}" for j in range(n) for i in range(n) for v in (Y[k,j,i].real,Y[k,j,i].imag)]
+        if m["kind"]=="two": row+=[f"{m['h21'][k]:.6g}",f"{m['U'][k]:.6g}"]
+        lines.append(",".join(row))
+    return "\n".join(lines)+"\n"
+
 def cap_roles(groups,bcs,tkey):
     """Terminals of a C-V sweep of the terminal tkey.  With insulated gates
     and a swept terminal that is not a gate: the MOSFET set - gate (every gate
@@ -9503,7 +9665,7 @@ def _depth_axis(ax3):
 class App(tk.Tk):
     TEXT_SCALES=[0.8,0.9,1.0,1.15,1.3,1.5,1.75]
     _TABS=[("Structure","td"),("3D Slicer","ts"),("Bands","tb"),("Current","tc"),
-           ("I-V","ti"),("Transient","tt"),("Field & Mobility","tf"),("Results","tr")]
+           ("I-V","ti"),("Transient","tt"),("AC","ta"),("Field & Mobility","tf"),("Results","tr")]
 
     def __init__(self):
         super().__init__()
@@ -9584,7 +9746,10 @@ class App(tk.Tk):
         # outside the simulated cell (mOhm cm2: substrate, contacts; mOhm: package)
         self.pw_area=tk.DoubleVar(value=0.); self.pw_rsp=tk.DoubleVar(value=0.); self.pw_rpkg=tk.DoubleVar(value=0.)
         # time domain (Sweep page, Transient): source, circuit, duration, accuracy
-        self.run_mode=tk.StringVar(value="sweep")     # sweep | transient (what F6 runs)
+        self.run_mode=tk.StringVar(value="sweep")     # sweep | transient | ac (what F6 runs)
+        self.ac_in=tk.StringVar(value=""); self.ac_out=tk.StringVar(value="")   # small-signal AC: input, output terminal
+        self.ac_f0=tk.StringVar(value="1e3"); self.ac_f1=tk.StringVar(value="1e12"); self.ac_ppd=tk.StringVar(value="4")
+        self.acd=None                                  # the last AC run
         self.tr_tgt=tk.StringVar(); self.tr_kind=tk.StringVar(value=dict(TR_WAVES)["sine"])
         self.tr_v0=tk.DoubleVar(value=-10.); self.tr_v1=tk.DoubleVar(value=10.); self.tr_f=tk.DoubleVar(value=1e5)
         self.tr_duty=tk.DoubleVar(value=50.); self.tr_rise=tk.DoubleVar(value=0.); self.tr_fall=tk.DoubleVar(value=0.)
@@ -11239,11 +11404,12 @@ class App(tk.Tk):
     def _page_sweep(self,p):
         fr=self._sec(p,"Sweep")
         mf=tk.Frame(fr,bg=C["panel"]); mf.pack(fill=tk.X,padx=4,pady=(4,0))
-        for val,txt in (("sweep","I-V sweep (DC)"),("transient","Transient (time domain)")):
+        for val,txt in (("sweep","I-V sweep (DC)"),("transient","Transient (time domain)"),("ac","Small-signal AC")):
             ttk.Radiobutton(mf,text=txt,variable=self.run_mode,value=val,command=self._run_mode_changed).pack(side=tk.LEFT,padx=4)
-        Tip(mf,"What ↔ (F6) runs: a DC sweep of one terminal's voltage, or a time-domain run -\n"
+        Tip(mf,"What ↔ (F6) runs: a DC sweep of one terminal's voltage, a time-domain run -\n"
                "one terminal driven by a source waveform (sine, square, pulse, step …) through\n"
-               "a series R and L, the charge stored in the device followed in time.",self.F["small"])
+               "a series R and L, the charge stored in the device followed in time - or a\n"
+               "small-signal AC analysis at the contacts' voltages (Y-parameters, f_T, f_max, C(f)).",self.F["small"])
         self.sw_box=tk.Frame(fr,bg=C["panel"]); self.sw_box.pack(fill=tk.X)
         fm=tk.Frame(self.sw_box,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
         self._L(fm,"Swept terminal",0,0)
@@ -11290,6 +11456,7 @@ class App(tk.Tk):
                       "turns the sweep into a transfer curve. All other contacts stay at the voltages in the "
                       "Contacts page.")
         self.tr_box=tk.Frame(fr,bg=C["panel"]); self._tr_fields(self.tr_box)
+        self.ac_box=tk.Frame(fr,bg=C["panel"]); self._ac_fields(self.ac_box)
         self.sw_bf=bf=tk.Frame(fr,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
         self.b_swp2=self._btn(bf,"↔ Run sweep (F6)",self._sweep,bg="#7a3fc4",font=self.F["uib"])
         self.b_swp2.pack(side=tk.LEFT,padx=2)
@@ -11312,7 +11479,7 @@ class App(tk.Tk):
         for name,attr in self._TABS:
             f=tk.Frame(nb,bg=C["bg"]); nb.add(f,text=f" {name} "); setattr(self,attr,f)
         self._init_device_tab(); self._init_slicer_tab(); self._init_band_tab()
-        self._init_curr_tab(); self._init_fi_tab(); self._init_iv_tab(); self._init_tr_tab(); self._init_results_tab()
+        self._init_curr_tab(); self._init_fi_tab(); self._init_iv_tab(); self._init_tr_tab(); self._init_ac_tab(); self._init_results_tab()
 
     def _strip(self,parent):
         f=tk.Frame(parent,bg=C["panel"]); f.pack(fill=tk.X,padx=4,pady=(3,1)); return f
@@ -11347,7 +11514,9 @@ class App(tk.Tk):
              "tf":[("E","Electric field"),("mu","Mobility")],
              "ti":[("lin","Linear I-V"),("log","Semi-log I-V (all terminals)"),("bjt","BJT: gain and f_T vs I_C"),
                    ("cv","C-V: capacitances")],
-             "tt":[("wave","Voltages"),("cur","Current"),("prof","Carriers along the device"),("charge","Stored charge")]}
+             "tt":[("wave","Voltages"),("cur","Current"),("prof","Carriers along the device"),("charge","Stored charge")],
+             "ta":[("gain","Gains: |h21| and U (two-port) / |Z| (one-port)"),("cap","Capacitances C = Im Y / ω"),
+                   ("cond","Conductances G = Re Y")]}
     def _panels_menu(self,parent,tab,cmd,side=tk.RIGHT):
         """A 'Panels ▾' menu button: show / hide each panel of a plot tab
         (the panels left take the room of the hidden ones)."""
@@ -11821,14 +11990,16 @@ class App(tk.Tk):
     def _tr_cells(self):
         return tr_cells((self._fnum(self.Lx,1.),self._fnum(self.Ly,1.),self._fnum(self.Lz,1.)),self._power())
     def _run_mode_changed(self):
-        tr=self.run_mode.get()=="transient"
-        if tr:
-            self.sw_box.pack_forget(); self.tr_box.pack(fill=tk.X,before=self.sw_bf); self._tr_note()
-        else:
-            self.tr_box.pack_forget(); self.sw_box.pack(fill=tk.X,before=self.sw_bf)
-        txt="⏱ Transient" if tr else "↔ Sweep"
+        mode=self.run_mode.get(); tr=mode=="transient"; ac=mode=="ac"
+        for b in (self.sw_box,self.tr_box,getattr(self,"ac_box",None)):
+            if b is not None: b.pack_forget()
+        if tr: self.tr_box.pack(fill=tk.X,before=self.sw_bf); self._tr_note()
+        elif ac and getattr(self,"ac_box",None) is not None: self.ac_box.pack(fill=tk.X,before=self.sw_bf)
+        else: self.sw_box.pack(fill=tk.X,before=self.sw_bf)
+        txt="⏱ Transient" if tr else ("∿ AC" if ac else "↔ Sweep")
         try:
-            self.b_swp.configure(text=txt); self.b_swp2.configure(text=("⏱ Run transient (F6)" if tr else "↔ Run sweep (F6)"))
+            self.b_swp.configure(text=txt)
+            self.b_swp2.configure(text=("⏱ Run transient (F6)" if tr else "∿ Run AC (F6)" if ac else "↔ Run sweep (F6)"))
         except Exception: pass
     def _tr_settings(self,strict=True):
         """The Transient form as a settings dict (tr_settings); strict: raise ValueError on a bad field."""
@@ -11955,6 +12126,149 @@ class App(tk.Tk):
     def _device_json_safe(self):
         try: return self._device_json()
         except Exception: return None
+
+    # ─── SMALL-SIGNAL AC (Sweep page → Small-signal AC, AC tab) ───
+    def _ac_fields(self,fr):
+        fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
+        self._L(fm,"Input terminal",0,0); self.cb_acin=self._CB(fm,self.ac_in,[],0,1,w=26,columnspan=3)
+        self._L(fm,"Output terminal",1,0); self.cb_acout=self._CB(fm,self.ac_out,[AC_ONEPORT],1,1,w=26,columnspan=3)
+        self._L(fm,"f start (Hz)",2,0); self._E(fm,self.ac_f0,2,1,9)
+        self._L(fm,"f end (Hz)",2,2); self._E(fm,self.ac_f1,2,3,9)
+        self._L(fm,"Points / decade",3,0); self._E(fm,self.ac_ppd,3,1,9)
+        self._hint(fr,"At the contacts' voltages (the Contacts page) the device is solved, then every "
+                      "terminal gets a small sinusoidal voltage in turn and the linearised drift-diffusion "
+                      "equations (with the carriers' storage) give the admittance matrix Y(f) - conduction "
+                      "plus displacement current. The other terminals form the common one (AC ground). "
+                      "Two-port (input and output): the current gain |h21|, Mason's unilateral gain U, f_T, "
+                      "f_max, g_m and the capacitances C = Im Y/ω; one-port (output: none): C(f), G(f), |Z|. "
+                      "Needs the coupled Newton (rectangular mesh, quasi-1-D, 2-D or a device extruded along z).")
+    def _ac_run(self):
+        if self.busy: return
+        try: t,solver,models,T,graded=self._snapshot()
+        except ValueError as e: messagebox.showerror("Cannot run AC",str(e)); return
+        try: f=ac_freqs(float(self.ac_f0.get()),float(self.ac_f1.get()),int(float(self.ac_ppd.get())))
+        except Exception:
+            messagebox.showerror("Cannot run AC","f start and f end must be > 0 Hz and points per decade ≥ 1."); return
+        if len(f)>400: messagebox.showerror("Cannot run AC","More than 400 frequencies: fewer points per decade."); return
+        if t.get("mesh")=="tri":
+            messagebox.showerror("Cannot run AC","Small-signal AC needs the rectangular mesh (the coupled Newton's).")
+            return
+        cons=t["cons"]; inkey=self._gmap.get(self.ac_in.get()); ok_=self._gmap.get(self.ac_out.get())
+        outkey=None if ok_ in (None,AC_ONEPORT) or ok_==inkey else ok_
+        try: ports=ac_ports(con_groups(cons),inkey,outkey)
+        except ValueError as e: messagebox.showerror("Cannot run AC",str(e)); return
+        sig=device_signature(t,solver,models,T,graded); vapp=[c.V for c in cons]
+        job=Job("ac",len(f)); job.nthreads=self._nthreads(); reuse=bool(self.reuse_sol.get())
+        what=f"{inkey}"+(f" → {outkey}" if outkey else " (one-port)")
+        self.sv.set(f"Small-signal AC {what}: {f[0]:.3g} … {f[-1]:.3g} Hz, {len(f)} frequencies…")
+        self._log(f"AC {self.tname}: {what}, {f[0]:.3g} … {f[-1]:.3g} Hz ({len(f)} frequencies)")
+        def work(job):
+            fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
+            ok,_=run_point(cons,[],job,vapp)
+            self._c_ok=True
+            R=run_ac(cons,inkey,outkey,f,job=job) if ok and not job.stop else None
+            s_=pull()
+            if s_ is not None:
+                s_["dev"]=dict(regs=t["regs"],cons=cons,sheets=t.get("sheets",[]),L=(t["Lx"],t["Ly"],t["Lz"]),
+                               defects=t.get("defects") or [])
+                s_["models"]=models
+            return dict(R=R,s=s_,dcok=ok,fresh=fresh,dt=time.time()-job.t0,stopped=job.stop,cons=cons,vapp=vapp,
+                        inkey=inkey,outkey=outkey)
+        self._start(job,work,self._ac_done)
+    def _ac_done(self,r):
+        R=r["R"]
+        if r["s"] is not None:
+            self.sol=r["s"]; self._c_sol=r["s"]
+            self._sol_ctx=dict(vapp=r["vapp"],flt=[],Vx=None,note="AC bias point")
+            self._fill_results(r["s"],r["cons"],r["vapp"],[],None,note="AC bias point")
+            self._new_solution_views()
+        if R is None:
+            why=("stopped" if r["stopped"] else "the DC point did not converge" if not r["dcok"]
+                 else "no coupled Newton for this device (unstructured mesh, or too large for a direct solver)")
+            self.sv.set(f"Small-signal AC: no result - {why}"); self._log(f"AC: no result - {why}")
+            self.acd=None; self._plot_ac(); return
+        self.acd=dict(R=R,inkey=r["inkey"],outkey=r["outkey"],vapp=r["vapp"],labels=[c.label for c in r["cons"]],
+                      tname=self.tname,dt=r["dt"])
+        self.cv2.set(f"AC {len(R['f'])} frequencies · {r['dt']:.1f} s")
+        self.sv.set(f"Small-signal AC done: {len(R['f'])} frequencies in {r['dt']:.1f} s · "+ac_summary(R)
+                    +("" if R["ok"] else " (some frequencies did not converge)"))
+        self._log("AC: "+ac_summary(R)+f" ({r['dt']:.1f} s)")
+        self._plot_ac(); self.nb.select(self.ta)
+    def _init_ac_tab(self):
+        cf=self._strip(self.ta)
+        self.ac_lbl=tk.Label(cf,text="Sweep page → Small-signal AC, then ∿ Run AC (F6)",bg=C["panel"],fg=C["yellow"],
+                             font=self.F["mono"],anchor="w")
+        self.ac_lbl.pack(side=tk.LEFT,padx=4,fill=tk.X,expand=True)
+        b=self._btn(cf,"Save CSV…",self._ac_csv,bg=C["border"]); b.pack(side=tk.LEFT,padx=4)
+        Tip(b,"Write the admittance matrix Y(f) of every port (real and imaginary parts, A/V per\n"
+              "simulated cell and per die) and the two-port numbers to a CSV file.",self.F["small"])
+        self._panels_menu(cf,"ta",self._plot_ac)
+        self.fac,self.cvac=self._mfig(self.ta,fs=(13,6))
+        self._plot_ac()
+    def _ac_csv(self):
+        d=self.acd
+        if not d: messagebox.showinfo("AC","Run a small-signal AC analysis first (Sweep page → Small-signal AC)."); return
+        p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")],
+                                       initialfile=f"{safe_name(d['tname'])}_ac.csv")
+        if not p: return
+        try:
+            with open(p,"w",encoding="utf-8",newline="") as fh: fh.write(ac_csv_text(d["R"],self._cells()))
+            self._log(f"AC: saved {p}")
+        except Exception as e: messagebox.showerror("AC",f"Could not write {p}: {e}")
+    def _cells(self):
+        try: return self._tr_cells()
+        except Exception: return 1.
+    def _plot_ac(self):
+        fig,cv=self.fac,self.cvac; d=self.acd
+        if not d:
+            self._placeholder(fig,cv,"No AC run yet - Sweep page → Small-signal AC, then ∿ Run AC (F6)"); return
+        vis=self._vis("ta")
+        if not vis: self._no_panels(fig,cv); return
+        R=d["R"]; m=R["m"]; f=R["f"]; fig.clear()
+        try: self.ac_lbl.configure(text=f"{d['tname']}: "+ac_summary(R))
+        except Exception: pass
+        axs=fig.subplots(1,len(vis),squeeze=False)[0]
+        for ax,key in zip(axs,vis):
+            ax.grid(True,which="both",lw=0.3,ls="--"); ax.tick_params(labelsize=7)
+            ax.set_xlabel("f (Hz)",fontsize=8)
+            if key=="gain":
+                if m["kind"]=="two":
+                    ax.loglog(f,m["h21"],color=C["accent"],lw=1.6,label="|h21| (current gain)")
+                    ax.loglog(f,np.sqrt(np.where(m["U"]>0,m["U"],np.nan)),color=C["green"],lw=1.6,label="√U (unilateral)")
+                    ax.axhline(1.,color=C["sub"],lw=0.8)
+                    for v,lab,col,x in ((m["fT"],"f_T",C["accent"],m["fT_extrap"]),(m["fmax"],"f_max",C["green"],m["fmax_extrap"])):
+                        if v:
+                            ax.axvline(v,color=col,ls=":" if x else "--",lw=1)
+                            ax.text(v,0.97,f" {lab} {fmt_si(v,'Hz')}"+(" (extrap.)" if x else ""),color=col,fontsize=7,va="top",
+                                    rotation=90,transform=ax.get_xaxis_transform())
+                    ax.set_ylabel("gain (magnitude)",fontsize=8)
+                    ax.set_title(f"{d['inkey']} → {d['outkey']}, {R['ports'][-1]} common",fontsize=8.5)
+                else:
+                    ax.loglog(f,m["Z"],color=C["accent"],lw=1.6,label="|Z| (Ω per cell)")
+                    ax2=ax.twinx(); ax2.semilogx(f,m["phase"],color=C["yellow"],lw=1.2,ls="--",label="phase of Y (°)")
+                    ax2.set_ylabel("phase of Y (°)",fontsize=8); ax2.tick_params(labelsize=7)
+                    ax.set_ylabel("|Z| (Ω per simulated cell)",fontsize=8)
+                    ax.set_title(f"{d['inkey']} against the rest (one-port)",fontsize=8.5)
+                ax.legend(fontsize=7,loc="lower left")
+            elif key=="cap":
+                if m["kind"]=="two":
+                    for y,lab,col in ((m["Cin"],"C_in = Im Y11/ω",C["accent"]),(m["Cout"],"C_out = Im Y22/ω",C["green"]),
+                                      (m["Crss"],"C_rss = -Im Y12/ω",C["yellow"])):
+                        ax.semilogx(f,y*1e15,color=col,lw=1.5,label=lab)
+                else:
+                    ax.semilogx(f,m["C"]*1e15,color=C["accent"],lw=1.5,label="C = Im Y/ω")
+                ax.set_ylabel("C (fF per simulated cell)",fontsize=8); ax.legend(fontsize=7)
+            elif key=="cond":
+                Y=R["Y2"]
+                if m["kind"]=="two":
+                    for (i,j),col in (((0,0),C["accent"]),((1,1),C["green"]),((1,0),C["yellow"]),((0,1),C["red"])):
+                        y=Y[:,i,j].real; lab=f"Re Y{i+1}{j+1}"+(" (g_m)" if (i,j)==(1,0) else "")
+                        ax.semilogx(f,np.abs(y),color=col,lw=1.4,label=lab,ls="-" if np.all(y>=0) else "--")
+                    ax.set_yscale("log")
+                else:
+                    ax.loglog(f,np.abs(m["G"]),color=C["accent"],lw=1.5,label="G = Re Y")
+                ax.set_ylabel("|G| (S per simulated cell; dashed: negative)",fontsize=8); ax.legend(fontsize=7)
+        fig.tight_layout(); cv.draw_idle()
 
     def _init_tr_tab(self):
         cf=self._strip(self.tt)
@@ -12331,6 +12645,9 @@ class App(tk.Tk):
         tgt=t.get("ivnet")
         if not tgt:
             ivc=t.get("ivc",0); tgt=next((k for k,idx in groups if ivc in idx),groups[0][0] if groups else "")
+        a=t.get("ac") or {}
+        self._ac_keys=(a.get("inp"),a.get("out")); self.ac_in.set(""); self.ac_out.set("")
+        for v,k,dflt in ((self.ac_f0,"f0","1e3"),(self.ac_f1,"f1","1e12"),(self.ac_ppd,"ppd","4")): v.set(str(a.get(k,dflt)))
         self._refresh_groups(tgt=tgt,flt=t.get("ivfloat") or "(none)",out=t.get("ivout") or "auto")
         self._tr_apply(dict(t.get("tran") or {},tgt=(t.get("tran") or {}).get("tgt") or tgt))
         self.run_mode.set(t.get("run","sweep")); self._run_mode_changed()
@@ -12386,6 +12703,15 @@ class App(tk.Tk):
         self.iv_tgt.set(rev.get(cur_t,disp[0] if disp else ""))
         self.iv_flt.set(rev.get(cur_f,"(none)"))
         self.iv_out.set(rev.get(cur_o,"auto"))
+        if hasattr(self,"cb_acin"):
+            ci=self._gmap.get(self.ac_in.get()) or getattr(self,"_ac_keys",(None,None))[0]
+            co=self._gmap.get(self.ac_out.get(),self.ac_out.get()) or getattr(self,"_ac_keys",(None,None))[1]
+            self.cb_acin.configure(values=disp); self.cb_acout.configure(values=[AC_ONEPORT]+disp)
+            if ci not in rev: ci=next((k for k,idx in groups if any(self.cons[c].bc==2 for c in idx)),groups[0][0] if groups else None)
+            self.ac_in.set(rev.get(ci,disp[0] if disp else ""))
+            if co not in rev and co!=AC_ONEPORT:
+                co=next((k for k,_ in groups if k!=ci and k.lower().startswith(("drain","collector","anode"))),None) or AC_ONEPORT
+            self.ac_out.set(rev.get(co,AC_ONEPORT))
 
     # ─── MESH ──────────────────────────────────────────────────
     def _device_dict(self,deep=True):
@@ -13103,6 +13429,7 @@ class App(tk.Tk):
     def _sweep(self):
         if self.busy: return
         if self.run_mode.get()=="transient": return self._transient()
+        if self.run_mode.get()=="ac": return self._ac_run()
         try: t,solver,models,T,graded=self._snapshot()
         except ValueError as e: messagebox.showerror("Cannot sweep",str(e)); return
         try:
@@ -15907,6 +16234,8 @@ class App(tk.Tk):
                                   "R":self._fnum(self.iv_R)} if self.iv_drive.get()!="voltage" else {})),
                    power=dict(area=self._fnum(self.pw_area),rsp=self._fnum(self.pw_rsp),rpkg=self._fnum(self.pw_rpkg)),
                    run=self.run_mode.get(),transient=self._tr_settings(strict=False),light=self._light(),
+                   ac=dict(inp=self._gmap.get(self.ac_in.get()),out=self._gmap.get(self.ac_out.get(),AC_ONEPORT),
+                           f0=self.ac_f0.get(),f1=self.ac_f1.get(),ppd=self.ac_ppd.get()),
                    solver=dict(T=self.T.get(),max_p=self.max_p.get(),max_c=self.max_c.get(),max_g=self.max_g.get(),
                                tol_p=self.tol_p.get(),tol_c=self.tol_c.get(),method=self.dc_method.get(),bgn=self.m_bgn.get(),
                                tau=self.m_tau.get(),vsat=self.m_vsat.get(),qc=self.m_qc.get(),
@@ -17457,10 +17786,13 @@ class App(tk.Tk):
         self.tau0.set(str(so.get("tau0","") or ""))
         self.caxis.set(caxis_of(so))
         self.dc_method.set(dc_method((0,)*7+(so.get("method","auto"),)))
+        a=d.get("ac") or {}
+        self._ac_keys=(a.get("inp"),a.get("out")); self.ac_in.set(""); self.ac_out.set("")
+        for v,k,dflt in ((self.ac_f0,"f0","1e3"),(self.ac_f1,"f1","1e12"),(self.ac_ppd,"ppd","4")): v.set(str(a.get(k,dflt)))
         self._refresh_groups(tgt=sw.get("tgt"),flt=sw.get("flt") or "(none)",out=sw.get("out") or "auto")
         trs=d.get("transient") or {}
         self._tr_apply(dict(trs,tgt=trs.get("tgt") or sw.get("tgt")))
-        self.run_mode.set(d.get("run","sweep") if d.get("run") in ("sweep","transient") else "sweep"); self._run_mode_changed()
+        self.run_mode.set(d.get("run","sweep") if d.get("run") in ("sweep","transient","ac") else "sweep"); self._run_mode_changed()
         self.trd=None; self._plot_tr()
         self._rfr(redraw=False); self._rfi(redraw=False); self._rfc(redraw=False); self._rfd(redraw=False); self._show_sheets()
         self._def_centre(); self._def_sc_whole()

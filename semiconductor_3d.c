@@ -6051,7 +6051,10 @@ static void tr_push(Dev *d, double t){
    Schur complement on the face layers goes to the parent.  A pivot that is
    too small (a near-singular own block) is replaced by +-SP_TINY and the
    solve refines the solution against the true matrix.  The matrix is the
-   scaled one of the banded path: rows / rs, columns * cs. */
+   scaled one of the banded path: rows / rs, columns * cs.  The block size
+   is 3 (psi, n, p) or, for a small-signal AC system in its real form, 6:
+   the same unknowns' real and imaginary parts (S->bs; 7 B^2 entries per
+   node). */
 static int SP_LEAF = 16;     /* nodes in a box that is not cut further (env SEMISIM_SP_LEAF) */
 #define SP_NB 48             /* panel width of the dense LU */
 #define SP_CB 512            /* column chunk of the trailing update (cache) */
@@ -6069,6 +6072,8 @@ typedef struct {
     int nf, cap, *post, *chl; SpF *f;
     int *slot;                          /* scratch: grid node -> slot in the front being built (-1) */
     size_t N; int nx, ny, nz, ok, ntiny;
+    double tiny;                        /* the pivot perturbation threshold (0: SP_TINY) */
+    int bs;                             /* unknowns per node: 3 (psi, n, p), 6 (the same, real and imaginary: AC) */
     double flops, words;                /* predicted factorisation flops and stored doubles */
     double *rhs2, *res;                 /* refinement scratch (3N) */
 } Sp;
@@ -6154,14 +6159,14 @@ static int sp_nd(Sp *S, const int *lo, const int *hi, int parent, int *npost){
 }
 /* Ordering and symbolic data of an nx x ny x nz grid (kept while it stays):
    1 = done; S->flops, S->words: the predicted cost of one factorisation */
-static int sp_analyse(Sp *S, int nx, int ny, int nz){
+static int sp_analyse_b(Sp *S, int nx, int ny, int nz, int bs){
     size_t N=(size_t)nx*(size_t)ny*(size_t)nz;
-    if(S->ok && S->N==N && S->nx==nx && S->ny==ny && S->nz==nz) return 1;
+    if(S->ok && S->N==N && S->nx==nx && S->ny==ny && S->nz==nz && S->bs==bs) return 1;
     sp_free(S);
-    S->N=N; S->nx=nx; S->ny=ny; S->nz=nz;
+    S->N=N; S->nx=nx; S->ny=ny; S->nz=nz; S->bs=bs;
     size_t maxf=4*N/(size_t)(SP_LEAF>4?SP_LEAF:4)+64;   /* fronts: at most about 4 N / SP_LEAF */
     S->post=(int*)malloc(maxf*sizeof(int)); S->slot=(int*)malloc(N*sizeof(int));
-    S->rhs2=(double*)malloc(3*N*sizeof(double)); S->res=(double*)malloc(3*N*sizeof(double));
+    S->rhs2=(double*)malloc((size_t)bs*N*sizeof(double)); S->res=(double*)malloc((size_t)bs*N*sizeof(double));
     if(!S->post || !S->slot || !S->rhs2 || !S->res){ sp_free(S); return 0; }
     for(size_t k=0;k<N;k++) S->slot[k]=-1;
     int lo[3]={0,0,0}, hi[3]={nx,ny,nz}, np=0;
@@ -6173,7 +6178,7 @@ static int sp_analyse(Sp *S, int nx, int ny, int nz){
     double fl=0., wd=0.;
     for(int t=0;t<S->nf;t++){
         SpF *F=&S->f[t];
-        double m=3.*F->nown, f=3.*(F->nown+F->nbnd), b=3.*F->nbnd;
+        double m=(double)bs*F->nown, f=(double)bs*(F->nown+F->nbnd), b=(double)bs*F->nbnd;
         fl+=2.*m*(f*f-m*f+m*m/3.); wd+=m*f+b*m;
         if(F->parent<0) continue;
         SpF *P=&S->f[F->parent];
@@ -6189,6 +6194,7 @@ static int sp_analyse(Sp *S, int nx, int ny, int nz){
     S->flops=fl; S->words=wd; S->ok=1;
     return 1;
 }
+static int sp_analyse(Sp *S, int nx, int ny, int nz){ return sp_analyse_b(S,nx,ny,nz,3); }
 /* C[r][c] -= sum_k A[r][k] B[k][c] for the trailing part of a front
    (row-major, leading dimension f): rows r0..f-1, columns c0..f-1, k over
    the panel kk..kk+kb-1 */
@@ -6211,7 +6217,7 @@ static void sp_gemm(double *F, int f, int r0, int c0, int kk, int kb){
 }
 /* LU of the first m columns of the f x f front F with partial pivoting among
    rows 0..m-1; the trailing (f-m) x (f-m) block becomes the Schur complement */
-static void sp_lu_front(double *F, int f, int m, int *piv, int *ntiny){
+static void sp_lu_front(double *F, int f, int m, int *piv, int *ntiny, double tiny){
     for(int j0=0;j0<m;j0+=SP_NB){
         int jb=m-j0<SP_NB?m-j0:SP_NB, je=j0+jb;
         for(int j=j0;j<je;j++){
@@ -6224,8 +6230,8 @@ static void sp_lu_front(double *F, int f, int m, int *piv, int *ntiny){
                 for(int c=0;c<f;c++){ double t=a[c]; a[c]=b[c]; b[c]=t; }
             }
             double pv=F[(size_t)j*f+j];
-            if(!(fabs(pv)>SP_TINY*fmax(cm,1.))){        /* near-singular own block: perturb, refine later */
-                pv = pv<0. ? -SP_TINY*fmax(cm,1.) : SP_TINY*fmax(cm,1.);
+            if(!(fabs(pv)>tiny*fmax(cm,1.))){           /* near-singular own block: perturb, refine later */
+                pv = pv<0. ? -tiny*fmax(cm,1.) : tiny*fmax(cm,1.);
                 F[(size_t)j*f+j]=pv; (*ntiny)++;
             }
             double ip=1./pv;
@@ -6254,10 +6260,10 @@ static void sp_lu_front(double *F, int f, int m, int *piv, int *ntiny){
 static int sp_factor(Sp *S, const double *J, const double *cs, const double *rs){
     if(!S->ok) return 0;
     sp_free_factors(S); S->ntiny=0;
-    int *slot=S->slot;
+    int *slot=S->slot; const int B=S->bs; const size_t BB=(size_t)B*B, BW=7*BB;
     for(int q=0;q<S->nf;q++){
         int t=S->post[q]; SpF *T=&S->f[t];
-        int no=T->nown, nb=T->nbnd, f=3*(no+nb), m=3*no, b=3*nb;
+        int no=T->nown, nb=T->nbnd, f=B*(no+nb), m=B*no, b=B*nb;
         double *F=(double*)calloc((size_t)f*(size_t)f,sizeof(double));
         T->piv=(int*)malloc((size_t)(m?m:1)*sizeof(int));
         if(!F || !T->piv){ free(F); return 0; }
@@ -6270,9 +6276,9 @@ static int sp_factor(Sp *S, const double *J, const double *cs, const double *rs)
                 size_t kb=k;
                 if(st && !sp_nbr(S,k,st-1,&kb)) continue;
                 int sb=slot[kb]; if(sb<0) continue;            /* a node of a child box: assembled there */
-                for(int r=0;r<3;r++){
-                    double *Fr=F+(size_t)(3*s+r)*f+3*sb; double ir=1./rs[3*k+r];
-                    for(int c=0;c<3;c++) Fr[c]+=J[63*k+9*st+3*r+c]*cs[3*kb+c]*ir;
+                for(int r=0;r<B;r++){
+                    double *Fr=F+(size_t)(B*s+r)*f+B*sb; double ir=1./rs[B*k+r];
+                    for(int c=0;c<B;c++) Fr[c]+=J[BW*k+BB*st+B*r+c]*cs[B*kb+c]*ir;
                 }
             }
         }
@@ -6283,9 +6289,9 @@ static int sp_factor(Sp *S, const double *J, const double *cs, const double *rs)
                 size_t kb;
                 if(!sp_nbr(S,k,dir,&kb)) continue;
                 int sb=slot[kb]; if(sb<0 || sb>=no) continue;
-                for(int r=0;r<3;r++){
-                    double *Fr=F+(size_t)(3*(no+s)+r)*f+3*sb; double ir=1./rs[3*k+r];
-                    for(int c=0;c<3;c++) Fr[c]+=J[63*k+9*(1+dir)+3*r+c]*cs[3*kb+c]*ir;
+                for(int r=0;r<B;r++){
+                    double *Fr=F+(size_t)(B*(no+s)+r)*f+B*sb; double ir=1./rs[B*k+r];
+                    for(int c=0;c<B;c++) Fr[c]+=J[BW*k+BB*(1+dir)+B*r+c]*cs[B*kb+c]*ir;
                 }
             }
         }
@@ -6293,18 +6299,18 @@ static int sp_factor(Sp *S, const double *J, const double *cs, const double *rs)
         for(int s=0;s<nb;s++) slot[T->bnd[s]]=-1;
         /* the children's update matrices */
         for(int c=0;c<T->nch;c++){
-            SpF *C=&S->f[S->chl[T->ch0+c]]; int cb=3*C->nbnd;
-            for(int u=0;u<C->nbnd;u++) for(int r=0;r<3;r++){
-                const double *Sr=C->S+(size_t)(3*u+r)*cb;
-                double *Fr=F+(size_t)(3*C->pmap[u]+r)*f;
+            SpF *C=&S->f[S->chl[T->ch0+c]]; int cb=B*C->nbnd;
+            for(int u=0;u<C->nbnd;u++) for(int r=0;r<B;r++){
+                const double *Sr=C->S+(size_t)(B*u+r)*cb;
+                double *Fr=F+(size_t)(B*C->pmap[u]+r)*f;
                 for(int v=0;v<C->nbnd;v++){
-                    double *Fc=Fr+3*C->pmap[v]; const double *Sc=Sr+3*v;
-                    Fc[0]+=Sc[0]; Fc[1]+=Sc[1]; Fc[2]+=Sc[2];
+                    double *Fc=Fr+B*C->pmap[v]; const double *Sc=Sr+B*v;
+                    for(int e=0;e<B;e++) Fc[e]+=Sc[e];
                 }
             }
             free(C->S); C->S=NULL;
         }
-        sp_lu_front(F,f,m,T->piv,&S->ntiny);
+        sp_lu_front(F,f,m,T->piv,&S->ntiny,S->tiny>0.?S->tiny:SP_TINY);
         T->LU=(double*)malloc((size_t)(m?m:1)*(size_t)f*sizeof(double));
         T->L21=(double*)malloc((size_t)(b?b:1)*(size_t)(m?m:1)*sizeof(double));
         T->S=(double*)malloc((size_t)(b?b:1)*(size_t)(b?b:1)*sizeof(double));
@@ -6322,27 +6328,28 @@ static int sp_factor(Sp *S, const double *J, const double *cs, const double *rs)
 /* x <- A^-1 x for the factorised scaled matrix (x: 3 per node, node order) */
 static void sp_solve1(Sp *S, double *x){
     double *y=S->res;                       /* (scratch while solving) */
+    const int B=S->bs;
     for(int q=0;q<S->nf;q++){               /* forward: L */
-        SpF *T=&S->f[S->post[q]]; int no=T->nown, nb=T->nbnd, m=3*no, f=3*(no+nb);
-        for(int s=0;s<no;s++) for(int r=0;r<3;r++) y[3*s+r]=x[3*T->own[s]+r];
+        SpF *T=&S->f[S->post[q]]; int no=T->nown, nb=T->nbnd, m=B*no, f=B*(no+nb);
+        for(int s=0;s<no;s++) for(int r=0;r<B;r++) y[B*s+r]=x[B*T->own[s]+r];
         for(int j=0;j<m;j++){ int p=T->piv[j]; if(p!=j){ double t=y[j]; y[j]=y[p]; y[p]=t; } }
         for(int j=0;j<m;j++){
             double v=y[j]; if(v==0.) continue;
             for(int r=j+1;r<m;r++) y[r]-=T->LU[(size_t)r*f+j]*v;
         }
-        for(int s=0;s<no;s++) for(int r=0;r<3;r++) x[3*T->own[s]+r]=y[3*s+r];
-        for(int u=0;u<3*nb;u++){
+        for(int s=0;s<no;s++) for(int r=0;r<B;r++) x[B*T->own[s]+r]=y[B*s+r];
+        for(int u=0;u<B*nb;u++){
             const double *Lr=T->L21+(size_t)u*m; double a=0.;
             for(int j=0;j<m;j++) a+=Lr[j]*y[j];
-            x[3*T->bnd[u/3]+u%3]-=a;
+            x[B*T->bnd[u/B]+u%B]-=a;
         }
     }
     for(int q=S->nf-1;q>=0;q--){            /* backward: U */
-        SpF *T=&S->f[S->post[q]]; int no=T->nown, nb=T->nbnd, m=3*no, f=3*(no+nb);
-        for(int s=0;s<no;s++) for(int r=0;r<3;r++) y[3*s+r]=x[3*T->own[s]+r];
+        SpF *T=&S->f[S->post[q]]; int no=T->nown, nb=T->nbnd, m=B*no, f=B*(no+nb);
+        for(int s=0;s<no;s++) for(int r=0;r<B;r++) y[B*s+r]=x[B*T->own[s]+r];
         for(int r=0;r<m;r++){
             const double *Ur=T->LU+(size_t)r*f+m; double a=0.;
-            for(int u=0;u<3*nb;u++) a+=Ur[u]*x[3*T->bnd[u/3]+u%3];
+            for(int u=0;u<B*nb;u++) a+=Ur[u]*x[B*T->bnd[u/B]+u%B];
             y[r]-=a;
         }
         for(int r=m-1;r>=0;r--){
@@ -6350,27 +6357,27 @@ static void sp_solve1(Sp *S, double *x){
             for(int c=r+1;c<m;c++) a-=Ur[c]*y[c];
             y[r]=a/Ur[r];
         }
-        for(int s=0;s<no;s++) for(int r=0;r<3;r++) x[3*T->own[s]+r]=y[3*s+r];
+        for(int s=0;s<no;s++) for(int r=0;r<B;r++) x[B*T->own[s]+r]=y[B*s+r];
     }
 }
 /* y <- A x of the scaled matrix (blocks J, scales cs, rs) */
 static void sp_matvec(const Sp *S, const double *J, const double *cs, const double *rs, const double *x, double *y){
-    size_t N=S->N;
+    size_t N=S->N; const int B=S->bs; const size_t BB=(size_t)B*B, BW=7*BB;
     #pragma omp parallel for schedule(static) if(N>PAR_MIN)
     for(size_t k=0;k<N;k++){
-        double a[3]={0.,0.,0.};
+        double a[6]={0.,0.,0.,0.,0.,0.};
         for(int st=0;st<7;st++){
             size_t kb=k;
             if(st && !sp_nbr(S,k,st-1,&kb)) continue;
-            for(int r=0;r<3;r++) for(int c=0;c<3;c++) a[r]+=J[63*k+9*st+3*r+c]*cs[3*kb+c]*x[3*kb+c];
+            for(int r=0;r<B;r++) for(int c=0;c<B;c++) a[r]+=J[BW*k+BB*st+B*r+c]*cs[B*kb+c]*x[B*kb+c];
         }
-        for(int r=0;r<3;r++) y[3*k+r]=a[r]/rs[3*k+r];
+        for(int r=0;r<B;r++) y[B*k+r]=a[r]/rs[B*k+r];
     }
 }
 /* x <- A^-1 x, refined against the true matrix when pivots were perturbed
    (or always, refine > 0 steps); returns the relative residual */
 static double sp_solve(Sp *S, const double *J, const double *cs, const double *rs, double *x, int refine){
-    size_t n=3*S->N; double *b=S->rhs2;
+    size_t n=(size_t)S->bs*S->N; double *b=S->rhs2;
     if(refine<0 || (refine==0 && !S->ntiny)){ sp_solve1(S,x); return 0.; }
     double *r=(double*)malloc(n*sizeof(double));
     if(!r){ sp_solve1(S,x); return -1.; }
@@ -7625,6 +7632,727 @@ int api3_dc_circuit(int drv, double G, double S, double *out){
         out[0]=d->cons[c0].V; out[1]=I; out[2]=its; out[3]=res;
     }
     return ok;
+}
+/* ================================================ small-signal AC (0.3)
+   At a steady state solved on the coupled Newton's mesh, a small sinusoidal
+   voltage dV_i e^{jwt} on port i moves the state by dx e^{jwt}:
+       (J + jw M) dx = -b_i dV_i
+   J the steady-state Jacobian, M the storage matrix (the box volume on the
+   electron and hole rows of every free semiconductor node - the same nodes
+   as the transient's storage terms; Poisson has none), b_i = dF/dV_i (Laux
+   1985).  The port currents are conduction plus displacement, as in the
+   transient: dI_j = c_j.dx + G_ji + jw (q_j.dx + Gq_ji), c_j and G the
+   derivatives of the conduction current out of port j, q_j and Gq of its
+   electrode charge (Gauss, contact_charges).  So Y_ji = dI_j/dV_i; every
+   column sums to zero (Kirchhoff) to the solver's tolerance.
+   J is nw_assemble_p's analytic Jacobian plus the terms the Newton path
+   lags (re-evaluates between iterations): the edge mobilities (velocity
+   saturation, the surface mobility's transverse field, Coulomb scattering),
+   avalanche and band-to-band generation, gate tunnelling and the metal
+   contacts' emission.  Their part of J v - and of b and of the currents -
+   is a central difference: the lagged quantities evaluated at x +- e v, the
+   residual at x with them (ac_lag).  So the small-signal model is the
+   linearisation of the whole discrete model (the low-frequency limit is
+   the DC conductance by finite differences of solves).
+   Trap dynamics (models bit 11): the occupancy of every trap entry follows
+   at its own rate, df = (c_n (1-f) dn - c_p f dp)/(jw + S) with S = c_n n +
+   e_n + c_p p + e_p - a frequency-dependent local block per node (no new
+   unknowns), as in the transient's BDF elimination with a0/dt -> jw.
+   Without it the traps follow at once (their steady-state derivatives).
+   Solver: GMRES in complex arithmetic on the scaled system, preconditioned
+   (right) by the real LU of J + w M (analytic part) - one factorisation per
+   frequency, the direct solvers of the Newton path (banded, sparse, one
+   z-layer).  For M >= 0 and J's eigenvalues in the right half plane the
+   preconditioned eigenvalues (l + jwm)/(l + wm) lie within 45 degrees of
+   1, |.| in [0.71, 1]: a few tens of iterations at any frequency. */
+#include <complex.h>
+#undef I                     /* (I is a variable name elsewhere in this file) */
+#define CI _Complex_I
+typedef double complex dcx;
+static struct {
+    int ok, np, nf, lag; size_t N, nu; unsigned pm[NPM];
+    double *J0, *JP, *Mv, *qv, Gd[NPM*NPM], Gq[NPM*NPM], Gl[NPM*NPM];   /* JP: the preconditioner's (velocity-saturation derivatives in) */
+    double *bl;                  /* the lagged part of b_i (np x nu) */
+    double *tdb;                 /* trap dynamics: per node 9 complex at w, then 9 at 0 (re, im) */
+    int *tdk;                    /* node -> slot in tdb (-1) */
+    dcx *xs;                     /* the last frequency's solution of every port (np x nu) */
+    dcx *li;                     /* the lagged part of the port currents of the last matvec's direction */
+    double *s5, *Jl, *Fl, *Fp;   /* lag: the base state (5 N), scratch J (63 N), F (nu) x 2 */
+    double Va[NC_MAX], fl;
+    double *bv, *cv;             /* the ports' dF/dV and dI/dx (np x nu each) */
+    unsigned long long sig;      /* the state, ports and settings the setup is for */
+    double *L;                   /* the lagged terms' Jacobian (9 per node pair, window W around each node), NULL: differenced along each direction */
+    int Lr[3], Lw;               /* its window: reach per axis, the nodes in it */
+    double *rs3, *cs3, cxw;      /* the scales of the complex factors' system, and their angular frequency */
+    double *J6, *rs6, *cs6;      /* the complex preconditioner J + jw M in its real form (6 per node, 7 x 36 per node) */
+    int cx;                      /* the present frequency's preconditioner: 1 the complex factors (g_sp6), 0 the real J + w M */
+} g_ac;
+static Sp g_sp6;
+static double ac_maxbytes(void);
+static int AC_CX = 1;
+static double AC_REW = 1e30;     /* the last factors are tried up to this frequency ratio away (any: a failing try costs AC_REIT iterations) */
+static int AC_REIT = 12;         /* ... and kept while a port needs at most this many iterations */            /* (SEMISIM_AC_CX=0: the real preconditioner alone) */
+static void ac_free(void){
+    free(g_ac.J6); free(g_ac.rs6); free(g_ac.cs6); sp_free(&g_sp6); free(g_ac.L); free(g_ac.rs3); free(g_ac.cs3); free(g_ac.bv); free(g_ac.cv);
+    free(g_ac.J0); free(g_ac.JP); free(g_ac.Mv); free(g_ac.qv); free(g_ac.bl); free(g_ac.tdb); free(g_ac.tdk); free(g_ac.xs);
+    free(g_ac.s5); free(g_ac.Jl); free(g_ac.Fl); free(g_ac.Fp);
+    memset(&g_ac,0,sizeof(g_ac));
+}
+/* the lagged quantities at the present state (as nw_solve evaluates them) */
+static int AC_LAGMASK = -1;
+static void ac_lagged(Dev *d, const double *Va){
+    size_t N=NN(d);
+    if(AC_LAGMASK<0){ const char *e=env_get("SEMISIM_AC_LAGMASK"); AC_LAGMASK = e ? atoi(e) : 15; }
+    nw_qf(d); if(AC_LAGMASK&1) upd_mob(d); if(AC_LAGMASK&2) tun_update(d,Va); if(AC_LAGMASK&4) te_update(d,Va); if(AC_LAGMASK&8) ii_update(d);
+    for(int h=0;h<2;h++){
+        tun_scatter(d,h); te_scatter(d,h);
+        memcpy(g_nw.tk[h],d->tk,N*sizeof(double)); memcpy(g_nw.tg[h],d->tg,N*sizeof(double));
+    }
+}
+static void ac_save(const Dev *d){
+    size_t N=NN(d);
+    memcpy(g_ac.s5,d->phi,N*sizeof(double)); memcpy(g_ac.s5+N,d->n,N*sizeof(double)); memcpy(g_ac.s5+2*N,d->p,N*sizeof(double));
+    memcpy(g_ac.s5+3*N,d->phi_n,N*sizeof(double)); memcpy(g_ac.s5+4*N,d->phi_p,N*sizeof(double));
+}
+static void ac_restore(Dev *d){
+    size_t N=NN(d);
+    memcpy(d->phi,g_ac.s5,N*sizeof(double)); memcpy(d->n,g_ac.s5+N,N*sizeof(double)); memcpy(d->p,g_ac.s5+2*N,N*sizeof(double));
+    memcpy(d->phi_n,g_ac.s5+3*N,N*sizeof(double)); memcpy(d->phi_p,g_ac.s5+4*N,N*sizeof(double));
+}
+/* the residual (into Fo) and the ports' conduction currents (Io) at the
+   base state with the lagged quantities of the state x + e v (v: nu, or
+   NULL) and port voltages Va + e dV (dV: np, or NULL) */
+static void ac_lag_eval(Dev *d, const double *v, const double *dV, double e, double *Fo, double *Io){
+    size_t N=NN(d); int nc=d->n_cons; double Va[NC_MAX];
+    memcpy(Va,g_ac.Va,sizeof(Va));
+    if(v){
+        for(size_t k=0;k<N;k++){
+            if(!is_dir(d,k)) d->phi[k]+=e*v[3*k];
+            if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
+            d->n[k]=fmax(d->n[k]+e*v[3*k+1],1e-30); d->p[k]=fmax(d->p[k]+e*v[3*k+2],1e-30);
+        }
+    }
+    if(dV){
+        for(int j=0;j<g_ac.np;j++){
+            double s=e*dV[j]; if(s==0.) continue;
+            for(int c=0;c<nc;c++) if((g_ac.pm[j]>>c)&1u){ Va[c]+=s; d->cons[c].V=Va[c]; }
+            for(size_t k=0;k<N;k++){
+                int c=d->con_mask[k]; if(!c || !((g_ac.pm[j]>>(c-1))&1u)) continue;
+                d->phi[k]+=s;
+                if(car_fix(d,k)){ d->phi_n[k]+=s; d->phi_p[k]+=s; }
+            }
+        }
+    }
+    ac_lagged(d,Va);
+    ac_restore(d);
+    for(int c=0;c<nc;c++) d->cons[c].V=g_ac.Va[c];
+    double *J=g_nw.J, *F=g_nw.F, dI;
+    g_nw.J=g_ac.Jl; g_nw.F=Fo;                 /* (g_nw.J may hold the matrix the sparse LU refines against) */
+    nw_assemble(d,g_ac.Va,0u,&dI);
+    g_nw.J=J; g_nw.F=F;
+    if(Io){
+        double Ic[NC_MAX], Sc[NC_MAX];
+        terminal_currents(d,Ic,Sc);
+        for(int j=0;j<g_ac.np;j++){ Io[j]=0.; for(int c=0;c<nc;c++) if((g_ac.pm[j]>>c)&1u) Io[j]+=Ic[c]; }
+    }
+}
+static int AC_LAGB = 3;
+static double AC_LAGE = 1e-5;    /* the relative step (SEMISIM_AC_LAGE) */          /* decades per piece of a direction (SEMISIM_AC_LAGB; 0: one piece) */
+static void ac_lag(Dev *d, const double *v, double *out, double *Io){
+    size_t N=NN(d), nu=3*N; double Ip[NPM], Im[NPM];
+    for(int j=0;j<g_ac.np;j++) Io[j]=0.;
+    /* the relative size of every component (psi against V_T, a density
+       against itself): a direction whose components span many decades
+       (the preconditioner's answer in a region of negligible minority
+       carriers) is split into pieces of AC_LAGB decades, each differenced
+       with its own step - one step for all would leave the smaller ones
+       below round-off.  The lagged part is linear in v: the pieces add. */
+    double *rq=(double*)malloc(nu*sizeof(double)), *vb=(double*)malloc(nu*sizeof(double));
+    if(!rq || !vb){ free(rq); free(vb); return; }
+    double m=0.;
+    for(size_t k=0;k<N;k++){
+        rq[3*k]=is_dir(d,k) ? 0. : fabs(v[3*k])/MK(d,k)->VT;
+        int c = d->kind[k]==K_SEMI && !car_fix(d,k);
+        rq[3*k+1]= c ? fabs(v[3*k+1])/fmax(d->n[k],1e-20) : 0.;
+        rq[3*k+2]= c ? fabs(v[3*k+2])/fmax(d->p[k],1e-20) : 0.;
+        for(int r=0;r<3;r++) m=fmax(m,rq[3*k+r]);
+    }
+    const int NB=6;
+    for(int b=0;b<NB && m>0.;b++){
+        double hi = AC_LAGB>0 ? m*pow(10.,-AC_LAGB*b) : m, lo = AC_LAGB>0 && b<NB-1 ? hi*pow(10.,-AC_LAGB) : 0.;
+        double mb=0.; size_t cnt=0;
+        for(size_t q=0;q<nu;q++){
+            int in = rq[q]>lo && rq[q]<=hi*(1.+1e-12) && rq[q]>0.;
+            vb[q] = in ? v[q] : 0.; if(in){ cnt++; mb=fmax(mb,rq[q]); }
+        }
+        if(cnt){
+            double e=AC_LAGE/mb;
+            ac_lag_eval(d,vb,NULL,e,g_ac.Fl,Ip);
+            ac_lag_eval(d,vb,NULL,-e,g_ac.Fp,Im);
+            double s=0.5/e;
+            for(size_t q=0;q<nu;q++) out[q]+=(g_ac.Fl[q]-g_ac.Fp[q])*s;
+            for(int j=0;j<g_ac.np;j++) Io[j]+=(Ip[j]-Im[j])*s;
+        }
+        if(AC_LAGB<=0) break;
+    }
+    free(rq); free(vb);
+}
+/* the trap entries' complex derivatives at node k, angular frequency w:
+   blk[1..2] d rho / d (n,p), [4..5] dU_n, [7..8] dU_p */
+static void ac_trap_blk(const Dev *d, size_t k, double w, dcx *blk){
+    for(int q=0;q<9;q++) blk[q]=0.;
+    for(int q=d->tr_rp[k];q<d->tr_rp[k+1];q++){
+        double cn,cp,en,ep; trap_coef(d,k,q,&cn,&cp,&en,&ep);
+        const double n=d->n[k], p=d->p[k], S=cn*n+en+cp*p+ep, f=(cn*n+ep)/(S+1e-300), Nt=d->tr_N[q];
+        dcx den=S+CI*w;
+        dcx fn=cn*(1.-f)/den, fp=-cp*f/den;
+        if(d->tsp[d->tr_s[q]].type){ blk[1]-=Nt*fn; blk[2]-=Nt*fp; }
+        blk[4]+=Nt*(cn*(1.-f)-(cn*n+en)*fn); blk[5]-=Nt*(cn*n+en)*fp;
+        blk[7]+=Nt*(cp*p+ep)*fn;             blk[8]+=Nt*(cp*f+(cp*p+ep)*fp);
+    }
+}
+/* The lagged terms' Jacobian as a matrix: central differences by columns,
+   the columns of nodes AC_LR apart in every direction together (a lagged
+   quantity at a node depends on the states within AC_LR nodes of it: the
+   edge mobilities on their nodes' and neighbours' fields).  A fixed
+   matrix keeps the GMRES operator linear - differencing the lagged
+   quantities along each Krylov direction is not, where they have kinks
+   (the field's magnitude, a model's switch-over), and near threshold that
+   stalled the solves.  Returns 1, 0 when it does not fit in memory. */
+static int AC_LR = 2, AC_LMAT = 1;
+static int ac_lag_matrix(Dev *d){
+    const int Nx=d->Nx, Ny=d->Ny, Nz=d->Nz; const size_t N=NN(d), nu=3*N;
+    int R[3]={Nx>1?AC_LR:0, Ny>1?AC_LR:0, Nz>1?AC_LR:0}, a[3], W=1;
+    for(int x=0;x<3;x++){ a[x]=2*R[x]+1; W*=a[x]; g_ac.Lr[x]=R[x]; }
+    g_ac.Lw=W;
+    if((double)N*9.*W*sizeof(double) > 0.25*ac_maxbytes()) return 0;
+    free(g_ac.L); g_ac.L=(double*)calloc(N*9*(size_t)W,sizeof(double));
+    double *v=(double*)calloc(nu,sizeof(double)), *h=(double*)calloc(nu,sizeof(double));
+    if(!g_ac.L || !v || !h){ free(g_ac.L); g_ac.L=NULL; free(v); free(h); return 0; }
+    for(size_t k=0;k<N;k++){
+        if(!is_dir(d,k)) h[3*k]=AC_LAGE*MK(d,k)->VT;
+        if(d->kind[k]==K_SEMI && !car_fix(d,k)){ h[3*k+1]=AC_LAGE*fmax(d->n[k],1e-20); h[3*k+2]=AC_LAGE*fmax(d->p[k],1e-20); }
+    }
+    const int dims[3]={Nx,Ny,Nz};
+    for(int cz=0;cz<a[2];cz++) for(int cy=0;cy<a[1];cy++) for(int cx=0;cx<a[0];cx++) for(int r=0;r<3;r++){
+        int any=0;
+        memset(v,0,nu*sizeof(double));
+        for(int l=cz;l<Nz;l+=a[2]) for(int j=cy;j<Ny;j+=a[1]) for(int i=cx;i<Nx;i+=a[0]){
+            size_t k=IDX(i,j,l,Nx,Ny); if(h[3*k+r]>0.){ v[3*k+r]=h[3*k+r]; any=1; }
+        }
+        if(!any) continue;
+        ac_lag_eval(d,v,NULL,1.,g_ac.Fl,NULL);
+        ac_lag_eval(d,v,NULL,-1.,g_ac.Fp,NULL);
+        /* every row node: its window holds at most one perturbed node */
+        #pragma omp parallel for collapse(2) schedule(static) if(N>PAR_MIN)
+        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+            size_t k=IDX(i,j,l,Nx,Ny); int c[3]={i,j,l}, cc[3]={cx,cy,cz}, o[3], ok=1;
+            for(int x=0;x<3 && ok;x++){
+                /* the perturbed coordinate within reach: c + o = cc (mod a), |o| <= R */
+                int m=((cc[x]-c[x])%a[x]+a[x])%a[x]; if(m>R[x]) m-=a[x];
+                o[x]=m; if(c[x]+m<0 || c[x]+m>=dims[x]) ok=0;
+            }
+            if(!ok) continue;
+            size_t kb=IDX(i+o[0],j+o[1],l+o[2],Nx,Ny);
+            double hb=v[3*kb+r]; if(hb==0.) continue;
+            int wi=((o[2]+R[2])*a[1]+(o[1]+R[1]))*a[0]+(o[0]+R[0]);
+            double *Lk=g_ac.L+((size_t)k*W+wi)*9;
+            for(int q=0;q<3;q++) Lk[3*q+r]=(g_ac.Fl[3*k+q]-g_ac.Fp[3*k+q])/(2.*hb);
+        }
+    }
+    free(v); free(h);
+    return 1;
+}
+/* y += L x (the lagged terms' matrix; x complex) */
+static void ac_lmul(const Dev *d, const dcx *x, dcx *y){
+    const int Nx=d->Nx, Ny=d->Ny, Nz=d->Nz, *R=g_ac.Lr, W=g_ac.Lw; const size_t N=NN(d);
+    const int a0=2*R[0]+1, a1=2*R[1]+1;
+    #pragma omp parallel for collapse(2) schedule(static) if(N>PAR_MIN)
+    for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+        size_t k=IDX(i,j,l,Nx,Ny); dcx s[3]={0.,0.,0.};
+        for(int oz=-R[2];oz<=R[2];oz++){ if(l+oz<0 || l+oz>=Nz) continue;
+        for(int oy=-R[1];oy<=R[1];oy++){ if(j+oy<0 || j+oy>=Ny) continue;
+        for(int ox=-R[0];ox<=R[0];ox++){ if(i+ox<0 || i+ox>=Nx) continue;
+            int wi=((oz+R[2])*a1+(oy+R[1]))*a0+(ox+R[0]);
+            const double *Lk=g_ac.L+((size_t)k*W+wi)*9; size_t kb=IDX(i+ox,j+oy,l+oz,Nx,Ny);
+            for(int q=0;q<3;q++) s[q]+=Lk[3*q]*x[3*kb]+Lk[3*q+1]*x[3*kb+1]+Lk[3*q+2]*x[3*kb+2];
+        }}}
+        y[3*k]+=s[0]; y[3*k+1]+=s[1]; y[3*k+2]+=s[2];
+    }
+}
+/* y = A x on the whole mesh, A = J + jw M (+ the trap blocks at w minus
+   their quasi-static part, already in J0; + the lagged terms).  li: the
+   lagged part of the ports' conduction currents along x (np, may be NULL) */
+static void ac_matvec(Dev *d, double w, const dcx *x, dcx *y, dcx *li){
+    const int Nx=d->Nx, Ny=d->Ny, Nz=d->Nz; const size_t N=NN(d), nu=3*N;
+    const double *J=g_ac.J0, *Mv=g_ac.Mv;
+    #pragma omp parallel for collapse(2) schedule(static) if(N>PAR_MIN)
+    for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+        size_t k=IDX(i,j,l,Nx,Ny); dcx s[3]={0.,0.,0.};
+        for(int t=0;t<7;t++){
+            size_t kb=k; double h,ar;
+            if(t && !nbr(d,i,j,l,t-1,&kb,&h,&ar)) continue;
+            const double *b=J+63*k+9*t;
+            for(int r=0;r<3;r++) s[r]+=b[3*r]*x[3*kb]+b[3*r+1]*x[3*kb+1]+b[3*r+2]*x[3*kb+2];
+        }
+        for(int r=1;r<3;r++) s[r]+=CI*w*Mv[3*k+r]*x[3*k+r];
+        if(g_ac.tdk && g_ac.tdk[k]>=0){
+            const double *tb=g_ac.tdb+36*(size_t)g_ac.tdk[k];
+            for(int r=0;r<3;r++) for(int c=1;c<3;c++){
+                int e=3*r+c; dcx v=(tb[2*e]+CI*tb[2*e+1])-(tb[18+2*e]+CI*tb[18+2*e+1]);
+                s[r]+=v*x[3*k+c];
+            }
+        }
+        y[3*k]=s[0]; y[3*k+1]=s[1]; y[3*k+2]=s[2];
+    }
+    if(li) for(int j=0;j<g_ac.np;j++) li[j]=0.;
+    if(!g_ac.lag) return;
+    if(g_ac.L && !li){ ac_lmul(d,x,y); return; }
+    double *v=(double*)calloc(nu,sizeof(double)), *o=(double*)calloc(nu,sizeof(double)), Io[NPM];
+    if(!v || !o){ free(v); free(o); return; }
+    for(int part=0;part<2;part++){
+        for(size_t q=0;q<nu;q++) v[q] = part ? cimag(x[q]) : creal(x[q]);
+        memset(o,0,nu*sizeof(double));
+        ac_lag(d,v,o,Io);
+        dcx u = part ? CI : 1.;
+        for(size_t q=0;q<nu;q++) y[q]+=u*o[q];
+        if(li) for(int j=0;j<g_ac.np;j++) li[j]+=u*Io[j];
+    }
+    free(v); free(o);
+}
+/* z = P^-1 v for the real factors of J + w M (scaled: v and z in the
+   scaled unknowns of the factorisation) */
+static void ac_prec(const Dev *d, const dcx *v, dcx *z, double *wr, double *wi){
+    size_t nu=3*NN(d);
+    if(g_ac.cx){                                     /* the complex factors: one solve, 6 per node */
+        const size_t N=NN(d);
+        double *b=(double*)malloc(6*N*sizeof(double));
+        if(b){
+            for(size_t k=0;k<N;k++) for(int r=0;r<3;r++){ b[6*k+r]=creal(v[3*k+r]); b[6*k+3+r]=cimag(v[3*k+r]); }
+            sp_solve(&g_sp6,g_ac.J6,g_ac.cs6,g_ac.rs6,b,0);
+            for(size_t k=0;k<N;k++) for(int r=0;r<3;r++) z[3*k+r]=b[6*k+r]+CI*b[6*k+3+r];
+            free(b); return;
+        }
+    }
+    for(size_t q=0;q<nu;q++){ wr[q]=creal(v[q]); wi[q]=cimag(v[q]); }
+    nw_lsolve(d,wr,0); nw_lsolve(d,wi,0);
+    for(size_t q=0;q<nu;q++) z[q]=wr[q]+CI*wi[q];
+}
+/* restarted GMRES(m), right preconditioning, on the scaled system
+   (rows / rs, unknowns * cs): solve A x = b (unscaled x, b).  Returns the
+   iterations, -1 when not converged (stalled: a restart that does not
+   halve the residual, or maxit); *rr the final relative residual. */
+#define AC_M 40
+static double AC_STALL = 0.5;    /* a restart that leaves more than this of the residual: stalled */
+static int ac_gmres(Dev *d, double w, const dcx *b, dcx *x, double tol, int maxit, double *rr){
+    size_t nu=3*NN(d); const double *rs = g_ac.cx ? g_ac.rs3 : g_nw.rs, *cs = g_ac.cx ? g_ac.cs3 : g_nw.cs;
+    dcx *V=(dcx*)malloc((size_t)(AC_M+1)*nu*sizeof(dcx)), *Z=(dcx*)malloc((size_t)AC_M*nu*sizeof(dcx));
+    dcx *r=(dcx*)malloc(nu*sizeof(dcx)), *t=(dcx*)malloc(nu*sizeof(dcx));
+    double *wr=(double*)malloc(nu*sizeof(double)), *wi=(double*)malloc(nu*sizeof(double));
+    int its=-1; *rr=1.;
+    if(!V||!Z||!r||!t||!wr||!wi) goto out;
+    dcx H[(AC_M+1)*AC_M], g[AC_M+1], cg[AC_M], sg[AC_M];
+    double bn=0.;
+    for(size_t q=0;q<nu;q++){ x[q]=0.; double a=cabs(b[q]/rs[q]); bn+=a*a; }
+    bn=sqrt(bn); *rr=0.;
+    if(bn==0.){ its=0; goto out; }
+    int tot=0; double rprev=1e300;
+    for(;;){
+        /* r = (b - A x) / rs */
+        ac_matvec(d,w,x,t,NULL);
+        double rn=0.;
+        for(size_t q=0;q<nu;q++){ r[q]=(b[q]-t[q])/rs[q]; double a=cabs(r[q]); rn+=a*a; }
+        rn=sqrt(rn); *rr=rn/bn;
+        if(d->verbose>2) fprintf(stderr,"    gmres %d: %.3e\n",tot,*rr);
+        if(*rr<=tol){ its=tot; break; }
+        if(tot>=maxit || rn>AC_STALL*rprev) break;                /* (stalled at round-off) */
+        rprev=rn;
+        for(size_t q=0;q<nu;q++) V[q]=r[q]/rn;
+        for(int q=0;q<=AC_M;q++) g[q]=0.;
+        g[0]=rn;
+        int m=0;
+        for(;m<AC_M && tot<maxit;m++,tot++){
+            dcx *vm=V+(size_t)m*nu, *zm=Z+(size_t)m*nu, *vn=V+(size_t)(m+1)*nu;
+            ac_prec(d,vm,zm,wr,wi);                         /* z = P^-1 v (scaled) */
+            for(size_t q=0;q<nu;q++) t[q]=zm[q]*cs[q];       /* unscaled unknowns */
+            ac_matvec(d,w,t,vn,NULL);
+            for(size_t q=0;q<nu;q++) vn[q]/=rs[q];
+            for(int i=0;i<=m;i++){                           /* modified Gram-Schmidt */
+                const dcx *vi=V+(size_t)i*nu; dcx h=0.;
+                for(size_t q=0;q<nu;q++) h+=conj(vi[q])*vn[q];
+                H[i*AC_M+m]=h;
+                for(size_t q=0;q<nu;q++) vn[q]-=h*vi[q];
+            }
+            double hn=0.; for(size_t q=0;q<nu;q++){ double a=cabs(vn[q]); hn+=a*a; } hn=sqrt(hn);
+            H[(m+1)*AC_M+m]=hn;
+            if(hn>0.) for(size_t q=0;q<nu;q++) vn[q]/=hn;
+            for(int i=0;i<m;i++){                            /* the earlier Givens rotations */
+                dcx a=H[i*AC_M+m], c=H[(i+1)*AC_M+m];
+                H[i*AC_M+m]=conj(cg[i])*a+conj(sg[i])*c;
+                H[(i+1)*AC_M+m]=-sg[i]*a+cg[i]*c;
+            }
+            dcx a=H[m*AC_M+m], c=H[(m+1)*AC_M+m]; double den=sqrt(creal(a*conj(a))+creal(c*conj(c)));
+            if(den==0.){ cg[m]=1.; sg[m]=0.; }
+            else { cg[m]=a/den; sg[m]=c/den; }
+            H[m*AC_M+m]=conj(cg[m])*a+conj(sg[m])*c; H[(m+1)*AC_M+m]=0.;
+            g[m+1]=-sg[m]*g[m]; g[m]=conj(cg[m])*g[m];
+            if(d->verbose>3 && m%10==9) fprintf(stderr,"      inner %d: %.3e\n",m+1,cabs(g[m+1])/bn);
+            if(cabs(g[m+1])/bn<=0.1*tol){ m++; tot++; break; }
+        }
+        /* x += Z y, H y = g (upper triangular m x m) */
+        dcx yv[AC_M];
+        for(int i=m-1;i>=0;i--){
+            dcx s=g[i]; for(int c2=i+1;c2<m;c2++) s-=H[i*AC_M+c2]*yv[c2];
+            yv[i]= H[i*AC_M+i]!=0. ? s/H[i*AC_M+i] : 0.;
+        }
+        for(int i=0;i<m;i++){ const dcx *zi=Z+(size_t)i*nu; for(size_t q=0;q<nu;q++) x[q]+=yv[i]*zi[q]*cs[q]; }
+    }
+out:
+    free(V); free(Z); free(r); free(t); free(wr); free(wi);
+    return its;
+}
+/* Small-signal admittance matrix at the present steady state.
+   np ports (pm[j]: contact bit mask of port j; every contact should belong
+   to one, else it is held at its DC voltage - an AC short to ground), nf
+   frequencies f[] (Hz, >= 0; 0 gives the DC conductance).  Y (out, 2 np np
+   nf doubles): for frequency q, Y[q][j][i] = dI_j/dV_i (A/V, the total
+   current into the device at port j for a unit voltage on port i), as
+   (re, im) pairs.  info (out, nf doubles, may be NULL): the GMRES
+   iterations of each frequency (the most over the ports; AC_M = 40 when
+   the residual stalled above the target but within the acceptable, -1
+   not converged).  Returns 1, 0 when the device has no Newton path (an
+   unstructured mesh, or too large for a direct solver) or no solution,
+   -1 when a frequency did not converge (its Y is still filled). */
+static int AC_TRAPDYN = 1;   /* (api3_ac_set 0) the trap occupancy follows at its own rate when trap dynamics are on */
+static int AC_LAG = 1;       /* (api3_ac_set 1) the lagged terms in the small-signal model */
+/* the complex factors' memory limit: 3/4 of the physical memory, else 8 GB */
+static double ac_maxbytes(void){
+    static double m=0.;
+    if(m==0.){
+        m=8e9;
+#if defined(_SC_PHYS_PAGES) && defined(_SC_PAGE_SIZE)
+        long pg=sysconf(_SC_PHYS_PAGES), ps=sysconf(_SC_PAGE_SIZE);
+        if(pg>0 && ps>0) m=0.75*(double)pg*(double)ps;
+#endif
+    }
+    return m;
+}
+/* the state, ports and settings an AC setup is for (FNV-1a) */
+static unsigned long long ac_sig(const Dev *d, int np, const int *pmask){
+    const size_t N=NN(d); const int nc=d->n_cons;
+    unsigned long long h=1469598103934665603ULL;
+    #define AC_H(p,n) do{ const unsigned char *b_=(const unsigned char*)(p); for(size_t z_=0;z_<(size_t)(n);z_++){ h^=b_[z_]; h*=1099511628211ULL; } }while(0)
+    int st[8]={np,(int)N,(int)d->models,AC_LAG,AC_TRAPDYN,AC_LMAT,AC_LR,AC_CX};
+    AC_H(st,sizeof(st)); AC_H(pmask,np*sizeof(int)); AC_H(&AC_LAGE,sizeof(double));
+    for(int c=0;c<nc;c++) AC_H(&d->cons[c].Vprev,sizeof(double));
+    AC_H(d->phi,N*sizeof(double)); AC_H(d->phi_n,N*sizeof(double)); AC_H(d->phi_p,N*sizeof(double));
+    AC_H(d->n,N*sizeof(double)); AC_H(d->p,N*sizeof(double));
+    #undef AC_H
+    return h;
+}
+int api3_ac(int np, const int *pmask, int nf, const double *f, double *Y, double *info){
+    { const char *e=env_get("SEMISIM_AC_CX"); if(e) AC_CX=atoi(e)!=0; e=env_get("SEMISIM_AC_LAGB"); if(e) AC_LAGB=atoi(e); e=env_get("SEMISIM_AC_STALL"); if(e) AC_STALL=atof(e); e=env_get("SEMISIM_AC_LAGE"); if(e) AC_LAGE=atof(e); e=env_get("SEMISIM_AC_LMAT"); if(e) AC_LMAT=atoi(e); e=env_get("SEMISIM_AC_LR"); if(e) AC_LR=atoi(e); }
+    Dev *d=&gdev;
+    if(np<1 || np>NPM || nf<1) return 0;
+    if(!d->allocated || !d->have_solution || d->tr_on || d->unstr) return 0;
+    if(!prepare(d)) return 0;
+    if(!nw_avail(d)) return 0;
+    if(!nw_ports_alloc(np)) return 0;
+    const int nc=d->n_cons; const int Nx=d->Nx, Ny=d->Ny, Nz=d->Nz; size_t N=NN(d), nu=3*N;
+    /* the setup (the Jacobians, the lagged terms' matrix, the charges'
+       derivatives) is kept for the next call at the same state, ports and
+       settings: a frequency sweep in chunks sets up once */
+    const double t_ac0=wtime();
+    unsigned long long sig=ac_sig(d,np,pmask);
+    const int cached = g_ac.J0 && g_ac.N==N && g_ac.np==np && g_ac.sig==sig && !env_get("SEMISIM_AC_NOCACHE");
+    double *Va=g_ac.Va; const unsigned *pm=g_ac.pm;
+    dcx *bb=(dcx*)malloc(nu*sizeof(dcx));
+    if(!bb) return 0;
+    if(cached){
+        for(int c=0;c<nc;c++) d->cons[c].V=Va[c];
+        g_nw.dc=1; g_iij_dc=0; g_nw.dmu_on=0;
+        /* (the setup's preamble again: prepare() and mob_display changed what the lagged terms start from) */
+        double nm=0.;
+        for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI){ double D=fabs(d->Nd[k]-d->Na[k]); if(D>nm) nm=D; }
+        d->tr_Sfl=1e-6*nm+1e6;
+        mob0_init(d); upd_mob(d);
+        ac_restore(d); ac_lagged(d,Va); nw_qf(d);
+        if(d->verbose>1) fprintf(stderr,"semisim: AC: the setup of the last call (same state)\n");
+    } else {
+        ac_free();
+        for(int j=0;j<np;j++){ g_ac.pm[j]=(unsigned)pmask[j]; if(nc<32) g_ac.pm[j]&=(1u<<nc)-1u; }
+        g_ac.J0=(double*)malloc(63*N*sizeof(double)); g_ac.Mv=(double*)calloc(nu,sizeof(double));
+        g_ac.qv=(double*)calloc((size_t)np*nu,sizeof(double)); g_ac.xs=(dcx*)calloc((size_t)np*nu,sizeof(dcx));
+        g_ac.bl=(double*)calloc((size_t)np*nu,sizeof(double));
+        g_ac.s5=(double*)malloc(5*N*sizeof(double)); g_ac.Jl=(double*)malloc(63*N*sizeof(double));
+        g_ac.Fl=(double*)malloc(nu*sizeof(double)); g_ac.Fp=(double*)malloc(nu*sizeof(double));
+        g_ac.bv=(double*)malloc((size_t)np*nu*sizeof(double)); g_ac.cv=(double*)malloc((size_t)np*nu*sizeof(double));
+        if(!g_ac.J0||!g_ac.Mv||!g_ac.qv||!g_ac.xs||!g_ac.bl||!g_ac.s5||!g_ac.Jl||!g_ac.Fl||!g_ac.Fp||!g_ac.bv||!g_ac.cv){ free(bb); ac_free(); return 0; }
+        g_ac.np=np; g_ac.N=N; g_ac.nu=nu;
+        double nm=0.;
+        for(int c=0;c<nc;c++){ Va[c]=d->cons[c].Vprev; d->cons[c].V=Va[c]; }
+        for(size_t k=0;k<N;k++) if(d->kind[k]==K_SEMI){ double D=fabs(d->Nd[k]-d->Na[k]); if(D>nm) nm=D; }
+        d->tr_Sfl=1e-6*nm+1e6;
+        mob0_init(d); upd_mob(d);
+        if(g_nw.kind!=1 && g_nw.zinv==1) nw_zsym(d);
+        rebuild_np(d);
+        /* the analytic steady-state Jacobian (lagged terms at their values) */
+        g_nw.dc=1; g_iij_dc=0; g_nw.dmu_on=0;
+        ac_lagged(d,Va);
+        nw_qf(d); ac_save(d);
+        nw_assemble_p(d,Va,np,pm,g_ac.Gd);
+        memcpy(g_ac.J0,g_nw.J,63*N*sizeof(double));
+        /* the lagged terms: any at all?  (a test direction: psi moved by a
+           pattern, the lagged quantities compared bit for bit) */
+        if(AC_LAG){
+            double *v=(double*)calloc(nu,sizeof(double)), Io[NPM];
+            if(v){
+                for(size_t k=0;k<N;k++) if(!is_dir(d,k)) v[3*k]=1e-3*(double)((int)(k%7)-3);
+                for(size_t k=0;k<N;k++){ if(d->kind[k]==K_SEMI && !car_fix(d,k)){ v[3*k+1]=1e-3*d->n[k]; v[3*k+2]=-1e-3*d->p[k]; } }
+                double *o=(double*)calloc(nu,sizeof(double)), m=0., s=0., ma=0.;
+                if(o){ ac_lag(d,v,o,Io); for(size_t q=0;q<nu;q++) m=fmax(m,fabs(o[q])/g_nw.rs[q]); free(o); }
+                for(int j=0;j<np;j++) s=fmax(s,fabs(Io[j]));
+                /* against the analytic part J v (rows / their largest entry):
+                   a lagged part at round-off is none */
+                for(size_t k=0;k<N;k++){
+                    int i,j,l; unidx(d,k,&i,&j,&l);
+                    for(int r=0;r<3;r++){
+                        double a=0.;
+                        for(int t=0;t<7;t++){
+                            size_t kb=k; double h,ar;
+                            if(t && !nbr(d,i,j,l,t-1,&kb,&h,&ar)) continue;
+                            for(int c=0;c<3;c++) a+=g_ac.J0[63*k+9*t+3*r+c]*v[3*kb+c];
+                        }
+                        ma=fmax(ma,fabs(a)/g_nw.rs[3*k+r]);
+                    }
+                }
+                g_ac.lag = m>1e-9*ma || s>0.;
+                if(d->verbose) fprintf(stderr,"semisim: AC: lagged terms %s (test: rows %.2e of %.2e, currents %.2e)\n",g_ac.lag?"in":"none",m,ma,s);
+                free(v);
+            }
+            if(g_ac.lag && g_nw.dmu){                   /* the preconditioner: velocity saturation's analytic derivatives */
+                g_ac.JP=(double*)malloc(63*N*sizeof(double));
+                if(g_ac.JP){
+                    double Gt[NPM*NPM], *F=g_nw.F;
+                    g_nw.F=g_ac.Fl; g_nw.dmu_on=1;
+                    nw_qf(d); memset(g_nw.dmu,0,12*N*sizeof(double)); g_dmu=g_nw.dmu; upd_mob(d); g_dmu=NULL;
+                    nw_assemble_p(d,Va,np,pm,Gt);
+                    g_nw.dmu_on=0; g_nw.F=F;
+                    memcpy(g_ac.JP,g_nw.J,63*N*sizeof(double));
+                    ac_lagged(d,Va); ac_restore(d);
+                    nw_assemble_p(d,Va,np,pm,Gt);              /* (bv, cv of the analytic J again) */
+                }
+            }
+            if(g_ac.lag){                               /* the lagged parts of b_i and G */
+                double dV[NPM], Ip[NPM], Im[NPM], e=1e-5*0.02585;
+                for(int i=0;i<np;i++){
+                    for(int j=0;j<np;j++) dV[j] = j==i ? 1. : 0.;
+                    ac_lag_eval(d,NULL,dV,e,g_ac.Fl,Ip);
+                    ac_lag_eval(d,NULL,dV,-e,g_ac.Fp,Im);
+                    double *bl=g_ac.bl+(size_t)i*nu;
+                    for(size_t q=0;q<nu;q++) bl[q]=(g_ac.Fl[q]-g_ac.Fp[q])/(2.*e);
+                    for(int j=0;j<np;j++) g_ac.Gl[j*np+i]=(Ip[j]-Im[j])/(2.*e);
+                }
+                if(AC_LMAT && !ac_lag_matrix(d) && d->verbose) fprintf(stderr,"semisim: AC: the lagged terms' matrix does not fit: differenced along each direction\n");
+            }
+            ac_lagged(d,Va); ac_restore(d);
+        }
+        /* storage: the free semiconductor nodes that are no contact nodes */
+        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+            size_t k=IDX(i,j,l,Nx,Ny);
+            if(d->kind[k]!=K_SEMI || car_fix(d,k) || d->con_mask[k]) continue;
+            double v=volume(d,i,j,l); g_ac.Mv[3*k+1]=v; g_ac.Mv[3*k+2]=v;
+        }
+        /* trap dynamics: the complex blocks of the nodes with trap entries */
+        const int tdyn = AC_TRAPDYN && (d->models&2048) && d->tr_rp && d->tr_rp[N]>0;
+        if(tdyn){
+            int nt=0; g_ac.tdk=(int*)malloc(N*sizeof(int));
+            if(g_ac.tdk){
+                for(size_t k=0;k<N;k++){ g_ac.tdk[k]=-1;
+                    if(d->kind[k]==K_SEMI && !car_fix(d,k) && !d->con_mask[k] && d->tr_rp[k]<d->tr_rp[k+1]) g_ac.tdk[k]=nt++; }
+                g_ac.tdb=(double*)calloc((size_t)(nt>0?nt:1)*36,sizeof(double));
+                if(!g_ac.tdb){ free(g_ac.tdk); g_ac.tdk=NULL; }
+            }
+        }
+        /* the electrode charges' derivatives (contact_charges, port by port) */
+        for(int j=0;j<np*np;j++) g_ac.Gq[j]=0.;
+        {
+            signed char pc[NC_MAX+1]; pc[0]=-1;
+            for(int c=0;c<NC_MAX;c++){ pc[c+1]=-1; for(int j=0;j<np;j++) if((pm[j]>>c)&1u){ pc[c+1]=(signed char)j; break; } }
+            for(size_t k=0;k<N;k++){
+                int c=d->con_mask[k], jk=pc[c]; if(!c || jk<0) continue;
+                int i,j,l; unidx(d,k,&i,&j,&l); double ek=d->eps[k], *qv=g_ac.qv+(size_t)jk*nu;
+                for(int dir=0;dir<6;dir++){
+                    size_t kb; double h,ar;
+                    if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->con_mask[kb]==c) continue;
+                    double eb=d->eps[kb], cf=(2.*ek*eb/(ek+eb))*ar/h;     /* Q += cf (psi_k - psi_b) */
+                    int bj=pc[d->con_mask[kb]];
+                    if(!is_dir(d,kb)) qv[3*kb]-=cf;
+                    if(bj!=jk){ g_ac.Gq[jk*np+jk]+=cf; if(bj>=0) g_ac.Gq[jk*np+bj]-=cf; }
+                }
+            }
+            for(int r=0;r<d->n_rob;r++){                  /* face gates: Q -= A C_ox (psi_k - V_G') */
+                size_t k=d->rob_k[r]; int c=d->rob_c[r], jk=pc[c+1]; if(jk<0) continue;
+                const Con *cn=&d->cons[c]; double Cox=EPS_OX/(cn->tox>0.?cn->tox:10e-9), A=d->rob_A[r];
+                g_ac.qv[(size_t)jk*nu+3*k]-=A*Cox; g_ac.Gq[jk*np+jk]+=A*Cox;
+            }
+        }
+        for(int i=0;i<np;i++){ memcpy(g_ac.bv+(size_t)i*nu,nw_bvp(i),nu*sizeof(double)); memcpy(g_ac.cv+(size_t)i*nu,nw_cvp(i),nu*sizeof(double)); }
+        g_ac.sig=0;                                  /* (set at the end, on the state the setup leaves) */
+    }
+    static double actol=0.; if(actol==0.){ const char *e=env_get("SEMISIM_AC_TOL"); actol = e ? atof(e) : 1e-13; }
+    /* (the port currents are differences of the fluxes next to the
+       contacts: their small-signal part needs the state to ~1e-13; a
+       residual that stalls short of it is accepted up to 1e-10.  With the
+       lagged terms' central differences the floor is ~1e-11: 1e-10, accepted
+       up to 1e-8) */
+    const double acc = g_ac.lag ? 1e-7 : 1e-10, tolq = g_ac.lag ? fmax(actol,1e-8) : actol;
+    int ret=1;
+    if(d->verbose>1) fprintf(stderr,"semisim: AC setup %.2f s\n",wtime()-t_ac0);
+    for(int q=0;q<nf;q++){
+        double w=2.*M_PI*fmax(f[q],0.);
+        /* the trap blocks at w */
+        if(g_ac.tdk){
+            for(size_t k=0;k<N;k++){
+                int s=g_ac.tdk[k]; if(s<0) continue;
+                dcx bw[9], b0[9]; ac_trap_blk(d,k,w,bw); ac_trap_blk(d,k,0.,b0);
+                double vol=g_ac.Mv[3*k+1], *tb=g_ac.tdb+36*(size_t)s;
+                for(int e=0;e<18;e++){ tb[e]=0.; tb[18+e]=0.; }
+                for(int c=1;c<3;c++){                       /* Poisson: -vol q d rho; continuity: vol dU */
+                    dcx e0=-vol*Q*bw[c], e00=-vol*Q*b0[c];
+                    tb[2*c]=creal(e0); tb[2*c+1]=cimag(e0); tb[18+2*c]=creal(e00); tb[18+2*c+1]=cimag(e00);
+                    for(int r=1;r<3;r++){
+                        int e=3*r+c; dcx a=vol*bw[e], a0=vol*b0[e];
+                        tb[2*e]=creal(a); tb[2*e+1]=cimag(a); tb[18+2*e]=creal(a0); tb[18+2*e+1]=cimag(a0);
+                    }
+                }
+            }
+        }
+        /* the preconditioner: the last factors when they are of a nearby
+           frequency and still give a fast solve, else new ones */
+        int itmax=0;
+        for(int att=0;att<2;att++){
+            const int reuse = att==0 && g_ac.cx && w>0. && g_ac.cxw>0. && fabs(log(w/g_ac.cxw))<log(AC_REW);
+            if(!reuse){
+                /* J + w M (+ the trap blocks' real part at w): the scales, and the real factors when no complex ones */
+                memcpy(g_nw.J,g_ac.JP?g_ac.JP:g_ac.J0,63*N*sizeof(double));
+                for(size_t k=0;k<N;k++){ g_nw.J[63*k+3*1+1]+=w*g_ac.Mv[3*k+1]; g_nw.J[63*k+3*2+2]+=w*g_ac.Mv[3*k+2]; }
+                if(g_ac.tdk) for(size_t k=0;k<N;k++){
+                    int s2=g_ac.tdk[k]; if(s2<0) continue;
+                    const double *tb=g_ac.tdb+36*(size_t)s2;
+                    for(int e=0;e<9;e++) g_nw.J[63*k+e]+=tb[2*e]-tb[18+2*e];
+                }
+                nw_scales(d);
+            /* above a few kHz the real J + w M stops being close to J + jw M near
+               threshold and at high frequency: factor the complex matrix itself
+               (as its real 6 x 6 block form) when the mesh allows */
+            g_ac.cx=0;
+            if(AC_CX && w>0. && d->Nx>0){
+                if(!g_ac.J6){
+                    g_ac.J6=(double*)malloc(252*N*sizeof(double)); g_ac.rs6=(double*)malloc(6*N*sizeof(double)); g_ac.cs6=(double*)malloc(6*N*sizeof(double));
+                    g_ac.rs3=(double*)malloc(nu*sizeof(double)); g_ac.cs3=(double*)malloc(nu*sizeof(double));
+                }
+                /* (the whole mesh also for a z-invariant device: its end layers'
+                   hole rows near depletion are not quite the middle layer's, and a
+                   one-layer preconditioner left GMRES stalled on them) */
+                if(g_ac.J6 && g_ac.rs6 && g_ac.cs6 && g_ac.rs3 && g_ac.cs3 && sp_analyse_b(&g_sp6,d->Nx,d->Ny,d->Nz,6) && g_sp6.words*sizeof(double)<ac_maxbytes()){
+                    const double *A = g_ac.JP && !g_ac.L ? g_ac.JP : g_ac.J0;
+                    memset(g_ac.J6,0,252*N*sizeof(double));
+                    for(size_t k=0;k<N;k++){
+                        for(int r=0;r<3;r++){ g_ac.rs6[6*k+r]=g_ac.rs6[6*k+3+r]=g_nw.rs[3*k+r]; g_ac.cs6[6*k+r]=g_ac.cs6[6*k+3+r]=g_nw.cs[3*k+r]; }
+                        for(int t=0;t<7;t++){
+                            double *D=g_ac.J6+252*k+36*t; const double *a=A+63*k+9*t;
+                            for(int r=0;r<3;r++) for(int c=0;c<3;c++){ D[6*r+c]+=a[3*r+c]; D[6*(r+3)+c+3]+=a[3*r+c]; }
+                        }
+                        if(g_ac.L){                         /* the lagged terms' nearest-neighbour part */
+                            const int *R=g_ac.Lr, a0=2*R[0]+1, a1=2*R[1]+1;
+                            const int of[7][3]={{0,0,0},{-1,0,0},{1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1}};
+                            for(int t=0;t<7;t++){
+                                if(abs(of[t][0])>R[0] || abs(of[t][1])>R[1] || abs(of[t][2])>R[2]) continue;
+                                const double *Lk=g_ac.L+((size_t)k*g_ac.Lw+((of[t][2]+R[2])*a1+(of[t][1]+R[1]))*a0+(of[t][0]+R[0]))*9;
+                                double *D=g_ac.J6+252*k+36*t;
+                                for(int r=0;r<3;r++) for(int c=0;c<3;c++){ D[6*r+c]+=Lk[3*r+c]; D[6*(r+3)+c+3]+=Lk[3*r+c]; }
+                            }
+                        }
+                        double *D=g_ac.J6+252*k;
+                        for(int r=1;r<3;r++){ double b=w*g_ac.Mv[3*k+r]; D[6*(r+3)+r]+=b; D[6*r+r+3]-=b; }
+                        if(g_ac.tdk && g_ac.tdk[k]>=0){
+                            const double *tb=g_ac.tdb+36*(size_t)g_ac.tdk[k];
+                            for(int r=0;r<3;r++) for(int c=0;c<3;c++){
+                                int e=3*r+c; double re=tb[2*e]-tb[18+2*e], im=tb[2*e+1]-tb[18+2*e+1];
+                                D[6*r+c]+=re; D[6*(r+3)+c+3]+=re; D[6*(r+3)+c]+=im; D[6*r+c+3]-=im;
+                            }
+                        }
+                    }
+                    { const char *e=env_get("SEMISIM_AC_TINY"); g_sp6.tiny = e ? atof(e) : 1e-30; }
+                    if(sp_factor(&g_sp6,g_ac.J6,g_ac.cs6,g_ac.rs6)){
+                        g_ac.cx=1; g_ac.cxw=w;
+                        memcpy(g_ac.rs3,g_nw.rs,nu*sizeof(double)); memcpy(g_ac.cs3,g_nw.cs,nu*sizeof(double));
+                    }
+                    else if(d->verbose) fprintf(stderr,"semisim: AC: complex factorisation failed at %.3g Hz, using the real preconditioner\n",f[q]);
+                }
+            }
+                if(!g_ac.cx && !nw_factor(d,np)){ ret=0; break; }
+            }
+            if(d->verbose>1) fprintf(stderr,"  AC %.4g Hz: %s, %.2f s\n",f[q],reuse?"the last factors":g_ac.cx?"complex factors":"real factors",wtime()-t_ac0);
+            itmax=0;
+            for(int i=0;i<np;i++){
+                const double *bv=g_ac.bv+(size_t)i*nu, *bl=g_ac.bl+(size_t)i*nu;
+                for(size_t u=0;u<nu;u++) bb[u]=-(bv[u]+bl[u]);
+                dcx *x=g_ac.xs+(size_t)i*nu, li[NPM]; double rr=0.;
+                int its=ac_gmres(d,w,bb,x,tolq,400,&rr);
+                if(its<0 && rr<=acc) its=AC_M;
+                if(its<0){ itmax=-1; if(reuse) break; ret=-1; if(d->verbose) fprintf(stderr,"semisim: AC: GMRES at %.3g Hz, port %d: residual %.2e\n",f[q],i,rr); }
+                else if(itmax>=0 && its>itmax) itmax=its;
+                if(reuse && its>AC_REIT) break;                 /* (the older factors are too far off: new ones) */
+                if(d->verbose>1) fprintf(stderr,"  AC %.4g Hz port %d: %d GMRES iterations, residual %.2e\n",f[q],i,its,rr);
+                for(int j=0;j<np;j++) li[j]=0.;
+                double t_li=wtime();
+                if(g_ac.lag){ dcx *t=(dcx*)malloc(nu*sizeof(dcx)); if(t){ ac_matvec(d,w,x,t,li); free(t); } }
+                if(d->verbose>2) fprintf(stderr,"    lagged currents %.2f s\n",wtime()-t_li);
+                for(int j=0;j<np;j++){
+                    const double *cv=g_ac.cv+(size_t)j*nu, *qv=g_ac.qv+(size_t)j*nu; dcx ic=0., qc=0.;
+                    for(size_t u=0;u<nu;u++){ if(cv[u]!=0.) ic+=cv[u]*x[u]; if(qv[u]!=0.) qc+=qv[u]*x[u]; }
+                    dcx y=ic+li[j]+g_ac.Gd[j*np+i]+g_ac.Gl[j*np+i]+CI*w*(qc+g_ac.Gq[j*np+i]);
+                    if(d->verbose>2) fprintf(stderr,"    Y[%d][%d]: ic %.4e%+.4ej li %.4e%+.4ej Gd %.4e Gl %.4e qc %.4e%+.4ej Gq %.4e\n",j,i,creal(ic),cimag(ic),creal(li[j]),cimag(li[j]),g_ac.Gd[j*np+i],g_ac.Gl[j*np+i],creal(qc),cimag(qc),g_ac.Gq[j*np+i]);
+                    size_t o=2*((size_t)q*np*np+(size_t)j*np+i);
+                    Y[o]=creal(y); Y[o+1]=cimag(y);
+                }
+            }
+            if(!reuse || (itmax>=0 && itmax<=AC_REIT)) break;
+        }
+        if(ret==0) break;
+        if(info) info[q]=itmax;
+        g_ac.fl=f[q];
+    }
+    g_ac.ok = ret!=0; g_ac.nf=nf;
+    free(bb);
+    ac_restore(d); ac_lagged(d,Va);
+    if(!cached) g_ac.sig=ac_sig(d,np,pmask);
+    g_nw.dc=0; g_iij_dc=0;
+    upd_J(d); mob_display(d);
+    return ret;
+}
+/* the last frequency's small-signal state for a unit voltage on port i:
+   which 0 d psi (V/V), 1 dn, 2 dp (m^-3 / V); part 0 real, 1 imaginary,
+   2 magnitude, 3 phase (deg).  out: N doubles.  Returns 1, 0 when none. */
+int api3_ac_field(int port, int which, int part, double *out){
+    Dev *d=&gdev;
+    if(!g_ac.ok || port<0 || port>=g_ac.np || which<0 || which>2 || !d->allocated || NN(d)!=g_ac.N) return 0;
+    const dcx *x=g_ac.xs+(size_t)port*g_ac.nu;
+    for(size_t k=0;k<g_ac.N;k++){
+        dcx v=x[3*k+which];
+        out[k] = part==0 ? creal(v) : part==1 ? cimag(v) : part==2 ? cabs(v) : carg(v)*180./M_PI;
+    }
+    return 1;
+}
+/* settings: what 0 = trap dynamics in AC on/off, 1 = the lagged terms
+   on/off (off: the analytic Jacobian alone, as before).  Returns the old value. */
+double api3_ac_set(int what, double v){
+    double o=0.;
+    if(what==0){ o=AC_TRAPDYN; AC_TRAPDYN = v!=0.; }
+    else if(what==1){ o=AC_LAG; AC_LAG = v!=0.; }
+    return o;
 }
 /* the exact avalanche derivatives in the Newton Jacobian (0 lagged, 1 in DC
    circuit solves, 2 always); returns the old setting */

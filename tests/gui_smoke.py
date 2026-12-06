@@ -198,6 +198,25 @@ try:
         app.nb.select(app.ti); pump(0.8)
     step("NMOS short sweep", nmos_sweep)
 
+    def ac():                            # small-signal AC: a two-port (f_T, f_max) and a one-port, CSV, panels
+        app._load("NMOS"); pump(0.5)
+        app.run_mode.set("ac"); app._run_mode_changed(); pump(0.2)
+        disp = {app._gmap[d]: d for d in app._gmap}
+        app.ac_in.set(disp["Gate"]); app.ac_out.set(disp["Drain"]); app.ac_f0.set("1e8"); app.ac_f1.set("1e12")
+        app.ac_ppd.set("1"); app._sweep(); wait()
+        R = app.acd["R"]; assert R["m"]["kind"] == "two" and R["m"]["fT"] and R["m"]["fT"] > 1e9, R["m"].get("fT")
+        assert "f_T" in app.sv.get(), app.sv.get()
+        fn = os.path.join(TMP, "ac.csv"); M.filedialog.asksaveasfilename = lambda *a, **k: fn
+        app._ac_csv(); assert open(fn).read().count("\n") == len(R["f"]) + 2
+        for key, _ in app._PANELS["ta"]:
+            app.pv["ta"][key].set(False); app._plot_ac(); pump(0.1); app.pv["ta"][key].set(True)
+        app._plot_ac(); pump(0.2)
+        app.ac_out.set(M.AC_ONEPORT); app._sweep(); wait()
+        assert app.acd["R"]["m"]["kind"] == "one" and np.all(app.acd["R"]["m"]["C"] > 0)
+        js = app._device_json(); assert js["run"] == "ac" and js["ac"]["inp"] == "Gate", js.get("ac")
+        app.run_mode.set("sweep"); app._run_mode_changed()
+    step("small-signal AC: NMOS gate → drain (f_T, f_max), CSV, panels, one-port, device file", ac)
+
     def light():                         # a solar cell under AM1.5G: J_sc, V_oc, FF, efficiency; the light map
         app._load("Si Solar"); pump(0.5)
         assert app.lt_on.get() and app._light()["spectrum"] == "AM1.5G", app._light()

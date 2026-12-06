@@ -17,6 +17,7 @@ design, check, run and judge devices without the window.
     python3 semiagent.py transient "PiN rectifier" --freq 1e6 --tau 1e-7  # rectification vs frequency
     python3 semiagent.py transient "PiN rectifier" --C 5e-6 --Rload 200 --stabilize --assess  # smoothing capacitor
     python3 semiagent.py waveform pn.json --terminal Anode --shape sine --amplitude 0.7 --freq 50
+    python3 semiagent.py ac NMOS --f0 1e6 --f1 1e12 --sweep Gate:0.8:2.0:4   # small-signal: f_T, f_max vs bias
 
 Every command takes --json (machine-readable output for an agent).  Device
 arguments are a device file (.json), a results file (.npz) or a template name
@@ -4111,6 +4112,149 @@ def transient(spec, out=None, threads=None, plot=True, log=None, tau=None, area=
     return P
 
 
+def _ac_default_ports(d, cons, groups):
+    """The AC ports: the device's 'ac' block, else the gate (or base, or the
+    first terminal) in and the drain / collector out (a one-port when there
+    is none)."""
+    a = d.get("ac") or {}
+    keys = [k for k, _ in groups]
+    inp = a.get("inp") if a.get("inp") in keys else None
+    if inp is None:
+        inp = next((k for k, idx in groups if any(cons[c].bc == 2 for c in idx)), None) \
+            or next((k for k in keys if k.lower().startswith(("base", "gate", "anode"))), keys[0])
+    out = a.get("out")
+    if out not in keys:
+        out = next((k for k in keys if k != inp and k.lower().startswith(("drain", "collector"))), None)
+    return inp, out
+
+
+def ac(spec, inp=None, outp=None, f0=None, f1=None, ppd=None, bias=None, sweep=None, out=None, threads=None,
+       plot=True, log=None):
+    """Small-signal AC analysis (the core's linearised drift-diffusion
+    equations with the carriers' storage, Laux 1985) at the device's bias -
+    or at every point of a bias sweep 'TERMINAL:V0:V1:N' (f_T and f_max
+    against bias).  Ports: input, output (None: a one-port) and every other
+    terminal as the common one.  Writes ac.csv (Y of every port at every
+    frequency), params.json, ac.png; returns the params."""
+    log = log or (lambda *a: None)
+    d, src = load_device(spec)
+    t, solver, models, T, graded = unpack(d)
+    if t.get("mesh") == "tri":
+        raise AgentError("small-signal AC needs the rectangular mesh (the coupled Newton's)")
+    cons = t["cons"]; groups = M.con_groups(cons); keys = [k for k, _ in groups]
+    a = d.get("ac") or {}
+    i0, o0 = _ac_default_ports(d, cons, groups)
+    inp = inp or i0
+    outp = None if (outp or "").lower() in ("none", "one", "oneport", "one-port") else (outp or o0)
+    if inp not in keys or (outp is not None and outp not in keys):
+        raise AgentError(f"terminals: {', '.join(keys)}")
+    f = M.ac_freqs(f0 or float(a.get("f0", 1e3)), f1 or float(a.get("f1", 1e12)), ppd or int(float(a.get("ppd", 4))))
+    vapp = [float(c.V) for c in cons]
+    if bias:
+        for pair in str(bias).split(","):
+            if not pair.strip():
+                continue
+            k, v = pair.split("=", 1); k = k.strip()
+            idx = M.group_of(cons, k)
+            if not idx:
+                raise AgentError(f"--bias: no terminal '{k}' ({', '.join(keys)})")
+            for c in idx:
+                vapp[c] = float(v)
+    pts = [None]
+    if sweep:
+        try:
+            k, v0, v1, n = sweep.split(":"); k = k.strip(); n = int(n)
+            sidx = M.group_of(cons, k)
+            assert sidx and n >= 1
+        except Exception:
+            raise AgentError("--sweep TERMINAL:V0:V1:N (e.g. Gate:0.5:2.5:5)")
+        pts = [(sidx, float(v)) for v in np.linspace(float(v0), float(v1), n)]
+    name = d.get("name") or "device"
+    out = out or (_safe(name) + "_ac")
+    os.makedirs(out, exist_ok=True)
+    if threads:
+        M.api_threads(int(threads))
+    M.api_unstop()
+    log(f"setting up {name} ...")
+    tic = time.time()
+    M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+    rows = []; Rlast = None; csv_parts = []
+    for pt in pts:
+        va = list(vapp)
+        if pt is not None:
+            for c in pt[0]:
+                va[c] = pt[1]
+        ok, _ = M.run_point(cons, [], None, va)
+        lab = "bias point" if pt is None else f"{sweep.split(':')[0]} = {pt[1]:g} V"
+        if not ok:
+            log(f"{lab}: the DC point did not converge - skipped"); rows.append(dict(bias=lab, converged=False)); continue
+        t0 = time.time()
+        R = M.run_ac(cons, inp, outp, f)
+        if R is None:
+            raise AgentError("no coupled Newton for this device (too large for a direct solver)")
+        m = R["m"]; Rlast = R
+        row = dict(bias=lab, V=None if pt is None else pt[1], converged=True, ac_ok=bool(R["ok"]),
+                   seconds=round(time.time() - t0, 2), currents_A={c.label: float(M.api_conI(k)) for k, c in enumerate(cons)})
+        if m["kind"] == "two":
+            row.update(fT_Hz=m["fT"], fT_extrapolated=m["fT_extrap"], fmax_Hz=m["fmax"], fmax_extrapolated=m["fmax_extrap"],
+                       gm_S=m["gm"], gout_S=m["gout"], Cin_F=m["Cin0"], Cout_F=m["Cout0"], Crss_F=m["Crss0"])
+        else:
+            row.update(C_lowf_F=float(m["C"][0]), C_highf_F=float(m["C"][-1]), G_lowf_S=float(m["G"][0]))
+        rows.append(row)
+        log(f"{lab}: " + M.ac_summary(R) + f" ({row['seconds']:.1f} s)")
+        csv_parts.append(f"# {lab}\n" + M.ac_csv_text(R))
+    with open(os.path.join(out, "ac.csv"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(csv_parts))
+    P = dict(kind="ac", device=name, source=src, program=M.VERSION, toolkit=AGENT_VERSION, models=models_text(models),
+             input=inp, output=outp, common=[k for k in keys if k not in (inp, outp)], f_Hz=[float(x) for x in f],
+             points=rows, seconds=round(time.time() - tic, 1), out=os.path.abspath(out),
+             note="values per simulated cell; Y[j,i] = dI_j/dV_i (total current into the device); the common terminal "
+                  "is AC ground. f_T: |h21| = 1, f_max: U = 1 (extrapolated at -20 dB/decade when outside the range)")
+    with open(os.path.join(out, "params.json"), "w", encoding="utf-8") as fh:
+        json.dump(P, fh, indent=1, default=float)
+    if plot and Rlast is not None:
+        try:
+            import matplotlib
+            from matplotlib.figure import Figure
+            from matplotlib.backends.backend_agg import FigureCanvasAgg
+            m = Rlast["m"]
+            with matplotlib.style.context("default"):
+                fig = Figure(figsize=(10, 4), dpi=110); FigureCanvasAgg(fig)
+            axs = fig.subplots(1, 2)
+            if m["kind"] == "two":
+                axs[0].loglog(f, m["h21"], label="|h21|"); axs[0].loglog(f, np.sqrt(np.abs(m["U"])), label="√U")
+                axs[0].axhline(1, color="0.5", lw=0.8); axs[0].set_title(f"{inp} → {outp}"); axs[0].legend()
+                for y, lb in ((m["Cin"], "C_in"), (m["Cout"], "C_out"), (m["Crss"], "C_rss")):
+                    axs[1].semilogx(f, y * 1e15, label=lb)
+            else:
+                axs[0].loglog(f, m["Z"], label="|Z|"); axs[0].set_title(f"{inp} (one-port)"); axs[0].legend()
+                axs[1].semilogx(f, m["C"] * 1e15, label="C")
+            axs[1].set_ylabel("fF per cell"); axs[1].legend()
+            for ax in axs:
+                ax.set_xlabel("f (Hz)"); ax.grid(True, which="both", lw=0.3)
+            fig.tight_layout(); fig.savefig(os.path.join(out, "ac.png"), dpi=110)
+        except Exception as e:  # pragma: no cover
+            log(f"plot: {e}")
+    return P
+
+
+def ac_text(P):
+    L = [f"small-signal AC of {P['device']}: {P['input']} → {P['output'] or '(one-port)'}, common "
+         f"{'+'.join(P['common'])}; {len(P['f_Hz'])} frequencies {_si(P['f_Hz'][0], 'Hz')} … {_si(P['f_Hz'][-1], 'Hz')}"]
+    for r in P["points"]:
+        if not r.get("converged"):
+            L.append(f"  {r['bias']}: DC point not converged"); continue
+        if "fT_Hz" in r:
+            L.append(f"  {r['bias']}: f_T {_si(r['fT_Hz'], 'Hz')}{' (extrap.)' if r['fT_extrapolated'] else ''}, "
+                     f"f_max {_si(r['fmax_Hz'], 'Hz')}{' (extrap.)' if r['fmax_extrapolated'] else ''}, "
+                     f"g_m {_si(r['gm_S'], 'S')}, C_in {_si(r['Cin_F'], 'F')}, C_out {_si(r['Cout_F'], 'F')}, "
+                     f"C_rss {_si(r['Crss_F'], 'F')}" + ("" if r["ac_ok"] else "  (some frequencies not converged)"))
+        else:
+            L.append(f"  {r['bias']}: C {_si(r['C_lowf_F'], 'F')} → {_si(r['C_highf_F'], 'F')}, G {_si(r['G_lowf_S'], 'S')}")
+    L.append(f"per simulated cell; files in {P['out']} ({P['seconds']:.0f} s)")
+    return "\n".join(L)
+
+
 def transient_text(P):
     tr = P["transient"]; m = tr["metrics"]; st = tr["stats"]
     out = [f"{P['device']}: {tr['text']} for {M.fmt_time(tr['t_end'])}",
@@ -5102,6 +5246,16 @@ def main(argv=None):
     s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
     s.add_argument("--json", action="store_true"); s.add_argument("--assess", action="store_true")
     s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
+    s = sub.add_parser("ac", help="small-signal AC: Y-parameters, f_T, f_max, C(f) at a bias (or along a bias sweep)")
+    s.add_argument("device"); s.add_argument("--in", dest="inp", help="input terminal (default: the gate / base)")
+    s.add_argument("--out-terminal", dest="outp", help="output terminal (default: drain / collector; 'none': one-port)")
+    s.add_argument("--f0", type=float, help="first frequency (Hz, default 1e3)")
+    s.add_argument("--f1", type=float, help="last frequency (Hz, default 1e12)")
+    s.add_argument("--ppd", type=int, help="points per decade (default 4)")
+    s.add_argument("--bias", metavar="TERMINAL=V[,...]", help="contact voltages to use instead of the device's")
+    s.add_argument("--sweep", metavar="TERMINAL:V0:V1:N", help="the analysis at every point of a bias sweep (f_T vs bias)")
+    s.add_argument("-o", "--out"); s.add_argument("--threads", type=int); s.add_argument("--no-plot", action="store_true")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("tune", help="search parameters for targets: --vary path=lo:hi[:log] --target 'BV>=600'")
     s.add_argument("device"); s.add_argument("--vary", action="append", default=[], metavar="PATH=LO:HI[:log]")
     s.add_argument("--target", action="append", default=[], metavar="METRIC>=V|<=V|=V")
@@ -5225,6 +5379,10 @@ def main(argv=None):
             if args.assess:
                 Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n\n" + Ra.text(show_ok=True)
             _emit(P, args.json, txt)
+        elif args.cmd == "ac":
+            P = ac(args.device, args.inp, args.outp, args.f0, args.f1, args.ppd, args.bias, args.sweep, args.out,
+                   args.threads, plot=not args.no_plot, log=say)
+            _emit(P, args.json, ac_text(P))
         elif args.cmd == "tune":
             r = tune(args.device, args.vary, args.target, args.minimize, args.maximize, args.budget, args.out,
                      sweep=not args.point, threads=args.threads, log=say, tol=args.tol, sets=args.set)

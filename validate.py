@@ -2841,6 +2841,94 @@ def s37_current_drive():
           "range", f"(V_t1 {sa['Vt1']:.4g} V, V_h {sa['Vh']:.4g} V)" if sa else "(no snapback found)")
 
 
+def s38_small_signal_ac():
+    print("38. Small-signal AC: a long diode's diffusion admittance, the DC limit, Kirchhoff, a MOSFET's conductances, "
+          "capacitances and f_T")
+    # a p+/n diode (lifetime 10 us everywhere: the n side, 20 um, is a long diode up to f ~ 1 MHz)
+    EPS = 11.7 * EPS0; Na, Nd = 1e20, 1e16; Wp, Wn = 300., 20000.; Lnm = Wp + Wn; Vf = 0.5; tau = 1e-5
+    xs = M.graded_grid(Lnm, 700, [Wp])
+    stack1d([(0, Wp, "Si", 0, Na), (Wp, Lnm, "Si", Nd, 0)], xs, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)])
+    L.api3_solve(); ni = L.api3_mat_ni(0); Vbi = VT * np.log(Na * Nd * 1e12 / ni ** 2)
+    M.api_setV(0, Vf); M.api_resolve()
+    A = L.api3_get_contact_A(0); xx = np.asarray(xs)
+    mp = line(MUP, xs, xs[:3], xs[:3]); mn = line(MUN, xs, xs[:3], xs[:3])
+    Dp = np.median(mp[(xx > Wp * 1e-9 + 1e-6) & (xx < xx[-1] - 1e-6)]) * VT; Dn = np.median(mn[xx < Wp * 1e-9 - 0.05e-6]) * VT
+    xn = np.sqrt(2 * EPS * (Vbi - Vf - 2 * VT) / (Q * Nd * 1e6)); W = Wn * 1e-9 - xn
+    cons = [M.Con(0, 0, 1, 0, 1, 0, label="a"), M.Con(1, 0, 1, 0, 1, 0, label="b")]
+    f = np.array([1e2, 1e3, 1e4, 1e5, 3e5, 1e6])
+    r = M.ac_matrix(M.con_groups(cons), f)
+    Y = r["Y"][:, 0, 0]; w = 2 * np.pi * f
+
+    def yth(w):                                        # the diffusion admittance of both neutral sides (Sze, ch. 2)
+        Ls = np.sqrt(Dp * tau / (1 + 1j * w * tau)); Ln = np.sqrt(Dn * tau / (1 + 1j * w * tau))
+        return (Q * ni ** 2 * Dp / (Nd * 1e6) / Ls / np.tanh(W / Ls) + Q * ni ** 2 * Dn / (Na * 1e6) / Ln / np.tanh(Wp * 1e-9 / Ln)) \
+            * np.exp(Vf / VT) / VT * A
+    I1 = []
+    for dv in (1e-4, -1e-4):
+        M.api_setV(0, Vf + dv); M.api_resolve(); I1.append(L.api3_get_contact_I(0))
+    M.api_setV(0, Vf); M.api_resolve()
+    Gfd = (I1[0] - I1[1]) / 2e-4
+    check(38, f"p+/n diode at {Vf} V: Y(100 Hz) against the DC conductance (central difference)", float(Y[0].real), Gfd, 1e-4,
+          "rel", f"(GMRES iterations {r['its'].astype(int).tolist()})")
+    rr = Y.real / yth(w).real
+    check(38, "... Re Y against the long-diode admittance G0 sqrt(1 + j w tau) coth(W/L*) up to w tau = 63 (worst)",
+          float(np.max(np.abs(rr - 1))), 0., 0.01, "range", f"(ratios {np.round(rr, 4).tolist()})")
+    ks = np.abs(r["Y"].sum(axis=1)).max(axis=1) / np.abs(r["Y"]).max(axis=(1, 2))
+    check(38, "... Kirchhoff: the currents of both terminals add to zero (worst column sum / |Y|)", float(ks.max()), 0., 1e-4, "range",
+          "(each terminal's current is a difference of fluxes ~1e6 times larger at this bias)")
+    Vr = -2.0
+    M.api_setV(0, Vr); M.api_resolve()
+    r = M.ac_matrix(M.con_groups(cons), [1e3])
+    xd = np.sqrt(2 * EPS * (Vbi - Vr - 2 * VT) / (Q * Nd * 1e6)); Cac = float(r["Y"][0, 0, 0].imag / (2 * np.pi * 1e3))
+    K = M.cap_matrix(cons, M.con_groups(cons), vapp=[Vr, 0.])
+    check(38, f"... at {Vr:g} V: C = Im Y / w at 1 kHz against the quasi-static dQ/dV (charge partition, central differences)",
+          Cac, float(K["K"][0, 0]), 2e-3)
+    check(38, "... and against the depletion approximation eps A / x_d", Cac, EPS * A / xd, 0.03, "rel", "(x_d from V_bi - V - 2 kT/q)")
+    # the NMOS template (3-D, every default model): conductances, capacitances, f_T
+    dv = M.template_device_json("NMOS", M.TEMPLATES["NMOS"]())
+    t, solver, mdl, T, graded = M.device_from_json(dv)
+    M.setup_device(t, solver=solver, models=mdl, T=T, graded=graded); M.api_resolve()
+    cons = t["cons"]; vapp = [c.V for c in cons]; g = M.con_groups(cons)
+    keys = [k for k, _ in g]; ig = keys.index("Gate"); idr = keys.index("Drain")
+    ports = M.ac_ports(g, "Gate", "Drain")
+    fq = np.array([1e3, 1e8, 1e9, 1e10, 1e11])
+    r = M.ac_matrix(ports, fq)
+    Yp = r["Y"]
+    ks = np.abs(Yp.sum(axis=1)).max(axis=1) / np.abs(Yp).max(axis=(1, 2))
+    check(38, f"NMOS template (Vg {vapp[cons.index(next(c for c in cons if c.label == 'Gate'))]:g} V, Vd "
+          f"{vapp[cons.index(next(c for c in cons if c.label == 'Drain'))]:g} V): Kirchhoff, 1 kHz to 100 GHz (worst column sum / |Y|)",
+          float(ks.max()), 0., 1e-4, "range", f"(GMRES iterations {r['its'].astype(int).tolist()})")
+    dI = {}
+    for name in ("Gate", "Drain"):
+        idx = dict(g)[name]; Is = []
+        for sg in (1, -1):
+            for c in idx: M.api_setV(c, vapp[c] + sg * 1e-3)
+            M.api_resolve(); Is.append(sum(M.api_conI(c) for c in dict(g)["Drain"]))
+        for c in idx: M.api_setV(c, vapp[c])
+        dI[name] = (Is[0] - Is[1]) / 2e-3
+    M.api_resolve()
+    check(38, "... g_m = Re Y(drain, gate) at 1 kHz against the DC central difference", float(Yp[0, 1, 0].real), dI["Gate"], 0.01)
+    check(38, "... g_ds = Re Y(drain, drain) at 1 kHz against the DC central difference", float(Yp[0, 1, 1].real), dI["Drain"], 0.01)
+    m = M.ac_metrics(fq, Yp[:, :2, :2])
+    Cgg = Yp[0, 0, 0].imag / (2 * np.pi * fq[0])
+    fqs = Yp[0, 1, 0].real / (2 * np.pi * Cgg)
+    check(38, "... |h21| f at 1 GHz (the -20 dB/decade line) against the quasi-static g_m / (2 pi C_gg) of 1 kHz",
+          float(m["h21"][2] * fq[2]), fqs, 0.02, "rel")
+    check(38, "... f_T where |h21| crosses 1, within 25 % of it (non-quasi-static: the channel's transit time)",
+          float(m["fT"] / fqs - 1), -0.25, 0.25, "range", f"(f_T {m['fT']/1e9:.3g} GHz, g_m / 2 pi C_gg {fqs/1e9:.3g} GHz)")
+    # off state: the low-frequency capacitances against the quasi-static charge partition (exact there)
+    gi = next(i for i, c in enumerate(cons) if c.label == "Gate")
+    va = list(vapp); va[gi] = 0.0
+    for c in dict(g)["Gate"]: M.api_setV(c, 0.0)
+    M.api_resolve()
+    K = M.cap_matrix(cons, g, vapp=va)
+    r = M.ac_matrix(ports, [1e3])
+    C = r["Y"][0].imag / (2 * np.pi * 1e3)
+    check(38, "off state (Vg 0): C_gg from Im Y / w at 1 kHz against the quasi-static capacitance matrix", float(C[0, 0]),
+          float(K["K"][ig, ig]), 0.01)
+    check(38, "... C_gd (Miller): -Im Y(gate, drain) / w against -K[gate, drain]", float(-C[0, 1]), float(-K["K"][ig, idr]), 0.03)
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -2850,7 +2938,7 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient,
             27: s27_newton, 28: s28_bjt_design, 29: s29_circuits, 30: s30_switching, 31: s31_netlist_cycles,
             32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
-            36: s36_trap_dynamics, 37: s37_current_drive}
+            36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2860,7 +2948,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

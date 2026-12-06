@@ -465,11 +465,37 @@ def t_0210():
           str(lv))
 
 
+def t_ac():
+    section("14. Small-signal AC (0.3.0)")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    out = os.path.join(TMP, "cli_ac")
+    r = subprocess.run(exe + ["ac", "NMOS", "--f0", "1e8", "--f1", "1e11", "--ppd", "1", "--json", "-o", out],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout); p = js["points"][0]
+        ok = (js["kind"] == "ac" and js["input"] == "Gate" and js["output"] == "Drain" and p["ac_ok"]
+              and 1e10 < p["fT_Hz"] < 1e11 and p["fmax_Hz"] > p["fT_Hz"] and p["gm_S"] > 0 and p["Cin_F"] > p["Crss_F"] > 0)
+    except Exception as e:
+        ok = False; p = str(e)
+    check("ac NMOS --json: f_T 10-100 GHz, f_max above it, g_m > 0, C_in > C_rss > 0", ok, str(p)[:200] + r.stderr.strip()[-200:])
+    check("... ac.csv, ac.png and params.json written", all(os.path.isfile(os.path.join(out, f))
+                                                           for f in ("ac.csv", "ac.png", "params.json")), out)
+    txt = SA.ac_text(js) if ok else ""
+    check("ac text: the ports and f_T on the bias line", "Gate → Drain" in txt and "f_T" in txt, txt[:300])
+    r = subprocess.run(exe + ["ac", "PN Diode", "--in", "Anode", "--f0", "1e3", "--f1", "1e3", "--json", "-o",
+                              os.path.join(TMP, "cli_ac1")], capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout); p = js["points"][0]; ok = js["output"] is None and p["C_lowf_F"] > 0 and p["ac_ok"]
+    except Exception as e:
+        ok = False; p = str(e)
+    check("ac PN Diode --in Anode (no output terminal): a one-port, its capacitance", ok, str(p)[:200] + r.stderr.strip()[-200:])
+
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029, t_0210):
+                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
