@@ -12013,10 +12013,15 @@ class App(tk.Tk):
         for nm_,txt_ in NL_PRESETS: mn.add_command(label=nm_,command=lambda t_=txt_:self._tr_net_set(t_))
         mb.configure(menu=mn); mb.pack(side=tk.LEFT,padx=6)
         self._btn(hb,"Syntax (help)",lambda:self._help("Circuit netlist"),bg=C["border"]).pack(side=tk.LEFT,padx=2)
-        self.tr_net=tk.Text(nf,height=10,width=58,wrap="none",bg=C["field"],fg=C["text"],insertbackground=C["text"],
+        tf_=tk.Frame(nf,bg=C["panel"]); tf_.pack(fill=tk.X,pady=2)       # the editor with its scroll bars:
+        tf_.columnconfigure(0,weight=1)                                      # long lines and long netlists show
+        self.tr_net=tk.Text(tf_,height=10,width=52,wrap="none",bg=C["field"],fg=C["text"],insertbackground=C["text"],
                             relief="flat",font=self.F["monos"],undo=True,highlightthickness=1,
                             highlightbackground=C["border"],highlightcolor=C["accent"])
-        self.tr_net.pack(fill=tk.X,pady=2)
+        ys_=ttk.Scrollbar(tf_,orient="vertical",command=self.tr_net.yview)
+        xs_=ttk.Scrollbar(tf_,orient="horizontal",command=self.tr_net.xview)
+        self.tr_net.configure(yscrollcommand=ys_.set,xscrollcommand=xs_.set)
+        self.tr_net.grid(row=0,column=0,sticky="we"); ys_.grid(row=0,column=1,sticky="ns"); xs_.grid(row=1,column=0,sticky="we")
         self.tr_net.bind("<<Modified>>",lambda e:(self.tr_net.edit_modified(False),self._tr_note()))
         self._tr_rowsw={}
         def row(key,label,var,r,c,w=11,hint=None):
@@ -12067,16 +12072,18 @@ class App(tk.Tk):
         Tip(self.tr_eOut,"Stabilized cycles recorded after the search (the slider and the numbers use them)",self.F["small"])
         cb=tk.Checkbutton(fm,text="Light pulse",variable=self.tr_lp,bg=C["panel"],fg=C["text"],selectcolor=C["field"],
                           activebackground=C["panel"],activeforeground=C["text"],font=self.F["ui"],anchor="w")
-        cb.grid(row=14,column=0,columnspan=2,sticky="w",padx=2,pady=1)
+        cb.grid(row=15,column=0,sticky="w",padx=2,pady=1)                  # below the netlist (row 14)
         Tip(cb,"Switch the light (Solver page → Light, on) during the run: dark, then on for the\n"
                "width, then dark again - a photodiode's response. Hold the terminal with a 'constant'\n"
                "source at its bias. The Transient tab then gives the photocurrent, its rise and fall\n"
                "times and the share of the pairs the light made that the contacts collected.",self.F["small"])
-        self._L(fm,"delay, rise, width, fall (s)",14,2); e=self._E(fm,self.tr_lp_t,14,3,22)
+        self._L(fm,"delay, rise, width, fall (s)",15,1,columnspan=3)          # spans the narrow columns
+        e=self._E(fm,self.tr_lp_t,16,1,34,columnspan=3)
         Tip(e,"The light pulse: delay, rise, width (at full light), fall - in seconds, separated by commas\n"
               "(add a fifth number, a frequency in Hz, to repeat it)",self.F["small"])
-        self.tr_info=tk.Label(box,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w",justify="left")
-        self.tr_info.pack(fill=tk.X,padx=8)
+        self.tr_info=tk.Label(box,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w",justify="left",
+                              wraplength=self._hint_wrap())
+        self.tr_info.pack(fill=tk.X,padx=8); self._hints=getattr(self,"_hints",[])+[self.tr_info]   # wraps with the drawer
         self._hint(box,"One terminal (a net) follows the source through the series R and L (and a load capacitor, "
                        "discharged at the start); every other contact stays "
                        "at its Contacts-page voltage. The run starts from the DC operating point at the source's value "
