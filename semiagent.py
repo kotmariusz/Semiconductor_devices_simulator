@@ -1750,6 +1750,20 @@ def check_device(spec):
                   "degenerate and Boltzmann statistics overestimate its carriers - fine for contact layers, "
                   "approximate for a gated or floating degenerate layer like this one.",
                   "Switch on 'fermi_dirac' (Fermi-Dirac statistics, 0.3.0).")
+    shs = M.selfheat_settings(d.get("solver"))
+    if shs and shs["on"]:
+        labels = {c.label for c in cons} | {c.net for c in cons if getattr(c, "net", "")}
+        bad = [k for k in shs["sinks"] if k not in labels]
+        if not shs["sinks"]:
+            R.add("error", "selfheat.nosink", "Self-heating is on but no contact is a heat sink: the heat has nowhere to go.",
+                  "Name the contact on the heat sink: solver.selfheat.sinks = {\"Drain\": 0} (R_th in K cm^2/W).")
+        elif bad:
+            R.add("error", "selfheat.sink", f"Heat sink(s) {', '.join(bad)} are not contacts of this device "
+                  f"({', '.join(sorted(labels))}).")
+        else:
+            R.add("info", "selfheat.phase1", "Self-heating (phase 1): the bias point gets a heat map and one device "
+                  "temperature (the power-weighted mean rise) for every electrical model; sweeps and transients stay "
+                  "isothermal; the cell is a slice of the die, so the package belongs in the sinks' R_th.")
     if (models & M.M_FD) and (models & M.M_BGN):
         R.add("info", "stats.fd_bgn", "Fermi-Dirac statistics and band-gap narrowing are both on: the BGN model "
               "(Slotboom) was fitted with Boltzmann statistics, so part of the degeneracy is counted twice in "
@@ -2491,7 +2505,8 @@ def analyse_sweep(t, d, R, info, groups, S=None):
     return m
 
 
-def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, cap=None, plot=True, log=None, cap_f=None):
+def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, cap=None, plot=True, log=None, cap_f=None,
+               selfheat=None):
     """Solve a device the way the GUI's Run and Sweep buttons do, without a
     window, and write into `out`: device.json (as run), results.npz (File ->
     Open results), sweep.csv, params.json, iv.png, summary.txt.  Returns the
@@ -2522,6 +2537,19 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
              toolkit=AGENT_VERSION, models=models_text(models), temperature_K=T, mesh=t.get("mesh", "rect"),
              solver=M.dc_method(solver), created=time.strftime("%Y-%m-%d %H:%M:%S"), out=os.path.abspath(out))
     states = []
+    sh = M.selfheat_settings(d.get("solver"))
+    if selfheat is not None:                          # --selfheat SINKS on the command line
+        sh.update(on=True, sinks=M.parse_sinks(selfheat))
+    if sh["on"] and not sh["sinks"]:
+        raise AgentError("self-heating is on but no contact is a heat sink: --selfheat 'Drain=0' (contact = R_th K cm^2/W)")
+    if sh["on"]:
+        _lab = {c.label for c in cons} | {c.net for c in cons if getattr(c, "net", "")}
+        _bad = [k for k in sh["sinks"] if k not in _lab]
+        if _bad:
+            raise AgentError(f"heat sink(s) {', '.join(_bad)} are not contacts of this device ({', '.join(sorted(_lab))})")
+    if sh["on"] and (amr or t.get("mesh") == "tri"):
+        raise AgentError("self-heating works on the rectangular mesh without adaptive refinement (phase 1)")
+    shi = None
     if point:
         t0 = time.time(); M.api3_reset_iters() if hasattr(M, "api3_reset_iters") else None
         it0 = M.api_stat(3); nw0 = M.api_stat(4)
@@ -2531,11 +2559,20 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
                 d.setdefault("mesh", {})["amr"] = {k: [float(x) for x in v] for k, v in (t.get("amr") or {}).items()}
                 A = [M.api_conA(c) for c in range(nc)]
             P["amr"] = [dict(lines=a, nodes=b, converged=bool(c)) for a, b, c in info_a]
+        elif sh["on"]:
+            ok, Vx, shi = M.selfheat_point(t, solver, models, T if sh["Tamb"] is None else sh["Tamb"], graded, cons, flt,
+                                           vapp, sh["sinks"], feedback=sh["feedback"], log=log)
         else:
             ok, Vx = M.run_point(cons, flt, None, vapp)
         s = M.pull()
         bp = bias_summary(t, s, A, ok, M.api_stat(3) - it0 if it0 >= 0 else M.api_stat(3), time.time() - t0, vapp, flt, Vx,
                           M.api_stat(4) - nw0 if nw0 >= 0 else 0)
+        if shi:
+            bp["self_heating"] = {k: (float(v) if isinstance(v, (int, float, np.floating)) and not isinstance(v, bool) else v)
+                                  for k, v in shi.items()
+                                  if k in ("P_VI", "P_joule", "P_rec", "P_out", "Tmax", "T_dev", "Tamb", "Rth", "its",
+                                           "runaway", "sinks", "feedback")}
+            log(M.selfheat_text(shi))
         P["bias_point"] = bp
         log(f"bias point: {'converged' if ok else 'NOT converged'} in {bp['seconds']:.1f} s")
         st = M.get_state()
@@ -2784,6 +2821,11 @@ def run_text(P):
                        f"I = {r['I_A']:+.4e} A{j}{fl}")
         out.append(f"  peak field {bp['Emax_MVcm']:.3g} MV/cm at {[round(v, 1) for v in bp['Emax_at_nm']]} nm"
                    + (f"; oxide {bp['Eins_MVcm']:.3g} MV/cm" if bp.get("Eins_MVcm") else ""))
+        sh = bp.get("self_heating")
+        if sh:
+            out.append(f"  self-heating: P = {sh['P_VI']:.4g} W, T_max = {sh['Tmax']:.2f} K, device T = {sh['T_dev']:.2f} K "
+                       f"(ambient {sh['Tamb']:.1f} K), R_th = {sh['Rth']:.4g} K/W per cell, sinks {', '.join(sh['sinks'])}"
+                       + (" - THERMAL RUNAWAY" if sh.get("runaway") else ""))
     swp = P.get("sweep")
     if swp:
         out.append(f"\nSweep {swp['terminal']} {swp['Vs']:g} → {swp['Ve']:g} V: {swp['converged']}/{swp['points']} "
@@ -5209,6 +5251,9 @@ def main(argv=None):
     s.add_argument("--no-plot", action="store_true"); s.add_argument("--json", action="store_true")
     s.add_argument("--assess", action="store_true", help="assess the results afterwards")
     s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
+    s.add_argument("--selfheat", metavar="SINKS",
+                   help="self-heating of the bias point: the heat-sink contacts with their R_th in K cm^2/W, "
+                        "e.g. 'Drain=0' or 'Drain=0,Gate=5' (phase 1: heat map + lumped temperature feedback)")
     s = sub.add_parser("assess", help="judge a run against theory and typical values")
     s.add_argument("run"); s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true")
     s = sub.add_parser("diagnose", help="why a device does not converge, and a fix")
@@ -5361,7 +5406,7 @@ def main(argv=None):
         elif args.cmd == "run":
             P = run_device(args.device, args.out, sweep=not args.no_sweep, point=not args.no_point, amr=args.amr,
                            threads=args.threads, cap=True if args.cap else None, plot=not args.no_plot, log=say,
-                           cap_f=args.cap_f)
+                           cap_f=args.cap_f, selfheat=args.selfheat)
             txt = run_text(P)
             if args.assess:
                 Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n" + Ra.text(show_ok=True)

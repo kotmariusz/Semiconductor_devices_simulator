@@ -521,11 +521,38 @@ def t_fd():
     check("run NMOS with and without it: both converge, I_D within 3 % (the channel is barely degenerate)", ok, str(I))
 
 
+def t_selfheat():
+    section("16. Self-heating (0.3.0)")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    r = subprocess.run(exe + ["run", "NMOS", "--no-sweep", "--no-plot", "--json", "--selfheat", "Bulk=0",
+                              "--out", os.path.join(TMP, "sh_run")], capture_output=True, text=True, encoding="utf-8")
+    try:
+        sh = json.loads(r.stdout)["bias_point"]["self_heating"]
+        ok = (sh["sinks"] == ["Bulk"] and 300. < sh["T_dev"] <= sh["Tmax"] < 310. and abs(sh["P_joule"] + sh["P_rec"] - sh["P_VI"])
+              < 1e-6 * sh["P_VI"] and not sh["runaway"])
+    except Exception as e:
+        ok = False; sh = str(e)
+    check("run NMOS --selfheat Bulk=0: T_max a little above 300 K, the heat = sum V I", ok, str(sh)[:300] + r.stderr.strip()[-200:])
+    r = subprocess.run(exe + ["run", "NMOS", "--no-sweep", "--no-plot", "--selfheat", "Nowhere=0",
+                              "--out", os.path.join(TMP, "sh_run2")], capture_output=True, text=True, encoding="utf-8")
+    check("run --selfheat with a sink that is not a contact: refused with a message", r.returncode != 0 and "Nowhere" in r.stderr,
+          r.stderr.strip()[-200:])
+    dev = os.path.join(TMP, "nmos_sh.json")
+    subprocess.run(exe + ["derive", "NMOS", "--set", 'solver.selfheat={"on": true, "sinks": {}}', "-o", dev],
+                   capture_output=True, text=True, encoding="utf-8")
+    r = subprocess.run(exe + ["check", dev, "--json"], capture_output=True, text=True, encoding="utf-8")
+    try:
+        codes = [f["code"] for f in json.loads(r.stdout)["findings"]]
+    except Exception as e:
+        codes = [str(e)]
+    check("check: self-heating without a heat sink is an error (selfheat.nosink)", "selfheat.nosink" in codes, str(codes)[:200])
+
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd):
+                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

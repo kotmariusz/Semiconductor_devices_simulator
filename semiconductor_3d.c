@@ -8948,3 +8948,179 @@ double api3_get_Jz(int k) { return node_val(&gdev,9,(size_t)k); }
 double api3_get_mun(int k){ return node_val(&gdev,10,(size_t)k); }
 double api3_get_mup(int k){ return node_val(&gdev,11,(size_t)k); }
 double api3_get_R(int k)  { return node_val(&gdev,12,(size_t)k); }
+
+/* ================================================ self-heating (0.3.0)
+   The lattice heat equation of a DC solution, -div(kappa(T) grad T) = H, on
+   the device's mesh (box method, tensor meshes): the heat of each node is
+   the Joule heat of its edges, I_n (phi_n,a - phi_n,b) + I_p (phi_p,a -
+   phi_p,b) split half and half, and the recombination heat q U (phi_p -
+   phi_n) vol (generation counted as negative U) - together exactly the
+   power the contacts deliver, sum V I (Wachutka 1990 without the Peltier
+   and Thomson terms).  Heat leaves through the contacts named as heat sinks
+   (a thermal resistance R_th per unit area to T_amb, 0: held at T_amb);
+   every other boundary is adiabatic.  kappa(T) = kappa_300 (T/300)^-alpha
+   per material (Glassbrenner & Slack 1964 for Si), solved by Picard
+   iterations with a Jacobi-preconditioned CG. */
+static double TH_K300[NM_MAX], TH_ALPHA[NM_MAX]; static int TH_SET[NM_MAX];
+static void th_default(int id, double *k300, double *a){
+    switch(id){
+    case 0:  *k300=148.; *a=1.30; break;     /* Si (Glassbrenner & Slack 1964) */
+    case 1:  *k300=60.;  *a=1.25; break;     /* Ge (same) */
+    case 2:  *k300=55.;  *a=1.25; break;     /* GaAs (Ioffe NSM) */
+    case 3:  *k300=68.;  *a=1.40; break;     /* InP */
+    case 4:  *k300=370.; *a=1.50; break;     /* 4H-SiC (c axis; 490 in the basal plane) */
+    case 5:  *k300=130.; *a=1.40; break;     /* GaN (Ioffe; 230 in the best bulk crystals) */
+    case 6:  *k300=11.;  *a=0.;   break;     /* Al0.3Ga0.7As (alloy scattering, Adachi) */
+    case 7:  *k300=20.;  *a=0.;   break;     /* Al0.25Ga0.75N (alloy) */
+    case 8:  *k300=1.4;  *a=0.;   break;     /* SiO2 */
+    case 9:  *k300=1.8;  *a=0.;   break;     /* Al2O3, ALD film */
+    case 10: *k300=1.0;  *a=0.;   break;     /* HfO2 film */
+    case 11: *k300=3.0;  *a=0.;   break;     /* Si3N4 film */
+    case 12: *k300=0.026;*a=0.;   break;     /* void (air) */
+    default: *k300=237.; *a=0.;   break;     /* metal (Al) */
+    }
+}
+/* override a material's kappa_300 (W/m/K) and alpha; alpha < -50: back to the default */
+int api3_heat_kappa(int mi, double k300, double alpha){
+    if(mi<0 || mi>=NM_MAX) return 0;
+    if(alpha<-50.){ TH_SET[mi]=0; return 1; }
+    TH_SET[mi]=1; TH_K300[mi]=k300; TH_ALPHA[mi]=alpha; return 1;
+}
+double api3_heat_kappa_get(int mi, int which){
+    if(mi<0 || mi>=gdev.n_mats) return 0.;
+    double k,a; th_default(gdev.mats[mi].id,&k,&a);
+    if(TH_SET[mi]){ k=TH_K300[mi]; a=TH_ALPHA[mi]; }
+    return which ? a : k;
+}
+static double *g_heatH = NULL, *g_heatT = NULL; static size_t g_heatN = 0;
+/* the heat of every node (W) of the present solution into H; out[0] Joule,
+   out[1] recombination, out[2] sum V I of the contacts */
+static void heat_sources(Dev *d, double *H, double *out){
+    const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz; size_t N=NN(d);
+    memset(H,0,N*sizeof(double));
+    double PJ=0., PR=0.;
+    for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+        size_t k=IDX(i,j,l,Nx,Ny);
+        if(d->kind[k]!=K_SEMI) continue;
+        for(int dir=1;dir<6;dir+=2){                 /* (each edge once: to +x, +y, +z) */
+            size_t kb; double h,ar,Jn,Jp,Sn,Sp;
+            if(!nbr(d,i,j,l,dir,&kb,&h,&ar) || d->kind[kb]!=K_SEMI) continue;
+            face_flux(d,k,kb,h,ar,&Jn,&Jp,&Sn,&Sp);
+            double P=Jn*(d->phi_n[k]-d->phi_n[kb])+Jp*(d->phi_p[k]-d->phi_p[kb]);
+            H[k]+=0.5*P; H[kb]+=0.5*P; PJ+=P;
+        }
+        if(car_fix(d,k)) continue;
+        double R,a,b; recombK(d,k,&R,&a,&b);
+        double vol=volume(d,i,j,l), U=R*vol-(d->gii?d->gii[k]:0.);   /* (pairs / s) */
+        double P=Q*U*(d->phi_p[k]-d->phi_n[k]);
+        H[k]+=P; PR+=P;
+    }
+    double VI=0.; for(int c=0;c<d->n_cons;c++) VI+=d->cons[c].V*d->cons[c].I;
+    out[0]=PJ; out[1]=PR; out[2]=VI;
+}
+/* Solve the heat equation of the present solution.  Rth[c] per contact:
+   < 0 not a heat sink, else K m^2/W (0: at T_amb).  out: [0] T_max, [1] its
+   node, [2] Joule W, [3] recombination W, [4] sum V I W, [5] heat out of
+   the sinks W, [6] the power-weighted mean temperature rise K, [7] Picard
+   iterations, [8] CG iterations.  Returns 1, 0 when it cannot (no sink, an
+   unstructured mesh, no solution, no memory), -1 when CG did not converge.
+   The node temperatures stay for api3_heat_T. */
+int api3_heat_solve(const double *Rth, double Tamb, double *out){
+    Dev *d=&gdev; if(!d->allocated || !d->have_solution || d->unstr) return 0;
+    const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz; size_t N=NN(d);
+    if(g_heatN!=N){ free(g_heatH); free(g_heatT); g_heatH=calloc(N,sizeof(double)); g_heatT=calloc(N,sizeof(double)); g_heatN=N;
+                    if(!g_heatH || !g_heatT){ g_heatN=0; return 0; } }
+    double *H=g_heatH, *T=g_heatT, so[3];
+    heat_sources(d,H,so);
+    double *Gs=calloc(N,sizeof(double)), *kap=malloc(N*sizeof(double)), *C=malloc(7*N*sizeof(double));
+    double *r=malloc(N*sizeof(double)), *z=malloc(N*sizeof(double)), *p=malloc(N*sizeof(double)), *q=malloc(N*sizeof(double)), *x=malloc(N*sizeof(double));
+    unsigned char *fix=calloc(N,1);
+    int ok = Gs&&kap&&C&&r&&z&&p&&q&&x&&fix, nsink=0;
+    double k3[NM_MAX], al[NM_MAX];
+    for(int mi=0;mi<d->n_mats && ok;mi++){ th_default(d->mats[mi].id,&k3[mi],&al[mi]); if(TH_SET[mi]){ k3[mi]=TH_K300[mi]; al[mi]=TH_ALPHA[mi]; } }
+    for(int c=0;c<d->n_cons && ok;c++){
+        if(!(Rth && Rth[c]>=0.)) continue;
+        Con *cn=&d->cons[c]; nsink++;
+        FOR_CON_ANY(d,c,cn,{ if(Rth[c]==0.) fix[k]=1; else Gs[k]+=area/Rth[c]; });
+    }
+    int pic=0, cgt=0, conv=1;
+    if(ok && nsink){
+        for(size_t k=0;k<N;k++) T[k]=Tamb;
+        for(pic=1;pic<=60;pic++){
+            for(size_t k=0;k<N;k++){
+                int mi=d->mat_idx[k]; double kk=k3[mi], a=al[mi];
+                if(d->kind[k]==K_METAL && !d->mats[mi].insulator) { kk=237.; a=0.; }
+                kap[k]=kk*(a!=0. ? pow(fmax(T[k],1.)/300.,-a) : 1.);
+            }
+            /* the matrix: C[7k] diagonal, C[7k+1+dir] the off-diagonals */
+            for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+                size_t k=IDX(i,j,l,Nx,Ny); double *Ck=C+7*k; Ck[0]=0.;
+                for(int dir=0;dir<6;dir++){
+                    size_t kb; double h,ar; Ck[1+dir]=0.;
+                    if(!nbr(d,i,j,l,dir,&kb,&h,&ar)) continue;
+                    double g=2.*kap[k]*kap[kb]/(kap[k]+kap[kb]+1e-300)*ar/h;
+                    Ck[0]+=g; if(!fix[kb]) Ck[1+dir]=-g;
+                }
+                Ck[0]+=Gs[k];
+            }
+            /* A x = b in the deviation x = T - T_amb (fixed nodes: x = 0) */
+            for(size_t k=0;k<N;k++){ x[k]=fix[k]?0.:T[k]-Tamb; }
+            double bn=0.;
+            for(size_t k=0;k<N;k++) bn+=H[k]*H[k];
+            bn=sqrt(bn); if(!(bn>0.)) { for(size_t k=0;k<N;k++) T[k]=Tamb; break; }
+            #define TH_MV(v,w) for(int l_=0;l_<Nz;l_++) for(int j_=0;j_<Ny;j_++) for(int i_=0;i_<Nx;i_++){ \
+                size_t k_=IDX(i_,j_,l_,Nx,Ny); if(fix[k_]){ w[k_]=v[k_]; continue; } const double *Ck=C+7*k_; double s_=Ck[0]*v[k_]; \
+                for(int dir=0;dir<6;dir++){ size_t kb; double h,ar; if(Ck[1+dir]!=0. && nbr(d,i_,j_,l_,dir,&kb,&h,&ar)) s_+=Ck[1+dir]*v[kb]; } w[k_]=s_; }
+            TH_MV(x,q);
+            for(size_t k=0;k<N;k++){ r[k]= fix[k] ? 0. : H[k]-q[k]; z[k]= fix[k] ? 0. : r[k]/C[7*k]; }
+            memcpy(p,z,N*sizeof(double));
+            double rz=0.; for(size_t k=0;k<N;k++) rz+=r[k]*z[k];
+            int it;
+            for(it=0;it<20000;it++){
+                double rn=0.; for(size_t k=0;k<N;k++) rn+=r[k]*r[k];
+                if(sqrt(rn)<=1e-13*bn) break;
+                TH_MV(p,q);
+                double pq=0.; for(size_t k=0;k<N;k++) pq+=p[k]*q[k];
+                if(!(pq>0.)) break;
+                double a=rz/pq;
+                for(size_t k=0;k<N;k++){ x[k]+=a*p[k]; r[k]-=a*q[k]; z[k]= fix[k] ? 0. : r[k]/C[7*k]; }
+                double rz1=0.; for(size_t k=0;k<N;k++) rz1+=r[k]*z[k];
+                double bt=rz1/rz; rz=rz1;
+                for(size_t k=0;k<N;k++) p[k]=z[k]+bt*p[k];
+            }
+            #undef TH_MV
+            cgt+=it; if(it>=20000) conv=0;
+            double dT=0.;
+            for(size_t k=0;k<N;k++){ double t=Tamb+x[k]; dT=fmax(dT,fabs(t-T[k])); T[k]=t; }
+            if(dT<1e-7) break;
+        }
+    }
+    if(ok && nsink && out){
+        double Tm=-1e300, Sh=0., Sw=0., Po=0.; size_t km=0;
+        for(size_t k=0;k<N;k++){
+            if(T[k]>Tm){ Tm=T[k]; km=k; }
+            if(H[k]>0.){ Sh+=H[k]*(T[k]-Tamb); Sw+=H[k]; }
+            if(Gs[k]>0.) Po+=Gs[k]*(T[k]-Tamb);
+        }
+        /* the heat into the held nodes: their row's balance */
+        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+            size_t k=IDX(i,j,l,Nx,Ny); if(!fix[k]) continue;
+            double s=H[k];
+            for(int dir=0;dir<6;dir++){ size_t kb; double h,ar; if(!nbr(d,i,j,l,dir,&kb,&h,&ar)) continue;
+                double g=2.*kap[k]*kap[kb]/(kap[k]+kap[kb]+1e-300)*ar/h; s+=g*(T[kb]-T[k]); }
+            Po+=s;
+        }
+        out[0]=Tm; out[1]=(double)km; out[2]=so[0]; out[3]=so[1]; out[4]=so[2]; out[5]=Po;
+        out[6]= Sw>0. ? Sh/Sw : 0.; out[7]=pic; out[8]=cgt;
+    }
+    free(Gs); free(kap); free(C); free(r); free(z); free(p); free(q); free(x); free(fix);
+    if(!ok || !nsink) return 0;
+    return conv ? 1 : -1;
+}
+/* the node temperatures (K) of the last heat solve, and the heat (W) */
+int api3_heat_T(double *T, double *H){
+    size_t N=NN(&gdev); if(g_heatN!=N || !g_heatT) return 0;
+    if(T) memcpy(T,g_heatT,N*sizeof(double));
+    if(H) memcpy(H,g_heatH,N*sizeof(double));
+    return 1;
+}

@@ -2953,6 +2953,33 @@ def s38_small_signal_ac():
     check(38, "off state (Vg 0): C_gg from Im Y / w at 1 kHz against the quasi-static capacitance matrix", float(C[0, 0]),
           float(K["K"][ig, ig]), 0.01)
     check(38, "... C_gd (Miller): -Im Y(gate, drain) / w against -K[gate, drain]", float(-C[0, 1]), float(-K["K"][ig, idr]), 0.03)
+    _s38_traps()
+
+
+def _s38_traps():
+    """Admittance spectroscopy of a deep level (trap dynamics in AC): a reverse-biased p+/n Si diode with an
+    acceptor-like electron trap Ec - 0.40 eV (sigma 1e-15 cm^2, 1e15 cm^-3 in 1e16)."""
+    E, sig, Nt, Nd = 0.40, 1e-15, 1e15, 1e16
+    Wp, Wn = 300., 3000.; Ly = Wp + Wn
+    models = (M.M_DEFAULT & ~(M.M_BGN | M.M_TAU)) | M.M_TRD
+    regs = [M.Reg("Si", 0, 0, 0, 1000., Ly, 1000., "n", Nd, "n"), M.Reg("Si", 0, 0, 0, 1000., Wp, 1000., "p", 1e19, "p+")]
+    cons = [M.con_full(2, 0, -2., "Anode"), M.con_full(3, 0, 0., "Cathode")]
+    t = dict(Lx=1000., Ly=Ly, Lz=1000., Nx=2, Ny=260, Nz=2, regs=regs, cons=cons, dense_x=[], dense_y=[Wp], dense_z=[],
+             sheets=[], tau0=0., defects=[SD.Defect("Deep trap (custom)", shape="everywhere", density=Nt,
+                                                    level=("A", "Ec", E, sig, sig))])
+    M.setup_device(t, models=models, T=300.); M.api_resolve()
+    en = sig * math.sqrt(3 * KB * 300. / (0.26 * 9.1093837015e-31)) * 100. * 2.86e19 * math.exp(-E * Q / (KB * 300.))
+    f = np.logspace(1, 7, 61); w = 2 * np.pi * f
+    r = M.ac_matrix(M.con_groups(cons), f); Y = r["Y"][:, 0, 0]
+    C = Y.imag / w; Gp = np.where(f >= 1e3, Y.real / w, -np.inf)   # (below 1 kHz Re Y is at the solver's noise, ~1e-3 w C)
+    K = M.cap_matrix(cons, M.con_groups(cons), vapp=[-2., 0.], dV=5e-3)["K"][0, 0]
+    check(38, "deep level in a p+/n diode at -2 V (trap dynamics): C(10 Hz) = the quasi-static C (traps follow)",
+          float(C[0]), float(K), 2e-3)
+    check(38, "... C falls above the emission rate (traps cannot follow): C(10 MHz) / C(10 Hz)", float(C[-1] / C[0]),
+          0.95, 0.9995, "range", f"(e_n = {en:.3g} 1/s)")
+    k = int(np.argmax(Gp)); wp = w[k] / en
+    check(38, "... the conductance peak G_p/w at w = 2 e_n (admittance spectroscopy of a junction: Losee 1975)", wp, 1.8, 2.2,
+          "range", f"(peak at {f[k]:.3g} Hz, w/e_n = {wp:.2f})")
 
 
 def s39_fermi_dirac():
@@ -3013,6 +3040,66 @@ def s39_fermi_dirac():
     check(39, "a uniform n++ bar (1e20, 1 um) at 10 mV: the current with Fermi-Dirac = with Boltzmann (drift only)", Ib[1], Ib[0], 1e-6)
 
 
+def s40_self_heating():
+    print("40. Self-heating: the lattice heat equation against exact solutions (uniform heating, kappa(T) by the "
+          "Kirchhoff transform), the energy balance, the temperature feedback")
+    hs = L.api3_heat_solve; hs.restype = _I; hs.argtypes = [ctypes.POINTER(D3), D3, ctypes.POINTER(D3)]
+    L.api3_heat_kappa.restype = _I; L.api3_heat_kappa.argtypes = [_I, D3, D3]
+    L.api3_heat_T.restype = _I; L.api3_heat_T.argtypes = [ctypes.POINTER(D3), ctypes.POINTER(D3)]
+    o = (D3 * 9)(); T0 = 300.
+    Lb = 10e-6; xs = np.linspace(0, Lb, 201); Wd = 50e-9; A = Wd * Wd
+
+    def bar(Vb, sinks, k300, alpha):
+        stack1d([(0, 10000, "Si", 1e17, 0)], xs, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)])
+        L.api3_heat_kappa(0, k300, alpha)
+        L.api3_solve(); L.api3_set_contact_V(0, Vb); L.api3_resolve()
+        rc = hs((D3 * 2)(*sinks), T0, o)
+        N = len(xs) * 9; T = (D3 * N)(); L.api3_heat_T(T, None)
+        Tl = np.frombuffer(T, dtype=np.float64).copy().reshape(3, 3, len(xs))[1, 1, :]
+        return rc, Tl, o[4]
+    try:
+        k = 148.
+        rc, Tl, P = bar(1.0, (0., 0.), k, 0.)
+        H = P / (A * Lb); th = T0 + H * xs * (Lb - xs) / (2 * k)
+        check(40, "uniform Joule heating of a bar, both ends at T_0 (constant kappa): T(x) = T_0 + H x (L - x) / 2 kappa "
+              "(worst error / the rise)", float(np.max(np.abs(Tl - th)) / (th.max() - T0)), 0., 2e-3, "range",
+              f"(rise {th.max() - T0:.3f} K at {P * 1e6:.3f} uW)")
+        check(40, "... the heat into the sinks = the power sum V I", o[5], P, 1e-9)
+        rc, Tl, P = bar(1.0, (0., -1.), k, 0.)
+        check(40, "one end adiabatic: T(L) = T_0 + H L^2 / 2 kappa (the thermal resistance of the slab)",
+              float(Tl[-1] - T0), P / (A * Lb) * Lb ** 2 / (2 * k), 2e-3)
+        k0, al = 5., 1.3
+        rc, Tl, P = bar(1.0, (0., 0.), k0, al)
+        th_ = P / (A * Lb) * Lb ** 2 / (8 * k0)            # Kirchhoff: theta = int kappa/kappa0 dT obeys the linear equation
+        Tk = T0 * (1 + (1 - al) * th_ / T0) ** (1 / (1 - al))
+        check(40, f"kappa = {k0:g} (T/300)^-{al:g} W/m/K: T_max against the Kirchhoff-transform solution",
+              float(Tl.max() - T0), Tk - T0, 2e-3, "rel", f"(constant kappa would give {th_:.2f} K; Picard its {int(o[7])})")
+        rc, Tl, P = bar(1.0, (0., 0.), 1e9, 0.)
+        check(40, "kappa -> infinity: isothermal (T_max - T_0)", float(Tl.max() - T0), 0., 1e-6, "range")
+    finally:
+        L.api3_heat_kappa(0, 0., -100.)
+    # the energy balance with recombination heat: a forward p+/n diode, an NMOS
+    xd = M.graded_grid(20300, 300, [300])
+    stack1d([(0, 300, "Si", 0, 1e19), (300, 20300, "Si", 1e16, 0)], xd, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)])
+    L.api3_solve(); L.api3_set_contact_V(0, 0.7); L.api3_resolve()
+    hs((D3 * 2)(-1., 0.), T0, o)
+    check(40, "p+/n diode at 0.7 V: Joule + recombination heat = sum V I", o[2] + o[3], o[4], 1e-6, "rel",
+          f"(recombination share {o[3] / o[4] * 100:.1f} %)")
+    nm = "NMOS"; dv = M.template_device_json(nm, M.TEMPLATES[nm]())
+    t, solver, mdl, T, graded = M.device_from_json(dv)
+    cons = t["cons"]; vapp = [float(c.V) for c in cons]
+    ok, Vx, info = M.selfheat_point(t, solver, mdl, T, graded, cons, [], vapp, {"Bulk": 0.})
+    check(40, "NMOS (V_G = V_D = 1.5 V, bulk on an ideal heat sink): heat = sum V I (velocity saturation, all its models)",
+          info["P_joule"] + info["P_rec"], info["P_VI"], 1e-6)
+    I_sh = M.api_conI(1)
+    M.setup_device(t, solver=solver, models=mdl, T=info["T_dev"], graded=graded); M.run_point(cons, [], None, vapp)
+    check(40, f"... the feedback: the self-heated I_D = the isothermal I_D at T_dev = {info['T_dev']:.3f} K",
+          I_sh, M.api_conI(1), 1e-6, "rel", f"({info['its']} electrical solves; T_max {info['Tmax']:.2f} K)")
+    M.setup_device(t, solver=solver, models=mdl, T=T, graded=graded); M.run_point(cons, [], None, vapp)
+    I0 = M.api_conI(1)
+    check(40, "... and below the isothermal I_D at 300 K (the mobility falls with T)", I_sh / I0, 0.9, 1.0, "range")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -3022,7 +3109,7 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient,
             27: s27_newton, 28: s28_bjt_design, 29: s29_circuits, 30: s30_switching, 31: s31_netlist_cycles,
             32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
-            36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac}
+            36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac, 40: s40_self_heating}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3032,7 +3119,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

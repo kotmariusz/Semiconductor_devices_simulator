@@ -265,6 +265,20 @@ try:
         app.m_trd.set(False)
     step("trap dynamics: the Solver page switch, the model bit and the device file", trapdyn)
 
+    def fd_selfheat():                   # 0.3.0: Fermi-Dirac switch; self-heating of the bias point, the T map, the file
+        app._load("NMOS"); pump(0.4)
+        app.m_fd.set(True); assert app._models() & M.M_FD
+        d = app._device_json(); assert d["solver"].get("fermi_dirac") is True, d["solver"]
+        app.m_fd.set(False)
+        app.sh_on.set(True); app.sh_sinks.set("Bulk=0")
+        app._run(); wait()
+        log = app.res_log.get("1.0", "end"); assert "Self-heating: P =" in log and "T_max" in log, log[-500:]
+        assert app.sol is not None and app.sol.get("Tlat") is not None and app.sol["Tlat"].max() > 300.5, "T map"
+        app.nb.select(app.ts); app.sl_qty.set("lattice T"); app._upd_slice(); pump(0.4)
+        d = app._device_json(); assert d["solver"]["selfheat"] == {"on": True, "sinks": {"Bulk": 0.0}}, d["solver"]
+        app.sh_on.set(False); app.sh_sinks.set("")
+    step("Fermi-Dirac switch; self-heating of the bias point, the lattice-T slice, the device file", fd_selfheat)
+
     def panels():
         redraw = {"td": app._ddev, "ts": app._upd_slice, "tb": app._upd_band_plot, "tc": app._upd_curr_plot,
                   "tf": app._upd_fi_plot, "ti": app._replot_iv, "tt": app._plot_tr}

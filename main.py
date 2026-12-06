@@ -554,7 +554,7 @@ CMAP_KEYS=[("phi","Potential φ","RdBu_r"),("n","Electron density (slices)","Blu
            ("Efp","Hole quasi-Fermi level","Oranges"),("J","Current density |J| (slices)","hot"),
            ("mob","Mobility","YlOrRd"),("dop","Doping and charge (± maps)","RdBu_r"),
            ("gen","Avalanche and tunnelling","inferno"),("trap","Traps, quantum potential","magma"),
-           ("R","Recombination","PuOr"),("flow","Current tab maps","viridis"),
+           ("R","Recombination","PuOr"),("flow","Current tab maps","viridis"),("T","Lattice temperature","inferno"),
            ("E","Electric field |E| (comparison grid)","inferno"),
            ("sce","Carrier density (grid maps)","inferno")]
 CMAP_DEFAULT={k:d for k,_,d in CMAP_KEYS}
@@ -8285,6 +8285,93 @@ def ac_csv_text(R,cells=1.):
         lines.append(",".join(row))
     return "\n".join(lines)+"\n"
 
+# ── self-heating (0.3.0): the lattice heat equation of a DC solution, and a lumped temperature feedback ──
+_lib.api3_heat_solve.argtypes=[ctypes.POINTER(ctypes.c_double),ctypes.c_double,ctypes.POINTER(ctypes.c_double)]
+_lib.api3_heat_solve.restype=ctypes.c_int
+_lib.api3_heat_T.argtypes=[ctypes.POINTER(ctypes.c_double),ctypes.POINTER(ctypes.c_double)]; _lib.api3_heat_T.restype=ctypes.c_int
+_lib.api3_heat_kappa.argtypes=[ctypes.c_int,ctypes.c_double,ctypes.c_double]; _lib.api3_heat_kappa.restype=ctypes.c_int
+_lib.api3_heat_kappa_get.argtypes=[ctypes.c_int,ctypes.c_int]; _lib.api3_heat_kappa_get.restype=ctypes.c_double
+
+def selfheat_settings(so):
+    """The self-heating settings of a device file's solver dict: on, the heat
+    sinks {contact label: R_th in K cm^2/W (0: held at the ambient)}, the
+    ambient (None: the device's T), feedback (re-solve at the heated
+    temperature)."""
+    sh=(so or {}).get("selfheat") or {}
+    sinks={str(k):float(v) for k,v in (sh.get("sinks") or {}).items()}
+    Ta=sh.get("Tamb"); Ta=None if Ta in (None,"") else float(Ta)
+    return dict(on=bool(sh.get("on",False)),sinks=sinks,Tamb=Ta,feedback=bool(sh.get("feedback",True)))
+
+def parse_sinks(txt,strict=True):
+    """'Drain=0, Bulk=0.5' -> {'Drain': 0.0, 'Bulk': 0.5} (R_th in K cm^2/W; a bare name: 0)."""
+    out={}
+    for part in str(txt or "").replace(";",",").split(","):
+        part=part.strip()
+        if not part: continue
+        k,_,v=part.partition("=")
+        try: out[k.strip()]=float(v) if v.strip() else 0.
+        except ValueError:
+            if strict: raise ValueError(f"'{part}': write contact=R_th (K·cm²/W)")
+    return out
+
+def selfheat_text(info):
+    """One line on a self-heated bias point."""
+    if not info.get("ok",False) and info.get("Tmax") is None: return "Self-heating: no heat map ("+str(info.get("why",""))+")"
+    return (f"Self-heating: P = {info['P_VI']:.4g} W, T_max = {info['Tmax']:.2f} K, device T = {info['T_dev']:.2f} K "
+            f"(ambient {info['Tamb']:.1f} K), R_th = {info['Rth']:.4g} K/W per cell, sinks {', '.join(info['sinks'])}, "
+            f"{info['its']} electrical solve{'s' if info['its']!=1 else ''}"
+            +(" - RUNAWAY" if info.get("runaway") else "")
+            +f"; energy check: heat {info['P_joule']+info['P_rec']:.4g} W vs ΣV·I")
+
+def heat_map(cons,sinks,Tamb):
+    """Solve the heat equation of the solution in the core.  sinks: {contact
+    label: R_th (K cm^2/W)}; every other boundary is adiabatic.  -> dict(ok,
+    Tmax, at (node), P_joule, P_rec, P_VI (sum V I), P_out (into the sinks),
+    dT_w (power-weighted mean rise), Rth (K/W per simulated cell:
+    (T_max - T_amb) / P), T (node temperatures, (Nz, Ny, Nx)), H (W per node))
+    or dict(ok=False, why)."""
+    R=[-1.]*len(cons); named=set()
+    for i,c in enumerate(cons):
+        key=getattr(c,"label","") or f"C{i}"
+        for nm,v in (sinks or {}).items():
+            if nm==key or nm==getattr(c,"net","") and nm:
+                R[i]=max(0.,float(v))*1e-4; named.add(nm)          # K cm^2/W -> K m^2/W
+    if not any(r>=0 for r in R): return dict(ok=False,why="no contact is a heat sink")
+    o=(ctypes.c_double*9)()
+    rc=_lib.api3_heat_solve((ctypes.c_double*len(R))(*R),float(Tamb),o)
+    if rc==0: return dict(ok=False,why="no solution, a prism mesh or no memory")
+    nx,ny,nz=api_Nx(),api_Ny(),api_Nz()
+    T=(ctypes.c_double*(nx*ny*nz))(); H=(ctypes.c_double*(nx*ny*nz))()
+    _lib.api3_heat_T(T,H)
+    Ta=np.frombuffer(T,dtype=np.float64).copy().reshape(nz,ny,nx); Ha=np.frombuffer(H,dtype=np.float64).copy().reshape(nz,ny,nx)
+    P=o[4]
+    return dict(ok=rc==1,Tmax=o[0],at=int(o[1]),P_joule=o[2],P_rec=o[3],P_VI=P,P_out=o[5],dT_w=o[6],picard=int(o[7]),
+                cg=int(o[8]),Rth=(o[0]-Tamb)/P if P>0 else float("nan"),T=Ta,H=Ha,Tamb=float(Tamb),sinks=sorted(named))
+
+def selfheat_point(t,solver,models,Tamb,graded,cons,flt,vapp,sinks,feedback=True,tol=0.05,maxit=12,log=None):
+    """A self-heated bias point (phase 1, lumped): solve at T, the heat map,
+    then the whole device again at T_amb + the power-weighted mean rise, until
+    that temperature moves by less than tol K.  -> (ok, Vx, info) with info =
+    the last heat map plus T_dev, its, history; the core holds the last
+    solution (at T_dev)."""
+    log=log or (lambda *a:None)
+    T=float(Tamb); hist=[]; ok=False; Vx=None; hm=None; runaway=False
+    for it in range(1,(maxit if feedback else 1)+1):
+        setup_device(t,solver=solver,models=models,T=T,graded=graded)
+        ok,Vx=run_point(cons,flt,None,vapp)
+        if not ok: break
+        hm=heat_map(cons,sinks,Tamb)
+        if not hm.get("ok"): break
+        Tn=Tamb+hm["dT_w"]; hist.append((T,hm["P_VI"],hm["Tmax"]))
+        log(f"self-heating {it}: T = {T:.2f} K, P = {hm['P_VI']:.4g} W, T_max = {hm['Tmax']:.2f} K")
+        if not feedback or abs(Tn-T)<tol: break
+        if not np.isfinite(Tn) or Tn>Tamb+600.:
+            log("self-heating: the temperature runs away (above T_amb + 600 K) - stopped"); runaway=True; break
+        if len(hist)>=3 and (hist[-1][0]-hist[-2][0])*(Tn-T)<0: Tn=0.5*(T+Tn)   # (an oscillation: halve)
+        T=Tn
+    info=dict(hm or {}); info.update(T_dev=T,its=len(hist),history=hist,feedback=feedback,runaway=runaway)
+    return ok,Vx,info
+
 def cap_matrix_ac(groups,f):
     """The capacitance matrix at the frequency f (Hz) from small-signal AC at
     the present solution: K[i,j] = Im Y_ij / w (F per simulated cell) of the
@@ -9746,6 +9833,8 @@ class App(tk.Tk):
         self.m_btb=tk.BooleanVar(value=False)         # band-to-band tunnelling (Zener)
         self.m_trd=tk.BooleanVar(value=False)         # trap dynamics in transients
         self.m_fd=tk.BooleanVar(value=False)          # Fermi-Dirac statistics
+        self.sh_on=tk.BooleanVar(value=False)         # self-heating of the bias point (0.3.0)
+        self.sh_sinks=tk.StringVar(value="")          # heat sinks: "Drain=0, Bulk=0.5" (contact = R_th K cm²/W)
         # light (Solver page): semioptics' settings
         self.lt_on=tk.BooleanVar(value=False); self.lt_spec=tk.StringVar(value="AM1.5G")
         self.lt_suns=tk.DoubleVar(value=1.0); self.lt_wl=tk.DoubleVar(value=850.); self.lt_P=tk.DoubleVar(value=10.)
@@ -11319,6 +11408,9 @@ class App(tk.Tk):
         self._L(fm,"empty = material",20,2)
         self._L(fm,"4H-SiC c-axis",21,0); self._CB(fm,self.caxis,list(CAXES),21,1,w=5)
         self._L(fm,"along it: μn +20 %, μp −13 %",21,2)
+        ttk.Checkbutton(fm,text="Self-heating of the bias point (Run)",variable=self.sh_on).grid(row=22,column=0,columnspan=3,sticky="w",padx=4,pady=(6,1))
+        self._L(fm,"Heat sinks",23,0); self._E(fm,self.sh_sinks,23,1,14)
+        self._L(fm,"contact = R_th K·cm²/W, e.g. Drain=0",23,2)
         for k,(txt,var) in enumerate([("Band-gap narrowing (Klaassen)",self.m_bgn),
                                       ("SRH lifetime τ(N)",self.m_tau),
                                       ("Velocity saturation",self.m_vsat),
@@ -11358,6 +11450,15 @@ class App(tk.Tk):
                       "lattice sites, Al 225 meV), so only part of the dopants give up their carriers - at 300 K "
                       "~6 % of 1e18 cm⁻³ aluminium. Depleted regions are fully ionised. Off: every dopant ionised, "
                       "as before v0.2.5. Silicon and the other materials are always fully ionised.")
+        self._hint(fr,"Self-heating (0.3.0, phase 1): after the bias point converges, the lattice heat equation "
+                      "is solved on the device's mesh - Joule heat of the electron and hole currents plus "
+                      "recombination heat (together exactly the power ΣV·I), heat leaving through the contacts named "
+                      "as heat sinks (R_th per unit area to the ambient; 0 = held at the ambient), adiabatic "
+                      "elsewhere, κ(T) per material. Then the whole device is solved again at the ambient plus the "
+                      "power-weighted mean temperature rise, until it settles (a lumped feedback: one temperature "
+                      "for the electrical models, not yet the map itself). The map: Slices → 'lattice T'. The cell "
+                      "is a slice of the die: lateral spreading across the die and the package are not modelled - "
+                      "put them into the sink's R_th. Sweeps and transients stay isothermal. Off: isothermal.")
         self._hint(fr,"4H-SiC c-axis: the hexagonal crystal conducts electrons about 20 % better along its "
                       "c-axis than across it, holes about 13 % worse (Burin et al. 2024). The low-field mobility "
                       "of the material data is the in-plane value; edges along the c-axis get μ∥ (on the "
@@ -11608,7 +11709,7 @@ class App(tk.Tk):
         self._radio_axes(cf,self.sl_axis,self._upd_slice,"Slice normal")
         tk.Label(cf,text="Quantity",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(12,2))
         qtys=["phi","log10(n)","log10(p)","Ec","Ev","Efn","Efp","log10|J|","mobility µn","log10|R|","net doping","ionised doping",
-              "log10|J gate|","Λn quantum","trap density","trapped charge","log10 G avalanche","log10 G light"]
+              "log10|J gate|","Λn quantum","trap density","trapped charge","log10 G avalanche","log10 G light","lattice T"]
         cb=ttk.Combobox(cf,textvariable=self.sl_qty,values=qtys,state="readonly",width=13,font=self.F["ui"])
         cb.pack(side=tk.LEFT,padx=2); cb.bind("<<ComboboxSelected>>",lambda _:self._upd_slice())
         ttk.Separator(cf,orient="vertical").pack(side=tk.LEFT,fill=tk.Y,padx=6,pady=2)
@@ -13390,11 +13491,20 @@ class App(tk.Tk):
                       max(0.05,float(self.amr_kappa.get())))
             except Exception:
                 messagebox.showerror("Cannot run","Adaptive mesh refinement: passes, max nodes and threshold must be numbers."); return
+        sh=None
+        if self.sh_on.get():
+            try: sh=parse_sinks(self.sh_sinks.get())
+            except ValueError as e: messagebox.showerror("Cannot run",f"Self-heating: {e}"); return
+            if not sh: messagebox.showerror("Cannot run","Self-heating: name at least one heat-sink contact on the Solver page "
+                                            "(e.g. Drain=0)."); return
+            if amr: messagebox.showerror("Cannot run","Self-heating and adaptive mesh refinement do not combine yet: "
+                                         "turn one of them off."); return
+            if t.get("mesh")=="tri": messagebox.showerror("Cannot run","Self-heating works on the rectangular mesh only."); return
         self.sv.set(f"Solving {self.tname} ({nn:,} nodes{', prisms' if t.get('mesh')=='tri' else ''}"
-                    f"{', adaptive mesh' if amr else ''})…")
+                    f"{', adaptive mesh' if amr else ''}{', self-heating' if sh else ''})…")
         def work(job):
             fresh=self._prepare(job,t,solver,models,T,graded,sig,reuse)
-            info=[]
+            info=[]; shi=None
             if amr:
                 base=dict(t); base["amr"]=None
                 N0=int(np.prod([len(a) for a in make_grid(base,graded)]))
@@ -13403,17 +13513,23 @@ class App(tk.Tk):
                 if info:                                  # the C state is the refined device now
                     self._c_sig=device_signature(t,solver,models,T,graded); self._grid=tuple(make_grid(t,graded))
                     fresh=True
+            elif sh is not None:
+                ok,Vx,shi=selfheat_point(t,solver,models,T,graded,cons,flt,vapp,sh)
+                self._c_sig=None                          # (the core is at T_dev now)
+                fresh=True
             else:
                 ok,Vx=run_point(cons,flt,job,vapp)
             self._c_ok=True
             s=pull()
+            if s is not None and shi and shi.get("T") is not None and s.get("mesh")!="tri":
+                s["Tlat"]=shi["T"]
             if s is not None:
                 s["dev"]=dict(regs=t["regs"],cons=cons,sheets=t.get("sheets",[]),L=(t["Lx"],t["Ly"],t["Lz"]),
                               defects=t.get("defects") or [])
                 s["models"]=models
             return dict(ok=ok,Vx=Vx,s=s,fresh=fresh,dt=time.time()-job.t0,flt=flt,cons=cons,vapp=vapp,
                         its=api_stat(3),stopped=job.stop,notes=list(_DEFECT_NOTES) if t.get("defects") else [],
-                        amr=copy.deepcopy(t.get("amr")) if amr else None,amr_info=info,amr_on=bool(amr))
+                        amr=copy.deepcopy(t.get("amr")) if amr else None,amr_info=info,amr_on=bool(amr),sh=shi,Tamb=T)
         self._start(job,work,self._run_done)
 
     def _defect_notes(self,r):
@@ -13442,6 +13558,12 @@ class App(tk.Tk):
         self.sv.set(f"{self.tname}: {state} in {dt:.1f} s{extra}")
         self._log(f"Run {self.tname}: {state}, {dt:.1f} s, Gummel its {r['its']}"+extra)
         self._fill_results(s,r["cons"],r["vapp"],r["flt"],r.get("Vx"))
+        shi=r.get("sh")
+        if shi:
+            self._log(selfheat_text(shi))
+            if shi.get("runaway"): messagebox.showwarning("Self-heating","The temperature runs away (above T_amb + 600 K): "
+                                                          "thermal runaway at this bias, or the sinks' R_th is too large for "
+                                                          "the power of this small cell.")
         if s:
             self._new_solution_views()
             self.nb.select(self.tb)
@@ -15243,6 +15365,10 @@ class App(tk.Tk):
                 return (np.where(semi&(G>0),np.log10(np.maximum(G,1e-300)),np.nan),cmap_for("gen"),
                         "log₁₀ G impact ionisation + band-to-band (cm⁻³s⁻¹)"
                         +("" if self.sol.get("models",0)&(M_II|M_BTB) else " - avalanche and band-to-band off"))
+            if qty=="lattice T":
+                Tl=s.get("Tlat")
+                if Tl is None: return np.full_like(s["phi"],np.nan),cmap_for("T"),"lattice T (K) - none: Solver page → Self-heating"
+                return np.asarray(Tl,float),cmap_for("T"),"lattice temperature T (K)"
             if qty=="Λn quantum":
                 return (np.where(semi,s.get("Lqn",np.zeros_like(s["phi"])),np.nan),cmap_for("trap"),
                         "Λn quantum potential (eV)"+("" if self.sol.get("models",0)&M_QC else " - MLDA off"))
@@ -16278,7 +16404,8 @@ class App(tk.Tk):
                                lombardi=self.m_lb.get(),tunnel=self.m_tun.get(),
                                metal_te=self.m_te.get(),metal_tunnel=self.m_sbt.get(),
                                avalanche=self.m_ii.get(),ionisation=self.m_inc.get(),btbt=self.m_btb.get(),
-                               trapdyn=self.m_trd.get(),fermi_dirac=self.m_fd.get(),tau0=self.tau0.get(),caxis=self.caxis.get()))
+                               trapdyn=self.m_trd.get(),fermi_dirac=self.m_fd.get(),tau0=self.tau0.get(),caxis=self.caxis.get(),
+                               selfheat=dict(on=bool(self.sh_on.get()),sinks=parse_sinks(self.sh_sinks.get(),strict=False))))
     def _open_device(self):
         if self.busy: return
         p=filedialog.askopenfilename(filetypes=[("SemiSim device","*.json"),("All files","*")])
@@ -17820,6 +17947,8 @@ class App(tk.Tk):
             v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche","btbt","trapdyn","fermi_dirac") else
                                          True if k in ("metal_te","metal_tunnel","ionisation") else v.get()))
         self.tau0.set(str(so.get("tau0","") or ""))
+        _sh=selfheat_settings(so); self.sh_on.set(_sh["on"])
+        self.sh_sinks.set(", ".join(f"{k}={v:g}" for k,v in _sh["sinks"].items()))
         self.caxis.set(caxis_of(so))
         self.dc_method.set(dc_method((0,)*7+(so.get("method","auto"),)))
         a=d.get("ac") or {}
