@@ -23,7 +23,8 @@
   matrix at every point from small-signal AC at that frequency instead of
   quasi-statically - an MOS capacitor's inversion layer no longer follows
   at 1 MHz, so C stays at its minimum (C_ox in series with the depletion
-  layer) in inversion.
+  layer) in inversion. The C-V panel's title (and the agent's `iv.png`)
+  names the frequency.
 - Fermi-Dirac statistics (Solver page; `solver.fermi_dirac`; off by
   default): n = N_c F_1/2(η), p likewise. F_1/2, its derivative and its
   inverse from a table with Hermite interpolation (relative error ~1e-14
@@ -81,6 +82,8 @@
   panels; they now draw at 100 dpi like the main window's plots.
   `tools/screenshots.py` ignores a matplotlibrc, so the pictures show
   matplotlib's own fonts.
+- File → Export visible plot works on the Transient tab (since 0.2.7 it
+  said the tab had no plot) and the new AC tab.
 - Known limits: with Fermi-Dirac on, 57 of the 58 templates checked
   converge at their bias; the Si lateral PNP LDO (LM2940), solved by the
   Gummel loop, stalls at about 40 mV.

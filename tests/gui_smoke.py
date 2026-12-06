@@ -214,6 +214,8 @@ try:
         for key, _ in app._PANELS["ta"]:
             app.pv["ta"][key].set(False); app._plot_ac(); pump(0.1); app.pv["ta"][key].set(True)
         app._plot_ac(); pump(0.2)
+        png = os.path.join(TMP, "ac.png"); M.filedialog.asksaveasfilename = lambda *a, **k: png
+        app.nb.select(app.ta); pump(0.2); app._xplt(); assert os.path.getsize(png) > 10000   # File → Export visible plot
         app.ac_out.set(M.AC_ONEPORT); app._sweep(); wait()
         assert app.acd["R"]["m"]["kind"] == "one" and np.all(app.acd["R"]["m"]["C"] > 0)
         js = app._device_json(); assert js["run"] == "ac" and js["ac"]["inp"] == "Gate", js.get("ac")
@@ -474,6 +476,8 @@ try:
         for v in (0, 20, 59): app.tr_scale.set(v); pump(0.3)
         app._tr_show_snap(); wait()
         for tab in (app.tb, app.ts, app.tc, app.tt): app.nb.select(tab); pump(0.4)
+        png = os.path.join(TMP, "rr.png"); M.filedialog.asksaveasfilename = lambda *a, **k: png
+        app._xplt(); assert os.path.getsize(png) > 10000                   # File → Export visible plot (Transient tab)
         gif, p = os.path.join(TMP, "rr.gif"), os.path.join(TMP, "rr.npz")
         M.filedialog.asksaveasfilename = lambda *a, **k: gif; app._tr_gif(); pump(0.2)
         M.filedialog.asksaveasfilename = lambda *a, **k: p; app._save_results(); pump(0.3)

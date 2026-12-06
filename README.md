@@ -88,7 +88,7 @@ swept out of the n⁻ region.
 
 Stabilized cycles: the same diode as a half-wave rectifier charging a 5 µF smoothing capacitor with a
 200 Ω load. The run goes on until a cycle repeats the one before; the capacitor's slow charge-up is
-extrapolated (▼) and verified, so it is stable after 15 cycles instead of ~85 - V_load 78.9 V, ripple
+extrapolated (▼) and verified, so it is stable after 15 cycles instead of 77 - V_load 79.0 V, ripple
 0.92 V. The numbers and the maps come from the shaded stabilized cycle.
 
 ![Transient tab: stabilized cycles of a PiN half-wave rectifier with a smoothing capacitor, the load voltage with its extrapolations and the shaded stabilized cycle](docs/screenshots/transient_stabilized_cycles.png)
@@ -99,6 +99,19 @@ first pulse builds the load current, the second turns the switch on into the con
 I_RM −42.7 A, t_rr 197 ns, Q_rr 4.3 µC.
 
 ![Circuit netlist: double-pulse test of a PiN diode - node voltages, the device's and the circuit's currents](docs/screenshots/circuit_double_pulse.png)
+
+**Small-signal AC** (Sweep page → Small-signal AC): the NMOS template driven at its gate, the drain as
+the output. The current gain |h21| and Mason's unilateral gain U fall through 1 at f_T = 28.4 GHz and
+f_max = 110 GHz; next to them the capacitances Im Y/ω and the conductances Re Y against frequency.
+
+![AC tab: NMOS from gate to drain - |h21| and U with f_T and f_max, the capacitances and the conductances against frequency](docs/screenshots/ac_nmos.png)
+
+**Self-heating** (Solver page → Self-heating of the bias point): the VDMOS cell at V_DS = 5 V (47.5 µW in
+the simulated cell), its drain held at 300 K as the heat sink. The heat equation on the device's mesh puts the
+top of the cell, around the channel and the JFET neck, 2.1 K above the ambient; the device is then
+solved again at its mean temperature, 302.0 K.
+
+![Self-heating: lattice temperature of the VDMOS cell in the 3D Slicer, with the Fermi-Dirac and self-heating switches on the Solver page](docs/screenshots/selfheat_vdmos.png)
 
 **BJT design** (Analysis → BJT design): four effects that limit a bipolar transistor, each with a plain
 design and two ways to fight it - emitter fingers and ballast against current crowding, a selectively

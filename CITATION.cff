@@ -12,17 +12,22 @@ repository-code: "https://github.com/kotmariusz/Semiconductor_devices_simulator"
 abstract: >-
   A 3-D drift-diffusion simulator for semiconductor devices with a Python/Tk
   interface and a C (OpenMP) core: box method on graded rectangular or
-  triangular-prism meshes, Scharfetter-Gummel fluxes, impact ionisation,
-  68 device templates, implanted and diffused doping profiles, a 4H-SiC
-  MOSFET channel model with incomplete ionisation and c-axis anisotropy,
-  current-flow animation, R_DS(on) and quasi-static capacitance extraction,
-  comparison grids of device variants with field maps and breakdown and
-  on-resistance tables, a short-channel-effects comparison of planar, FinFET
-  and gate-all-around transistors, transient (time-domain) simulation with
-  BDF time stepping, an external R-L circuit and a load capacitor (reverse
-  recovery, rectification, stabilized periodic cycles), a command-line agent
-  toolkit that designs, checks and runs devices, results files, and a
-  validation suite of 344 checks against closed-form theory.
+  triangular-prism meshes, Scharfetter-Gummel fluxes, a coupled Newton solver
+  with its own sparse direct solver and a Gummel loop, impact ionisation and
+  band-to-band tunnelling, Fermi-Dirac statistics, 86 device templates,
+  implanted and diffused doping profiles, a 4H-SiC MOSFET channel model with
+  incomplete ionisation and c-axis anisotropy, light (AM1.5G or one
+  wavelength), defects with trap dynamics, current-flow animation, R_DS(on)
+  and capacitance extraction, small-signal AC (the admittance matrix Y(f),
+  f_T, f_max and a high-frequency C-V), self-heating of the bias point
+  (the lattice heat equation with heat-sink contacts), sweeps driven by a
+  voltage, a current, a load line or along the curve (snapback), comparison
+  grids of device variants, transient (time-domain) simulation with BDF time
+  stepping and SPICE-like circuit netlists (reverse recovery, switching,
+  double-pulse tests, gate charge, rectification, stabilized periodic
+  cycles), a command-line agent toolkit that designs, checks, runs, tunes
+  and judges devices, results files, and a validation suite of 401 checks
+  against closed-form theory.
 keywords:
   - semiconductor device simulation
   - drift-diffusion
@@ -30,5 +35,7 @@ keywords:
   - finite volume method
   - Scharfetter-Gummel
   - transient simulation
+  - small-signal AC analysis
+  - self-heating
   - Python
   - OpenMP

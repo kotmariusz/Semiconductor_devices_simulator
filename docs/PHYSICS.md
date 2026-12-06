@@ -350,9 +350,17 @@ flowchart TD
   $`C`$ (with a resistor across it) in series. In the Newton path the
   circuit adds one unknown, the terminal voltage, and one equation, solved
   together with the device; in the Gummel path a secant iteration finds the
-  terminal voltage that satisfies the circuit.
-* Traps and dopant ionisation stay in equilibrium with the carriers at
-  every instant (no transient trapping).
+  terminal voltage that satisfies the circuit. A circuit netlist (since
+  0.2.9: R, L, C, sources, compact diodes, switches, a DC motor) is reduced
+  at every time level to its Norton equivalent at up to four device ports,
+  $`G V + I = S`$, and the port voltages join the coupled Newton system -
+  one bordered column per port.
+* Dopant ionisation stays in equilibrium with the carriers at every
+  instant. Deep traps do too, unless trap dynamics is on (since 0.2.9):
+  then every level's occupancy $`f`$ is a state of its own, filled and
+  emptied at its capture and emission rates by the same BDF formula,
+  $`\partial f/\partial t = c_n n (1-f) + e_p (1-f) - (e_n + c_p p) f`$,
+  with its derivatives in the Newton rows of its node.
 
 The animation is the template `Transient: Si PiN reverse recovery (t_rr)`:
 a 600 V diode carries 10 A, then the source swings to −300 V. The current
@@ -380,7 +388,7 @@ $`\rho`$, the remaining distance is about $`d\,\rho/(1-\rho)`$ for a last
 change $`d`$.
 
 A smoothing capacitor makes this slow: it charges by a small fraction per
-cycle (a 5 µF capacitor with 200 Ω across it takes about 85 cycles). Its
+cycle (a 5 µF capacitor with 200 Ω across it takes about 80 cycles). Its
 voltage at the cycle ends then approaches its limit geometrically, and
 Aitken's $`\Delta^2`$ extrapolation jumps there,
 
@@ -392,7 +400,7 @@ once four cycle ends since the last jump shrink consistently: the ratios
 $`r`$ of the last two changes lie between 0.3 and 0.999 and agree to within
 $`(1-r)/4`$. The cycles after the jump verify it: the run only stops when a whole cycle
 repeats. The capacitor template is stable after about 15 cycles instead of
-85; validate.py compares the extrapolated search with plain cycling and
+77; validate.py compares the extrapolated search with plain cycling and
 with the exact phasor solution of an RC circuit around a resistor bar.
 
 ### Small-signal AC (0.3.0)

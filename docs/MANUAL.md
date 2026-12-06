@@ -681,9 +681,11 @@ the mesh leaves out - a substrate is ρ·t: 4H-SiC 20 mΩ·cm × 350 µm =
 2 mΩ·cm × 100 µm = 0.02 mΩ·cm² - plus contact resistivity. `Package` (mΩ)
 adds bond wires and leads (TO-220/TO-247: about 0.5-2 mΩ).
 
-**Capacitances.** `Capacitances (quasi-static C-V)` on the Sweep page adds,
-at every point, the capacitance matrix C_ij = dQ_i/dV_j: each terminal is
-moved by a few mV and re-solved (2-4 extra solves per point). A terminal's
+**Capacitances.** `Capacitances (C-V)` on the Sweep page adds, at every
+point, the capacitance matrix C_ij = dQ_i/dV_j: each terminal is moved by a
+few mV and re-solved (2-4 extra solves per point) - quasi-static; with `at f
+(Hz)` above 0 the matrix comes from small-signal AC at that frequency instead
+(a high-frequency C-V, see Small-signal AC). A terminal's
 charge is Gauss's law around its part of the device - its contact nodes and
 the semiconductor of the same majority carrier connected to them (the n-drift
 region belongs to the drain, a p-body tied to the source to the source); a
@@ -702,8 +704,10 @@ The method is exact at low frequency in the off state, where no DC current
 joins two terminals: it is then reciprocal (C_gd = C_dg) and conserves charge,
 and the I-V tab reports both errors. With a channel on, its charge is split
 between source and drain where their regions meet (an approximation, flagged).
-There is no AC solver: no high-frequency MOS curve and no switching gate
-charge.
+This is the low-frequency picture. The high-frequency MOS curve comes from
+small-signal AC (`at f (Hz)` above 0, since 0.3.0), and the switching gate
+charge from a transient with a current into the gate (the template `Circuit:
+gate charge, Si power MOSFET`, since 0.2.9).
 
 **Gate oxide field.** The Results tab title shows the largest field in the
 insulators and where it is - a design limit of SiC trench MOSFETs (about
@@ -1006,8 +1010,8 @@ was stable.
 | Template | Result |
 |---|---|
 | `Transient: Si PiN reverse recovery (t_rr)` - 600 V PiN, 10 mm², τ = 1 µs; 10 A, then the source ramps to −300 V (−52 A/µs) | I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC, softness 1.8 |
-| `Transient: Si PiN rectifier vs frequency` - the same diode on a ±100 V sine through 10 Ω | 100 kHz: η = 0.895, I_RM −3.2 A, 4.5 W; change the frequency or τ0 (Solver page) |
-| `Transient: Si PiN half-wave rectifier with capacitor` - the same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | stable after 15 cycles (3 jumps of the capacitor's voltage; plain cycling: 84): V_load 78.9 V, ripple 0.92 V, 31 W into the load, 1.85 W in the diode; each turn-off's Q_rr (1.39 µC) is drawn back out of the capacitor |
+| `Transient: Si PiN rectifier vs frequency` - the same diode on a ±100 V sine through 10 Ω | 100 kHz: η = 0.894, I_RM −3.2 A, 4.5 W; change the frequency or τ0 (Solver page) |
+| `Transient: Si PiN half-wave rectifier with capacitor` - the same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | stable after 15 cycles (3 jumps of the capacitor's voltage; plain cycling: 77): V_load 79.0 V, ripple 0.92 V, 31 W into the load, 1.84 W in the diode; each turn-off's Q_rr (1.39 µC) is drawn back out of the capacitor |
 
 **Why a rectifier stops rectifying.** While the PiN diode conducts, its n⁻
 region fills with an electron-hole plasma of about lifetime × current. When
@@ -1129,12 +1133,16 @@ R_G's, and the energy balances (1e-9).
 
 Sweep page → mode `Small-signal AC`, then `∿ Run AC` (F6). The device is solved at the
 voltages of the Contacts page; then a small sinusoidal voltage on the input terminal is
-followed at every frequency from f0 to f1 (points per decade). The AC tab shows the
-admittance matrix Y(f) - the AC current of every terminal for 1 V on each: |Y| and its
-phase; for a two-port (input and output set) the short-circuit current gain |h21| and
-Mason's unilateral gain U, with f_T (|h21| = 1) and f_max (U = 1); for a one-port C(f) =
-Im Y/ω and G(f) = Re Y. g_m, g_ds, C_gg, C_gd, C_in and C_rss are in the results text; the
-CSV and the results file keep every frequency.
+followed at every frequency from f0 to f1 (points per decade). The result is the
+admittance matrix Y(f) - the AC current of every terminal for 1 V on each - and the AC tab
+draws it in three panels: the gains (for a two-port, input and output set: the
+short-circuit current gain |h21| and Mason's unilateral gain U, with f_T at |h21| = 1 and
+f_max at U = 1; for a one-port, |Z|), the capacitances C = Im Y/ω and the conductances
+G = Re Y. g_m, g_ds, C_gg, C_gd, C_in and C_rss are in the line above the plots; the CSV
+and the results file keep every frequency. The other terminals are tied together as the
+common one (the plot's title names them).
+
+![AC tab: the NMOS template from gate to drain - |h21| and U with f_T and f_max, the capacitances and the conductances against frequency](screenshots/ac_nmos.png)
 
 The device's DC equations are linearised at the bias point, (J + jωC) δx = b (Laux 1985).
 Every model that the Newton solver lags - field-dependent mobility, tunnelling, the metal
@@ -1184,6 +1192,8 @@ holds the drain at the ambient, `Drain=0.5, Gate=20` adds a package and a weak p
 the gate. The ambient is the Solver page's temperature. Device files:
 `solver.selfheat = {"on": true, "sinks": {"Drain": 0}}`; agent: `run DEVICE --selfheat
 "Drain=0"`.
+
+![Self-heating: the VDMOS template at V_DS = 5 V with its drain held at 300 K - the lattice temperature in the 3D Slicer, 2.1 K above the ambient at the top of the cell](screenshots/selfheat_vdmos.png)
 
 After the bias point converges, the lattice heat equation −∇·(κ(T)∇T) = H is solved on the
 device's mesh. H is the Joule heat of the electron and hole currents along their quasi-Fermi
@@ -1383,8 +1393,8 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | RW: GaN RF HEMT 28 V, GaN HEMT 650 V (GS66508) | RF HEMT; e-mode p-GaN gate | V_D 28 / 1 V | Drain / gate |
 | RW: Thyristor 800 V (BT151) | 4-layer pnpn; latching near V_G ≈ 0.65 V | V_AK 2 V | Gate 0…1 V |
 | **Transient: Si PiN reverse recovery (t_rr)** | 600 V PiN diode (10 mm², τ = 1 µs), Sweep page in Transient mode: 10 A, then the source ramps to −300 V through 1.9 Ω | Source 20 V | Transient: I_RM −11.1 A, t_rr 615 ns, Q_rr 3.44 µC - see *Transient* |
-| **Transient: Si PiN rectifier vs frequency** | The same diode on a ±100 V sine through 10 Ω | - | Transient (3 periods of 100 kHz): η = 0.895 |
-| **Transient: Si PiN half-wave rectifier with capacitor** | The same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | - | Stable after 15 cycles: V_load 78.9 V, ripple 0.92 V |
+| **Transient: Si PiN rectifier vs frequency** | The same diode on a ±100 V sine through 10 Ω | - | Transient (3 periods of 100 kHz): η = 0.894 |
+| **Transient: Si PiN half-wave rectifier with capacitor** | The same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | - | Stable after 15 cycles: V_load 79.0 V, ripple 0.92 V |
 | **Circuit: double-pulse test, PiN as the DUT** | The same diode in a circuit netlist: 400 V, 100 µH load, a switch with 1 µs ramps, 100 nH stray, RC snubber | - | ~9.5 A at the second turn-on: I_RM −42.7 A at 184 A/µs, t_rr 197 ns, Q_rr 4.3 µC - see *Circuit netlist* |
 | **Circuit: PWM motor drive, PiN freewheeling** | The same diode freewheeling a DC motor (R 0.5 Ω, L 200 µH, EMF 20 V) switched from 48 V at 20 kHz | - | Motor current 7.2 A mean, 3.0 A ripple |
 | **BJT design: …** (12) | The devices of the BJT design grid (Analysis → BJT design): emitter crowding, Kirk effect, Early effect, breakdown vs speed - a plain design and two fixes each | V_CE 2 V | Gummel plot, output curve or open-base sweep - see *BJT design* |

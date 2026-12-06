@@ -2798,7 +2798,8 @@ def _plot_panels(path, t, R, info, groups, met, title, panels, V, I, F, cv, okey
                     continue
                 ax.plot(V[:len(v)], v, color=PLOT_COLORS[n], lw=2, label=key)
             ax.legend(fontsize=7, frameon=False, labelcolor=INK)
-            ax.set_title("quasi-static C-V", color=INK, fontsize=10, loc="left")
+            ax.set_title(f"C-V at {M.fmt_si(capd['f'], 'Hz')} (small-signal AC)" if capd.get("f") else "quasi-static C-V",
+                         color=INK, fontsize=10, loc="left")
         elif kind == "beta":
             style(ax, "I_C (A per cell)", "β = I_C / I_B")
             Ib = I[:, gd[info["tkey"]]].sum(axis=1)

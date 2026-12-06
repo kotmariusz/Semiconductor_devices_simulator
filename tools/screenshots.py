@@ -16,9 +16,9 @@ own defaults (a matplotlibrc of this computer is ignored), so the pictures do
 not depend on how the program was left, and every shot starts from the same
 state (no pinned sweeps, 300 K, the dark theme).  Some shots solve 3-D
 devices or run sweeps: all of them take about ten minutes on two cores (the
-LDO sweep alone two).  The transient pictures and the GIFs are made elsewhere
-(the Transient tab's and the Current tab's GIF export; docs/anim for the
-physics page); they show plots only.
+LDO sweep alone two).  The transient pictures are the plots alone, as File →
+Export visible plot saves them.  The GIFs and the C-V picture are made
+elsewhere (the Current tab's GIF export; docs/anim for the physics page).
 """
 import argparse
 import os
@@ -41,7 +41,8 @@ SHOTS = {}
 
 
 def shot(name, size=(1600, 900), window="main"):
-    """Register a shot: f(app) sets the view up; the window is grabbed after."""
+    """Register a shot: f(app) sets the view up; the window is grabbed after
+    (window "fig": f returns (figure, dpi) and the plot alone is saved)."""
     def deco(f):
         SHOTS[name] = (f, size, window)
         return f
@@ -332,6 +333,45 @@ def _light(r):
     a.nb.select(a.tb); r.pump(0.5)
 
 
+# ── plots alone, as File → Export visible plot (and the Compare window's PNG…) save them ──
+def export(fig, redraw, size_in, dpi):
+    """Redraw a plot at a set size; main() saves it at this dpi."""
+    fig.set_size_inches(*size_in, forward=False)
+    redraw()
+    return fig, dpi
+
+
+@shot("transient_reverse_recovery", window="fig")
+def _tr_rr(r):
+    a = r.app
+    r.load("Transient: Si PiN reverse recovery (t_rr)")
+    a._sweep(); r.wait()
+    snaps = a.trd["R"]["snaps"]
+    k = min(range(len(snaps)), key=lambda i: abs(snaps[i][0] - 713e-9))   # the plasma being swept out
+    a.tr_scale.set(k); a._tr_slider(k); r.pump(0.5)
+    a.nb.select(a.tt); r.pump(0.5)
+    return export(a.ftr, a._plot_tr, (10.6, 7.9), 100)
+
+
+@shot("transient_stabilized_cycles", window="fig")
+def _tr_sc(r):
+    a = r.app
+    r.load("Transient: Si PiN half-wave rectifier with capacitor")
+    a._sweep(); r.wait()
+    a.nb.select(a.tt); r.pump(0.5)
+    return export(a.ftr, a._plot_tr, (10.6, 7.9), 90)
+
+
+@shot("transient_rectifier_grid", window="fig")
+def _tr_grid(r):
+    a = r.app
+    a._cmp_win(); r.pump(0.5)
+    a._cmp_top.geometry("1600x1000+0+0"); r.pump(0.3)
+    a._cmp_example(os.path.join(M.CMP_EXAMPLES, "pin_rectifier_frequency_lifetime.json")); r.pump(1.0)
+    a.cmp_view.set("curves"); a.cmp_overlay.set(False); a._cmp_view_changed(); r.pump(1.0)
+    return export(a._cmp_fig, a._cmp_draw, (14.3, 6.3), 150)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("names", nargs="*", help="shots to make (default: all)")
@@ -358,10 +398,14 @@ def main(argv=None):
             r.app.dnb.select(0)                                  # the drawer on its Device page
             r.app.run_mode.set("sweep"); r.app._run_mode_changed()   # (an AC shot leaves its mode, a self-heating one its switch)
             r.app.sh_on.set(False); r.app.sh_sinks.set(""); r.pump(0.2)
-            f(r)
-            r.pump(1.0)
-            w = r.app._cmp_top if window == "cmp" else r.app
-            r.grab(w, os.path.join(a.out, n + ".png"), size)
+            res = f(r)
+            if window == "fig":                                  # a plot alone
+                fig, dpi = res
+                fig.savefig(os.path.join(a.out, n + ".png"), dpi=dpi, facecolor=M.C["bg"])
+            else:
+                r.pump(1.0)
+                w = r.app._cmp_top if window == "cmp" else r.app
+                r.grab(w, os.path.join(a.out, n + ".png"), size)
             print(f"{n}: {time.time() - t0:.0f} s" + (f"  (messages: {r.errors[:2]})" if r.errors else ""), flush=True)
         except Exception:
             fails += 1

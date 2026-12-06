@@ -2492,7 +2492,7 @@ def T_tr_pin_smoothing():
     to 1e-3 and reports the numbers, plot and maps of that periodic state:
     the capacitor's slow approach is extrapolated (Aitken, from its voltage
     at the cycle ends), so it takes ~15 cycles where plain cycling needs
-    ~85.  In the periodic state the diode conducts only in short pulses near
+    ~80.  In the periodic state the diode conducts only in short pulses near
     the source's peaks (the load voltage, ~79 V, plus the forward drop and
     the 5 ohm), and every turn-off is a reverse recovery that pulls Q_rr back
     out of the capacitor - part of the ~0.9 V ripple.  The Transient tab
@@ -9258,7 +9258,7 @@ The bias is ramped adaptively from the previous state. MOS gates are ramped firs
 - `Plot current of`: the terminal whose current appears in the linear panel. `auto` uses the swept terminal, or the terminal with the largest current if the swept one is an insulated gate.
 - `BV knee`: a current density (A/cm²) for breakdown. With impact ionisation on (Solver page) the breakdown voltage is where the current reaches it - 0: where the current runs away. With impact ionisation off it only places a heuristic knee marker.
 - With impact ionisation on, a sweep ends once two points in a row fail to converge (at and just past avalanche breakdown every point would fail, and each failed point costs the solver its whole step-halving search).
-- `Capacitances (quasi-static C-V)`: at every point also the capacitances (2-4 extra solves per point; see 'MOSFET: R_DS(on), capacitances'). Not with a floating terminal.
+- `Capacitances (C-V)`: at every point also the capacitances - quasi-static (2-4 extra solves per point; see 'MOSFET: R_DS(on), capacitances'), or with `at f (Hz)` above 0 from small-signal AC at that frequency (a high-frequency C-V, since 0.3.0). Not with a floating terminal.
 - `Drive`: what drives the swept terminal (since 0.2.9). `voltage` (the default) steps its voltage from Start to End. `current`: a current source - the coupled Newton solves the terminal's voltage together with the device (G V + I = S with G = 0: the voltage is one more unknown). The terminal first follows its voltage, from the present state towards the current's sign (up to the larger of Start and End), until its current reaches `I start`; then the current steps to `I end` (log steps when both have the same sign and span more than a decade). A current sweep goes through snapback - the voltage falls while the current rises: avalanche carriers turning on a bipolar path (BV_CES → BV_CEO of a transistor with its base shorted to the emitter, a grounded-gate NMOS), a thyristor's breakover - where a voltage sweep jumps or stops converging. `load line`: a source from Start to End (V) behind `Load R` (Ω): the operating point slides along V + R·I = V_source, as on a curve tracer with a series resistor. Currents and R are per simulated cell. `arc length`: follows the curve itself, from Start towards End, until the current reaches `I end` - through folds in voltage and in current alike (pseudo-arc-length continuation, Keller 1977). Each point is predicted along the curve's tangent and corrected on the line through the prediction perpendicular to the tangent - in the plane of V over a tenth of the window and asinh(I/I₀), I₀ a thousand current floors, so a step changes a resolved current by a share of itself; that line is a load line, solved like the `load line` drive, or a voltage step where the curve is flatter than 1:2. The step adapts; `Points` sets the start (it takes as many points as the curve needs). All three start at `Start` (voltage steps from the present state). A failed point is retried in halves of its step (down to 1/64). They need the coupled Newton (box mesh: quasi-1-D, 2-D extruded along z, or small 3-D; solver method not `gummel`), and take no floating terminal and no capacitances. The I-V tab then reports the snapback's trigger point (V_t1, I_t1) and holding point (V_h, I_h). The template `Snapback: NPN, base shorted to emitter (current drive)` shows one: 34.3 V at 0.23 µA, back to 31.9 V at 5.9 µA per cell. In these solves the impact ionisation's own dependence on the fields and currents is in the Newton Jacobian: without it the generation is a lagged source, the current does not see the voltage through it, and a current-driven point at breakdown cannot be found. (A voltage sweep keeps it lagged: with it, the iteration reaches points so close to breakdown that a tiny update no longer means a small residual.) Checked in validate.py section 37: a current source and a load line reproduce a voltage-driven point to 1e-8 V; the snapback template's trigger equals the voltage sweep's breakdown within 1 %, the curve traced back down and by arc length is the same.
 ## Power device (die values)
 `Active area` (mm²) turns the simulated cell into a die in the parameter table: R_DS(on) and the capacitances are scaled by the active area over the cell footprint (the x-z face of the cell). `Series outside` (mΩ·cm²) adds what the mesh leaves out, per area - a substrate is ρ·t, 4H-SiC 20 mΩ·cm × 350 µm = 0.70 mΩ·cm², Si 2 mΩ·cm × 100 µm = 0.02 mΩ·cm², plus contact resistivity. `Package` (mΩ) adds bond wires and leads. 0 = per cell only. The values are saved with the device.
@@ -9311,7 +9311,7 @@ Pinned sweeps get the same parameters, listed below those of the last sweep; `Ta
 - Analysis → `On-resistance by region…`: where the solution loses its power, P_i = ∫ (J_n·∇E_Fn + J_p·∇E_Fp) dV over each region, and its share R_i = P_i/I² - channel (in the p-body), JFET and drift region, substrate. Run the device at its on-state bias first. The total is compared with Σ V·I; the difference is the node-to-node discretisation of the gradients.
 - Real dies add a substrate (part of it is often outside the mesh), contacts, metal and the package: `Series outside` and `Package` on the Sweep page.
 ## Capacitances
-- Turn on `Capacitances (quasi-static C-V)` on the Sweep page. At every point each terminal is moved by a few mV and re-solved; the change of every terminal's charge gives C_ij = dQ_i/dV_j.
+- Turn on `Capacitances (C-V)` on the Sweep page (`at f (Hz)` 0: quasi-static). At every point each terminal is moved by a few mV and re-solved; the change of every terminal's charge gives C_ij = dQ_i/dV_j. With a frequency set, the matrix comes from small-signal AC instead (see 'Small-signal AC').
 - A terminal's charge is Gauss's law around its part of the device: its contact nodes plus the semiconductor of the same majority carrier connected to it (an n-drift region belongs to the drain, a p-body tied to the source to the source); a gate's charge is the flux through its oxide. An inversion layer with no source of its own (a MOS capacitor) belongs to the bulk that feeds it.
 - With a gate and a swept drain, the terminals are gate (all gate contacts), drain and source (everything else): C_iss = dQ_G/dV_G (input, drain shorted to source), C_oss = dQ_D/dV_D (output, gate shorted to source) and C_rss = −dQ_G/dV_D (= C_gd), the datasheet curves. Sweep the drain from 0 V with the gate at 0 V (off). Otherwise the swept terminal against all the others: C(V) of a diode or a MOS capacitor (the low-frequency curve - minority carriers follow).
 - From 0 V the I-V tab also gives the output charge Q_oss = ∫ C_oss dV, the stored energy E_oss = ∫ V C_oss dV, and the effective capacitances C_o(tr) = Q_oss/V (same charging time) and C_o(er) = 2 E_oss/V² (same energy).
@@ -9539,7 +9539,7 @@ The drift-diffusion equations with the time derivatives of both carrier densitie
 While a PiN diode conducts, its lightly doped middle fills with electrons and holes - a plasma of about lifetime × current. When the voltage reverses, the junction cannot block until that charge is gone: it flows back as reverse current (and recombines). With a half period long against the lifetime this is a short spike at each turn-off; once the half period comes near the lifetime, the diode conducts backwards for much of every reverse half-wave and η falls towards 0. Compare devices → Examples ▾ → `PiN rectifier: frequency × lifetime` shows it: at 1 kHz all three lifetimes rectify, at 1 MHz η drops to about 0.8 (τ = 100 ns), 0.3 (1 µs) and 0.1 (10 µs). Fast-recovery diodes shorten the lifetime (platinum, gold, electron irradiation) at the cost of a higher forward voltage; Schottky diodes store no minority charge.
 For an abrupt switch-off from I_F to a reverse current I_R, Kingston (1954) gives the storage time from erf √(t_s/τ) = I_F/(I_F + I_R); the solver reproduces it within a few per cent for a long-base diode (validate.py, section 26).
 ## Templates
-`Transient: Si PiN rectifier vs frequency` (a 600 V, 10 mm² PiN diode on a ±100 V sine through 10 Ω), `Transient: Si PiN reverse recovery (t_rr)` (10 A forward, then the source ramps to −300 V: about −50 A/µs) and `Transient: Si PiN half-wave rectifier with capacitor` (the same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles: about 79 V with 0.9 V of ripple after ~15 cycles, where plain cycling needs ~85; each turn-off's Q_rr is drawn back out of the capacitor). `semiagent.py transient` runs the same from the command line (`--C`, `--Rload`, `--stabilize`).
+`Transient: Si PiN rectifier vs frequency` (a 600 V, 10 mm² PiN diode on a ±100 V sine through 10 Ω), `Transient: Si PiN reverse recovery (t_rr)` (10 A forward, then the source ramps to −300 V: about −50 A/µs) and `Transient: Si PiN half-wave rectifier with capacitor` (the same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles: about 79 V with 0.9 V of ripple after ~15 cycles, where plain cycling needs ~80; each turn-off's Q_rr is drawn back out of the capacitor). `semiagent.py transient` runs the same from the command line (`--C`, `--Rload`, `--stabilize`).
 Several terminals in a real circuit - a double-pulse test, a motor drive, a gate driver: the `circuit netlist` circuit (Help → Circuit netlist).
 The run is isothermal: self-heating (since 0.3.0, Solver page) heats the bias point only.
 """),
@@ -15992,19 +15992,23 @@ class App(tk.Tk):
     def _plot_cv_panel(self,ax,P,PP):
         """Capacitance-voltage curves of the last sweep and of pinned sweeps (log axis)."""
         cols={"C_iss":"#38bdf8","C_oss":"#4ade80","C_rss":"#f472b6","C":"#38bdf8"}
-        un=None; tk_=None
+        un=None; tk_=None; fs=set()
         def draw(Q,style,col=None,pref=""):
             nonlocal un,tk_
             R=Q["R"]; cap=Q.get("cap")
             if "K" not in R or cap is None or not len(Q["V"]): return
             fac,u=self._cap_scale(Q); un=un or u; tk_=tk_ or Q["tkey"]
+            fs.add(float(cap.get("f") or 0.) if isinstance(cap,dict) else 0.)
             for k,y in cv_curves(cap,R["K"]).items():
                 if k not in cols: continue
                 y=np.abs(np.asarray(y,float))*fac; m=Q["cv"]&np.isfinite(y)&(y>0)
                 if m.any(): ax.semilogy(Q["V"][m],y[m],color=col or cols[k],label=pref+k,**style)
         if P is not None: draw(P,dict(lw=2,marker="o",ms=3))
         for p,Q in PP: draw(Q,dict(lw=1.4,ls="--",marker="o",ms=2.5),p["color"],f"{p['name']}: ")
-        sax(ax,f"V({tk_ or ''}) (V)",f"C ({un or 'pF'})","Capacitances (quasi-static)")
+        hf=sorted(f for f in fs if f>0)
+        how=("quasi-static" if not hf else "small-signal AC at "+", ".join(fmt_si(f,"Hz") for f in hf)
+             +(" and quasi-static" if 0. in fs else ""))
+        sax(ax,f"V({tk_ or ''}) (V)",f"C ({un or 'pF'})",f"Capacitances ({how})")
         if ax.get_legend_handles_labels()[0]: ax.legend(fontsize=7)
 
     def _plot_bjt_panel(self,ax,P,bj,bjp):
@@ -16403,7 +16407,7 @@ class App(tk.Tk):
         p=filedialog.asksaveasfilename(defaultextension=".png",filetypes=[("PNG","*.png"),("PDF","*.pdf"),("SVG","*.svg")])
         if not p: return
         figs={str(self.td):self.fd,str(self.ts):self.fsl,str(self.tb):self.fb,str(self.tc):self.fc,
-              str(self.ti):self.fiv,str(self.tf):self.ff}
+              str(self.ti):self.fiv,str(self.tf):self.ff,str(self.tt):self.ftr,str(self.ta):self.fac}
         fig=figs.get(self.nb.select())
         if fig is None: messagebox.showinfo("Export","The visible tab has no plot."); return
         fig.savefig(p,dpi=200,bbox_inches="tight",facecolor=C["bg"])
