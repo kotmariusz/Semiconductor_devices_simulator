@@ -287,6 +287,39 @@ def _dpt(r):
     a.nb.select(a.tt); r.pump(1.0)
 
 
+@shot("ac_nmos", size=(1600, 900))
+def _ac(r):
+    a = r.app
+    r.load("NMOS")
+    a.run_mode.set("ac"); a._run_mode_changed(); r.pump(0.3)
+    disp = {a._gmap[k]: k for k in a._gmap}
+    a.ac_in.set(disp["Gate"]); a.ac_out.set(disp["Drain"])
+    a.ac_f0.set("1e8"); a.ac_f1.set("1e12"); a.ac_ppd.set("4")
+    a._sweep(); r.wait()
+    a.nb.select(a.ta); a.dnb.select(5); r.pump(1.0)            # the drawer on its Sweep page (the AC form)
+
+
+@shot("selfheat_vdmos", size=(1600, 900))
+def _selfheat(r):
+    a = r.app
+    r.load("VDMOS")
+    a.sh_on.set(True); a.sh_sinks.set("Drain=0")
+    a._run(); r.wait()
+    a.nb.select(a.ts); a.sl_qty.set("lattice T"); a._upd_slice(); r.pump(0.6)
+    a.dnb.select(4); r.pump(0.4)                                # the drawer on its Solver page, scrolled to the switch
+    sf = a.dnb.nametowidget(a.dnb.tabs()[4])
+
+    def walk(w):
+        for c in w.winfo_children():
+            yield c
+            yield from walk(c)
+    cb = next((w for w in walk(sf) if isinstance(w, M.ttk.Checkbutton) and "Self-heating" in str(w.cget("text"))), None)
+    if cb is not None and hasattr(sf, "canvas"):
+        y = cb.winfo_rooty() - sf.inner.winfo_rooty()
+        sf.canvas.yview_moveto(max(0., (y - sf.canvas.winfo_height() / 3) / max(1, sf.inner.winfo_height())))
+    r.pump(0.8)
+
+
 @shot("light_theme", size=(1500, 900))
 def _light(r):
     a = r.app
@@ -320,6 +353,8 @@ def main(argv=None):
         try:
             r.app.geometry(f"{size[0]}x{size[1]}+0+0"); r.pump(0.6)
             r.app.dnb.select(0)                                  # the drawer on its Device page
+            r.app.run_mode.set("sweep"); r.app._run_mode_changed()   # (an AC shot leaves its mode, a self-heating one its switch)
+            r.app.sh_on.set(False); r.app.sh_sinks.set(""); r.pump(0.2)
             f(r)
             r.pump(1.0)
             w = r.app._cmp_top if window == "cmp" else r.app

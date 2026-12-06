@@ -1026,8 +1026,9 @@ observed order of accuracy 1 (backward Euler) and 2 (BDF2), and Kingston's
 storage time of a long-base diode, erf √(t_s/τ) = I_F/(I_F + I_R), within 3 %
 for I_R/I_F = 0.3, 1 and 3.
 
-Not modelled: self-heating (the run is isothermal). Several terminals in a
-real circuit: the circuit netlist (next section).
+The run is isothermal: self-heating (since 0.3.0, Solver page) heats the bias
+point only. Several terminals in a real circuit: the circuit netlist (next
+section).
 
 ## Circuit netlist: the device in a circuit, several terminals
 

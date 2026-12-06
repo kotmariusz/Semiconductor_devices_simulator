@@ -8177,7 +8177,7 @@ def ac_ports(groups,inkey,outkey=None):
     rest=[c for k,idx in groups if k not in used for c in idx]
     if not rest: raise ValueError("an AC run needs a common terminal besides the input"+("" if one else " and the output"))
     ports=[(inkey,list(gd[inkey]))]+([] if one else [(outkey,list(gd[outkey]))])
-    return ports+[("common",rest)]
+    return ports+[("+".join(k for k,_ in groups if k not in used) or "common",rest)]   # (named: 'Source+Bulk')
 
 def _cross_log(f,y,level=1.):
     """First frequency where y falls through level (log-log interpolation), or None."""
@@ -9541,7 +9541,7 @@ For an abrupt switch-off from I_F to a reverse current I_R, Kingston (1954) give
 ## Templates
 `Transient: Si PiN rectifier vs frequency` (a 600 V, 10 mm² PiN diode on a ±100 V sine through 10 Ω), `Transient: Si PiN reverse recovery (t_rr)` (10 A forward, then the source ramps to −300 V: about −50 A/µs) and `Transient: Si PiN half-wave rectifier with capacitor` (the same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles: about 79 V with 0.9 V of ripple after ~15 cycles, where plain cycling needs ~85; each turn-off's Q_rr is drawn back out of the capacitor). `semiagent.py transient` runs the same from the command line (`--C`, `--Rload`, `--stabilize`).
 Several terminals in a real circuit - a double-pulse test, a motor drive, a gate driver: the `circuit netlist` circuit (Help → Circuit netlist).
-Not modelled: self-heating (the run is isothermal).
+The run is isothermal: self-heating (since 0.3.0, Solver page) heats the bias point only.
 """),
 ("Switching and gate charge", """
 # Switching and gate charge: a gate-driven device in a circuit
@@ -15461,7 +15461,8 @@ class App(tk.Tk):
             a3.set_xlim(x[0],x[-1]); a3.set_ylim(z[0],z[-1]); a3.set_zlim(-y[-1],-y[0])
             self._aspect3(a3,x[-1]-x[0],y[-1]-y[0],z[-1]-z[0])
             sax3(a3,"x (nm)","z (nm)","depth y (nm)",f"{lbl}"); _depth_axis(a3)
-            fig.colorbar(sm,ax=a3,shrink=0.55,pad=0.06,label=lbl)
+            fig.colorbar(sm,ax=a3,shrink=0.55,pad=0.06)     # (no label: the 3-D view's title names the quantity, and a
+                                                            # label there runs into wide panels' axis labels on the right)
         else: fig.colorbar(sm,ax=list(A2.values()),shrink=0.8,pad=0.03,label=lbl)
         own=self._owner(s); dev=s.get("dev") or {}; regs=dev.get("regs",[])
         def pmap(ax,hc,vc,Z,title,xl,yl,hl=None,vl=None,inv=False,o2=None,ovax=None,ovpos=None):

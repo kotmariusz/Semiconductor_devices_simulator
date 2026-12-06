@@ -71,6 +71,10 @@
   balance of a diode and an NMOS, the feedback). `tests/test_agent.py`
   sections 14-16, and GUI smoke steps for the AC tab, the high-frequency
   C-V and Fermi-Dirac with self-heating.
+- Sweep page → Transient: the light pulse's row lay on top of the circuit
+  netlist's editor (both on one grid row since 0.2.9); it now sits below the
+  editor, which has scroll bars for long lines and long netlists, and the
+  summary line under it wraps.
 - Known limits: with Fermi-Dirac on, 57 of the 58 templates checked
   converge at their bias; the Si lateral PNP LDO (LM2940), solved by the
   Gummel loop, stalls at about 40 mV.

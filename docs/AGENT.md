@@ -234,8 +234,8 @@ device's response times and the frequency up to which the picture holds:
 
 - a forward-biased junction stores minority charge for ~τ (Si µs): ~1/(2π·10·τ);
 - a MOS capacitor's inversion layer forms by thermal generation in ~2τN/nᵢ (seconds in
-  good Si) - above ~1-100 Hz a real capacitor follows the high-frequency C-V, not the
-  quasi-static one;
+  good Si) - above ~1-100 Hz a real capacitor follows the high-frequency C-V
+  (`run --cap --cap-f 1e6`, since 0.3.0), not the quasi-static one;
 - majority-carrier devices are limited by transit and dielectric relaxation (GHz).
 
 It cannot show diode reverse recovery, transit-time delay or any non-quasi-static
