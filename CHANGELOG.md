@@ -1,5 +1,80 @@
 # Changelog
 
+## 0.3.0 (2026-12-06) - small-signal AC and high-frequency C-V; Fermi-Dirac statistics; self-heating (phase 1)
+
+- Small-signal AC (Sweep page → `Small-signal AC`, the AC tab; device files:
+  `ac`; `semiagent.py ac DEVICE --in T [--out-terminal T] --f0 --f1 --ppd [--sweep T:V0:V1:N]`): the
+  admittance matrix Y(f) of the device at its DC bias, from the coupled
+  Newton system linearised at the steady state, (J + jωC) δx = b (the
+  sinusoidal steady-state analysis of Laux 1985). Every model the Newton
+  Jacobian lags (field-dependent mobility, tunnelling, the metal contacts,
+  avalanche) enters through an exact sparse finite-difference matrix of its
+  own (coloured columns), so the small-signal equations are the derivative
+  of the DC equations; GMRES with a complex direct preconditioner (the
+  program's sparse LU with six real unknowns per node) converges in 4-7
+  iterations up to 1 THz. Factors are reused across frequencies, the setup
+  across calls. From Y: f_T (|h21| = 1), f_max (Mason's U = 1), g_m, g_ds,
+  C_gg, C_gd, C_in, C_rss and C(f), G(f) of a one-port. About 1.6 s per
+  frequency on the 3-D NMOS template. With trap dynamics on, the deep levels
+  answer at their own rates: C and G disperse with frequency (admittance
+  spectroscopy, the conductance method).
+- High-frequency C-V: a sweep's `Capacitances (C-V)` takes `at f (Hz)` (device
+  files: `sweep.capf`; `semiagent.py run --cap --cap-f HZ`): the capacitance
+  matrix at every point from small-signal AC at that frequency instead of
+  quasi-statically - an MOS capacitor's inversion layer no longer follows
+  at 1 MHz, so C stays at its minimum (C_ox in series with the depletion
+  layer) in inversion.
+- Fermi-Dirac statistics (Solver page; `solver.fermi_dirac`; off by
+  default): n = N_c F_1/2(η), p likewise. F_1/2, its derivative and its
+  inverse from a table with Hermite interpolation (relative error ~1e-14
+  against quadrature on η = −10…20). The degeneracy enters as a factor
+  γ = F_1/2(η)/e^η of the effective densities of states: the
+  Scharfetter-Gummel flux carries it as a band parameter (the generalised
+  Einstein relation), the Poisson, equilibrium and metal-contact
+  equations use the exact densities, and the Newton Jacobian has the
+  derivatives. An n++/n junction's built-in potential is exact; degenerate
+  templates move by 0.1-1 % (the NMOS's I_D +0.2 %, the GaAs HBT's
+  collector current −70 %: its p+ base is degenerate, so fewer electrons are injected at a given V_BE). `check`
+  suggests it for degenerate gated or floating layers (`stats.degenerate`)
+  and says when band-gap narrowing is on too (`stats.fd_bgn`: Slotboom's
+  model was fitted with Boltzmann statistics, so part of the degeneracy is
+  counted twice).
+- Self-heating, phase 1 (Solver page → `Self-heating of the bias point`,
+  heat sinks `contact = R_th`; `solver.selfheat`; `semiagent.py run
+  --selfheat "Drain=0"`; off by default): after the bias point converges
+  the lattice heat equation is solved on the device's mesh - Joule heat of
+  the electron and hole currents along their quasi-Fermi levels and
+  recombination heat q·U·(φ_p − φ_n), together exactly ΣV·I (Wachutka
+  1990 without the Peltier and Thomson terms); heat leaves through the
+  contacts named as sinks (R_th per area to the ambient, 0 = held at it),
+  adiabatic elsewhere; κ(T) = κ_300 (T/300)^−α per material (Si 148 W/m·K,
+  α 1.3: Glassbrenner & Slack). Then the device is solved again at the
+  ambient plus the power-weighted mean temperature rise until that settles
+  (a lumped feedback: one temperature for every electrical model). The
+  map: Slices → `lattice T`; the results give P, T_max, the device
+  temperature and R_th = (T_max − T_amb)/P. Sweeps and transients stay
+  isothermal; a temperature map inside the electrical models, thermal
+  transients (Z_th) and the coupled electro-thermal Newton are phase 2.
+- A Newton fix that matters with the new models: on a device that is the
+  same along z, the quasi-Fermi levels were rebuilt from the previous
+  iteration's before the layers were made equal, which could undo a carrier
+  update and stall Newton (seen with Fermi-Dirac statistics on); a failed
+  step's restore now resets the degeneracy factors too.
+- `validate.py`: section 38 (small-signal AC: a long diode's admittance,
+  the DC limit, Kirchhoff, MOS high-frequency C-V, an NMOS's g_m, g_ds, f_T,
+  capacitances, and a deep level's admittance spectroscopy: C(f) and the
+  G_p/ω peak at ω = 2 e_n), 39 (Fermi-Dirac: F_1/2 against quadrature and
+  Joyce-Dixon, the non-degenerate limit, an n++/n junction's built-in
+  potential, a degenerate bar), 40 (self-heating: uniform heating of a bar
+  against the exact parabola, a slab's thermal resistance, a heat sink's
+  R_th, κ(T) against the Kirchhoff-transform solution, κ → ∞, the energy
+  balance of a diode and an NMOS, the feedback). `tests/test_agent.py`
+  sections 14-16, and GUI smoke steps for the AC tab, the high-frequency
+  C-V and Fermi-Dirac with self-heating.
+- Known limits: with Fermi-Dirac on, 57 of the 58 templates checked
+  converge at their bias; the Si lateral PNP LDO (LM2940), solved by the
+  Gummel loop, stalls at about 40 mV.
+
 ## 0.2.10 (2026-12-05) - the MOSFET double-pulse template in minutes (snubbers, the real die's gate charge); switching runs judged as switching
 
 - `Circuit: double-pulse test, Si power MOSFET`, as run on a laptop: it

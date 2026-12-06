@@ -1,10 +1,10 @@
-# SemiSim 3D 0.2.10 — user manual
+# SemiSim 3D 0.3.0 — user manual
 
 The long form of the program's Help (F1). Short version: [README](../README.md);
 the physics and the numerics, illustrated: [PHYSICS](PHYSICS.md); every
 reference: [SOURCES](SOURCES.md).
 
-**Status.** 0.2.10 is an early public version and it is still being tested. The
+**Status.** 0.3.0 is an early public version and it is still being tested. The
 physics is checked against textbook theory (see Validation), not yet against
 measurements of real devices; the effects under Limitations are not modelled.
 Check important results independently. Free to use, copy, change and share
@@ -1124,6 +1124,88 @@ Miller plateau sits at the DC characteristics' V_GS for the load current
 (1 %; 2.6 % in a double pulse through 2 MΩ), the gate port's current equals
 R_G's, and the energy balances (1e-9).
 
+## Small-signal AC and high-frequency C-V
+
+Sweep page → mode `Small-signal AC`, then `∿ Run AC` (F6). The device is solved at the
+voltages of the Contacts page; then a small sinusoidal voltage on the input terminal is
+followed at every frequency from f0 to f1 (points per decade). The AC tab shows the
+admittance matrix Y(f) - the AC current of every terminal for 1 V on each: |Y| and its
+phase; for a two-port (input and output set) the short-circuit current gain |h21| and
+Mason's unilateral gain U, with f_T (|h21| = 1) and f_max (U = 1); for a one-port C(f) =
+Im Y/ω and G(f) = Re Y. g_m, g_ds, C_gg, C_gd, C_in and C_rss are in the results text; the
+CSV and the results file keep every frequency.
+
+The device's DC equations are linearised at the bias point, (J + jωC) δx = b (Laux 1985).
+Every model that the Newton solver lags - field-dependent mobility, tunnelling, the metal
+contacts, avalanche - enters J exactly, through a sparse finite-difference matrix of its
+own, so a low-frequency admittance equals the DC conductance (validate.py section 38:
+1e-4). The complex systems are solved by GMRES with the sparse direct solver's complex
+factors, which serve many frequencies. 25 frequencies of the 3-D NMOS take about 40 s.
+Rectangular mesh only.
+
+With trap dynamics on (Solver page), deep levels and interface traps answer at their own
+capture and emission rates: the capacitance steps down and a conductance peak G_p/ω
+appears around the emission rate - admittance spectroscopy and the conductance method
+(section 38 finds the peak at ω = 2 e_n of a junction, as Losee 1975). Off, they follow
+the voltage instantly.
+
+**High-frequency C-V.** In the Sweep page, `Capacitances (C-V)` with `at f (Hz)` set (for
+example 1e6) takes the capacitance matrix of every point from small-signal AC at that
+frequency instead of from the change of charge between DC solutions. An MOS capacitor's
+inversion layer is fed by generation only and cannot follow at 1 MHz: in inversion C stays
+at C_ox in series with the depletion layer (the classic high-frequency curve), while the
+quasi-static curve returns to C_ox. Empty or 0: quasi-static, as before. Agent:
+`semiagent.py ac DEVICE`, `run DEVICE --cap --cap-f 1e6`.
+
+## Fermi-Dirac statistics
+
+Solver page → `Fermi-Dirac statistics` (device files: `solver.fermi_dirac`; off by default,
+as before 0.3.0). The densities become n = N_c F_1/2(η_n), p = N_v F_1/2(η_p): above about
+N_c (Si 2.9e19 cm⁻³, GaAs 4.7e17 cm⁻³) Boltzmann statistics put too many carriers into a
+band. A degenerate n++/n junction then gets its exact built-in potential (section 39), a
+degenerate base injects fewer minority carriers at a given voltage (the GaAs HBT template's
+collector current falls by 70 %), and a strongly inverted channel holds a little less
+charge (the NMOS template's I_D moves by 0.2 %).
+
+F_1/2, its derivative and its inverse come from a table with Hermite interpolation
+(relative error ~1e-14). The degeneracy is a factor γ = F_1/2(η)/e^η of the effective
+densities of states: in the Scharfetter-Gummel flux it acts as a band parameter (the
+generalised Einstein relation); the Poisson, equilibrium and metal-contact equations use the
+exact densities; the Newton Jacobian has the derivatives. With band-gap narrowing on too,
+the physics check says so: Slotboom's band-gap narrowing was fitted with Boltzmann
+statistics, so part of the degeneracy is then counted twice.
+
+## Self-heating (phase 1)
+
+Solver page → `Self-heating of the bias point (Run)` and `Heat sinks` - the contacts on a
+heat sink, each with its thermal resistance per area to the ambient in K·cm²/W: `Drain=0`
+holds the drain at the ambient, `Drain=0.5, Gate=20` adds a package and a weak path through
+the gate. The ambient is the Solver page's temperature. Device files:
+`solver.selfheat = {"on": true, "sinks": {"Drain": 0}}`; agent: `run DEVICE --selfheat
+"Drain=0"`.
+
+After the bias point converges, the lattice heat equation −∇·(κ(T)∇T) = H is solved on the
+device's mesh. H is the Joule heat of the electron and hole currents along their quasi-Fermi
+levels plus the recombination heat q·U·(φ_p − φ_n): together exactly the power ΣV·I that the
+contacts deliver (Wachutka 1990, without the Peltier and Thomson terms). Heat leaves through
+the sinks only; every other boundary is adiabatic. κ(T) = κ_300 (T/300)^−α: Si 148 W/m·K,
+α 1.3 (Glassbrenner & Slack 1964); Ge 60; GaAs 55; InP 68; 4H-SiC 370 (c axis); GaN 130;
+the alloys 11-20; SiO2 1.4; thin Al2O3, HfO2 and Si3N4 films 1.8, 1.0 and 3.0; metal 237.
+
+Then the whole device is solved again at the ambient plus the power-weighted mean
+temperature rise until that temperature settles - usually 2-4 solves. This is a lumped
+feedback: every electrical model sees one device temperature, not yet the map itself. Above
+T_amb + 600 K the run stops as a thermal runaway. The results log gives P, T_max, the device
+temperature and R_th = (T_max − T_amb)/P per simulated cell; the map is in the Slices tab
+(`lattice T`).
+
+The simulated cell is a slice of the die: lateral heat spreading across the die and the
+package are not in it - they belong in the sink's R_th. A tiny cell with a die's R_th per
+area runs too hot: its power density is that of the cell, not of a die with space between
+its devices. Sweeps, transients and snapback stay isothermal. Phase 2 (not yet): the
+temperature map inside the electrical models, thermal transients (Z_th), the coupled
+electro-thermal Newton for thermal runaway and current hogging.
+
 ## Agent toolkit: design, check, run and judge devices without the window
 
 `semiagent.py` (next to `main.py`) does from a terminal what the editor, ▶ Run
@@ -1252,6 +1334,9 @@ example of driving the core without the interface. The references are in
 | 35 | Terminal currents by weight functions: one current whatever the path to the bias point, the current inside the depletion region, a reverse leakage's floor | spread 2.5e-7 (contact flux 4e-5); 1e-7; floor 2e-6 of 2e-19 A |
 | 36 | Trap dynamics: a mid-depletion trap after a filling pulse at 280/300/320 K, Arrhenius plot, the reverse current's DLTS tail, the slow limit, the Gummel path, steady states unchanged | e_n within 0.2 %; E_a 0.400 eV, σ_n +0.2 %; tail +0.5 %; 3e-10; 1e-4; exact |
 | 37 | DC current drive and load lines against voltage-driven points; snapback of the BV_CES transistor by current and by arc length | 1e-8 V; V + RI = V_s to the current's floor; trigger +1 % of the voltage sweep's breakdown; traced back 2.5e-4, arc length 1e-3 |
+| 38 | Small-signal AC: a long p⁺/n diode's admittance (G0 √(1 + jωτ) coth), the DC limit, Kirchhoff, reverse C against the quasi-static C and the depletion formula; MOS capacitor at 1 MHz (depletion, inversion against C_ox in series with ε/W, C_min, flatness, LF back near C_ox); NMOS g_m, g_ds, f_T, C_gg, C_gd; a deep level's admittance spectroscopy | DC limit 1e-4; Re Y within 1 %; Kirchhoff 1e-4; C_min within 3 %; f_T within 25 % of g_m/2πC_gg; G_p/ω peak at ω = 2.00 e_n |
+| 39 | Fermi-Dirac statistics: F_1/2 and its derivative against quadrature, the inverse, Joyce-Dixon, the non-degenerate limit, an n++/n junction's built-in potential, a degenerate bar's current | 2e-14; 8e-15 kT; 4e-5; 6 µV; exact (1e-4 V); 1e-6 |
+| 40 | Self-heating: a bar's uniform Joule heating against the exact parabola, a slab's R_th, a heat sink's R_th, κ(T) against the Kirchhoff-transform solution, κ → ∞, the energy balance of a diode and an NMOS, the feedback | 2e-11; exact; 1e-6; 3e-6; 1.5e-7 K; 1e-9; the heated I_D = the isothermal I_D at T_dev (1e-6) |
 
 ## Device templates
 
@@ -1505,9 +1590,12 @@ In short:
 * **Currents near avalanche** are converged to their resolution floor; when
   the multiplied current is below ~1e-16 A per cell it can still move by a
   few per cent between solves (the floor in the results says by how much).
-* **Boltzmann statistics; incomplete ionisation in 4H-SiC only.** No
-  Fermi-Dirac statistics (degenerate n++/p++ layers, GaAs above ~4e17 cm⁻³
-  and HEMT channels are approximate). Incomplete ionisation (Solver page, on
+* **Fermi-Dirac statistics are a switch (off by default); incomplete ionisation in 4H-SiC only.**
+  Off, degenerate n++/p++ layers, GaAs above ~4e17 cm⁻³ and HEMT channels are
+  approximate; on, the degeneracy is a factor of the densities of states (no band
+  non-parabolicity), double-counted in part with band-gap narrowing, and a large
+  degenerate device solved by the Gummel loop alone can stall (the LM2940 template
+  at ~40 mV). Incomplete ionisation (Solver page, on
   by default) covers 4H-SiC (N on its two sites, Al) in steady state; there
   is no Mott transition, so n+/p+ SiC stays partly ionised. p-GaN (Mg) and
   the other materials are fully ionised (p-GaN is far too conductive).
@@ -1519,8 +1607,9 @@ In short:
   Auger and ionisation coefficients do not depend on temperature. Silicon's
   nᵢ is 1.07e10 cm⁻³ at 300 K (Green's densities of states), 11 % above the
   modern 9.65e9: saturation currents are ~23 % higher.
-* **f_T is quasi-static** (charge control, no AC analysis): no
-  non-quasi-static phase delay, no parasitics outside the simulated cell.
+* **Small-signal AC** (since 0.3.0) runs on the rectangular mesh only and has no
+  parasitics outside the simulated cell (pads, leads). The I-V tab's f_T of a BJT sweep
+  is still the quasi-static charge-control estimate; the AC tab's is the real one.
 * **Light is Beer-Lambert along one axis:** no reflections inside the device,
   no interference or light trapping (texture, back reflector), no
   free-carrier absorption, one pair per photon; absorption data for Si, GaAs
@@ -1536,9 +1625,8 @@ In short:
   barriers vary by ±0.1 eV with preparation - override with φm); no
   interfacial layer, no thermionic emission at heterointerfaces (an abrupt
   HBT therefore has a low β).
-* **Defects:** trap dynamics in transients only (steady states, C-V and the
-  small-signal estimates keep the steady-state occupancy: no trap frequency
-  dispersion, no conductance method); no field-enhanced emission (Poole-Frenkel,
+* **Defects:** trap dynamics in transients and small-signal AC (steady states and
+  the quasi-static C-V keep the steady-state occupancy); no field-enhanced emission (Poole-Frenkel,
   trap-assisted tunnelling); a metal particle carries no current through
   itself (one spanning a junction does not short it); dislocations are not
   conducting pipes. Capture cross sections are literature values with large
@@ -1546,14 +1634,16 @@ In short:
 * **Drift-diffusion transport.** No ballistic transport, strain or
   remote-phonon scattering; Lombardi has Si parameters, and 4H-SiC
   electron parameters with Coulomb scattering (see below).
-* **Not modelled:** self-heating, field plates, small-signal AC. Transients
-  are isothermal; a circuit netlist holds one simulated device on at most
+* **Self-heating is phase 1** (since 0.3.0): the bias point only, one device
+  temperature for the electrical models, no Peltier/Thomson heat, no thermal
+  transients, rectangular mesh only; the package and the die's lateral spreading
+  belong in the sink's R_th.
+* **Not modelled:** field plates. Sweeps and transients are isothermal; a circuit netlist holds one simulated device on at most
   four circuit nodes; a large 3-D mesh or a prism mesh runs on the
   Gummel loop (minutes to hours); hard switching of a 2-D device takes minutes - hours if the circuit
-  rings undamped (give the stray inductance a snubber: the time steps follow every cycle). Capacitances
-  are quasi-static (low frequency): no high-frequency MOS C-V (the gate charge of a switching event:
-  a netlist with a current into the gate); with a channel on, the split of its charge between
-  source and drain is approximate.
+  rings undamped (give the stray inductance a snubber: the time steps follow every cycle). The C-V sweep's
+  quasi-static capacitances (no frequency set) split a conducting channel's charge between
+  source and drain approximately; set a frequency for the small-signal values.
 * **SiC MOSFET channels.** The surface model (the Lombardi switch: surface
   phonons, roughness and Coulomb scattering on the interface charge) is
   checked against measured field-effect mobilities of NO-annealed Si-face

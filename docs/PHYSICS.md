@@ -395,6 +395,59 @@ repeats. The capacitor template is stable after about 15 cycles instead of
 85; validate.py compares the extrapolated search with plain cycling and
 with the exact phasor solution of an RC circuit around a resistor bar.
 
+### Small-signal AC (0.3.0)
+
+At a steady state $`x_0`$ the device equations are $`F(x_0) = 0`$, and a
+small voltage $`\delta V\,e^{j\omega t}`$ on one terminal moves the state by
+$`\delta x\,e^{j\omega t}`$ with
+
+```math
+\left(J + j\omega\,C\right)\delta x = -\frac{\partial F}{\partial V}\,\delta V,
+```
+
+$`J`$ the Jacobian of the steady state and $`C`$ the storage matrix of the
+transient (the time derivatives of the charges) - the sinusoidal
+steady-state analysis of Laux (1985). The terms the Newton iteration lags
+(field-dependent mobility, tunnelling, the metal contacts, avalanche) are
+added to $`J`$ exactly, as a sparse matrix of finite differences with
+coloured columns, so at $`\omega \to 0`$ the admittance is the DC
+conductance. The complex system is solved by GMRES, preconditioned by the
+complex factors of the program's own sparse direct solver (six real unknowns
+per node), which serve many frequencies. The terminal currents of every
+port give the admittance matrix $`Y(\omega)`$; from it $`f_T`$ ($`|h_{21}| = 1`$),
+$`f_\text{max}`$ (Mason's $`U = 1`$) and $`C(\omega) = \text{Im}\,Y/\omega`$.
+
+### Fermi-Dirac statistics (0.3.0)
+
+With the switch on, $`n = N_c F_{1/2}(\eta_n)`$. It is written as
+Boltzmann's density times a degeneracy factor,
+
+```math
+n = N_c\,e^{\eta_n}\,\gamma_n, \qquad \gamma_n = \frac{F_{1/2}(\eta_n)}{e^{\eta_n}} \le 1,
+```
+
+and $`\ln\gamma_n`$ joins the band parameters that the Scharfetter-Gummel
+flux already carries (band-gap narrowing, quantum potential): an exact
+equilibrium and the generalised Einstein relation follow. The Poisson,
+equilibrium and metal-contact equations use the exact densities, and the
+Newton Jacobian has $`\partial\ln\gamma/\partial n`$.
+
+### Self-heating (0.3.0, phase 1)
+
+After a bias point the lattice temperature solves
+$`-\nabla\cdot(\kappa(T)\nabla T) = H`$ on the same mesh (the box method,
+Picard iterations for $`\kappa(T)`$). Every edge's heat is its current times
+the drop of its quasi-Fermi potential, and every node adds the recombination
+heat:
+
+```math
+H = \sum_\text{edges} \tfrac12\left[I_n(\varphi_{n,a}-\varphi_{n,b}) + I_p(\varphi_{p,a}-\varphi_{p,b})\right] + q\,U\,(\varphi_p - \varphi_n)\,\Delta V ,
+```
+
+which sums exactly to $`\sum V_c I_c`$ (Wachutka 1990, without the Peltier
+and Thomson terms). The device is then solved again at the ambient plus the
+power-weighted mean rise until that temperature settles.
+
 ## 6. Numbers from a solution
 
 | Number | How it is computed |
@@ -403,8 +456,8 @@ with the exact phasor solution of an RC circuit around a resistor bar.
 | Terminal current | flux balance of the contact nodes (above), per simulated cell; × cells per die for power devices |
 | Threshold voltage | maximum-$`g_m`$ linear extrapolation, constant current (100 nA·W/L), or $`\sqrt{I_D}`$ extrapolation in saturation |
 | Subthreshold swing | the steepest decade of the transfer curve above the current floor |
-| Capacitances | quasi-static: the electrode charges (Gauss's law) of two solves at $`V \pm \delta V`$, as a matrix |
-| Transit frequency $`f_T`$ | quasi-static, $`g_m / (2\pi\,C_\text{in})`$ with $`C_\text{in}`$ from the stored charge |
+| Capacitances | quasi-static: the electrode charges (Gauss's law) of two solves at $`V \pm \delta V`$, as a matrix; or at a frequency: $`\text{Im}\,Y/\omega`$ from small-signal AC |
+| Transit frequency $`f_T`$ | AC tab: where $`|h_{21}| = 1`$; I-V tab (BJT sweeps): quasi-static, $`g_m / (2\pi\,C_\text{in})`$ with $`C_\text{in}`$ from the stored charge |
 | Breakdown voltage | where the current runs away with impact ionisation on |
 | $`R_\text{DS(on)}`$, $`R_\text{on,sp}`$ | 1 / slope of the output curve near $`V_{DS} = 0`$; times the cell's area |
 | $`t_\text{rr}`$, $`Q_\text{rr}`$, $`I_\text{RM}`$ | IEC 60747-2: from the zero crossing to where the line through 90 % and 25 % of $`I_\text{RM}`$ reaches zero |
@@ -432,6 +485,10 @@ tolerance. Some of them:
 | BDF1 / BDF2: observed order of accuracy | 0.99 / 2.01 |
 | Diode storage time against Kingston's formula | within 3 % |
 | Stabilized cycles of an RC load against the phasor solution | 2e-5 |
+| Long-diode admittance $`G_0\sqrt{1+j\omega\tau}\coth(W/L^*)`$ (small-signal AC) | within 1 % |
+| A deep level's conductance peak against $`\omega = 2e_n`$ (Losee) | 2.00 $`e_n`$ |
+| Degenerate n++/n built-in potential (Fermi-Dirac) | exact (1e-4 V) |
+| Uniform Joule heating of a bar against the parabola; $`\kappa(T)`$ by the Kirchhoff transform | 2e-11; 3e-6 |
 
 The full table with every section and its result is in the manual
 ([Validation](MANUAL.md#validation)), the references in

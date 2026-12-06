@@ -1,4 +1,4 @@
-# SemiSim 3D — semiconductor device simulator (v0.2.10)
+# SemiSim 3D — semiconductor device simulator (v0.3.0)
 
 A 3-D drift-diffusion simulator for semiconductor devices with a desktop
 interface: build a device from blocks of material and doping, solve it, and
@@ -11,7 +11,14 @@ comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, a CMOS inverter,
 JFETs, GaN HEMTs, Si and SiC power devices, solar cells, LEDs and
-photodiodes. In 0.2.10: the MOSFET double-pulse template runs in minutes
+photodiodes. New in 0.3.0: small-signal AC - the admittance matrix Y(f) at a
+bias point, f_T and f_max of a transistor, C(f) and G(f), with traps that
+answer at their own rates (admittance spectroscopy) - and high-frequency C-V
+(an MOS capacitor's inversion layer no longer follows at 1 MHz); Fermi-Dirac
+statistics for degenerate layers; and self-heating of the bias point (the
+lattice heat equation on the device's mesh with heat-sink contacts: T_max,
+R_th and the current at the heated temperature) - each a switch, off by
+default, so earlier results do not move. In 0.2.10: the MOSFET double-pulse template runs in minutes
 (snubbers, the real die's gate charge) and switching runs are judged as
 switching. New in 0.2.9: circuit netlists - the device as a multi-port in
 a SPICE-like circuit (R, L, C, sources, diodes, switches, controlled sources,
@@ -45,7 +52,7 @@ lengths), comparison grids you build yourself (up to 6 × 6 devices side by
 side as field maps, curves and a table), results files, a light theme and
 adjustable plot colours. Since 0.2.5 it runs natively on Windows.
 
-> **v0.2.10 is an early public version and still a test version.** Its results
+> **v0.3.0 is an early public version and still a test version.** Its results
 > can be wrong - see [Status](#status).
 
 ![FinFET with a tapered, rounded fin on the triangular-prism mesh](docs/screenshots/finfet_structure.png)
@@ -203,13 +210,16 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 - The physics is checked against textbook theory (`validate.py`, 363
   checks), not yet against measurements of real devices.
-- Results can be wrong; self-heating is not modelled, band-to-band
+- Results can be wrong; self-heating is a lumped estimate (a heat map and
+  one device temperature fed back, not a temperature that varies across
+  the device in the electrical models), band-to-band
   tunnelling is a local model, light is absorbed in one pass (no
   reflections inside the device or light trapping), transients put the
   device into a circuit of at most four
   device nodes (one simulated device) and are fast for 1-D and 2-D devices,
   avalanche breakdown is a local-field model,
-  f_T and the capacitances are quasi-static estimates, and the SiC MOSFET
+  f_T in sweeps and the default capacitances are quasi-static estimates
+  (the small-signal AC analysis gives them at any frequency), and the SiC MOSFET
   channel model is checked against typical NO-annealed devices, not fitted
   to a process ([Limitations](docs/MANUAL.md#limitations)). Check anything important
   independently.

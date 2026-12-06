@@ -36,7 +36,8 @@ without solving).
 | `new FAMILY --param value … -o FILE [--check]` | a complete device from a few numbers | device `.json` |
 | `derive DEVICE --set PATH=VALUE … -o FILE` | a template / file with edits | device `.json` |
 | `check DEVICE` | the physics before a run (nothing is solved); exit code 1 on errors | - |
-| `run DEVICE [--out DIR] [--amr] [--cap] [--no-sweep] [--threads N] [--method M] [--assess]` | bias point + sweep | `device.json`, `results.npz`, `sweep.csv`, `iv.png`, `params.json`, `summary.txt` |
+| `run DEVICE [--out DIR] [--amr] [--cap [--cap-f HZ]] [--selfheat SINKS] [--no-sweep] [--threads N] [--method M] [--assess]` | bias point + sweep; `--cap-f`: the C-V's capacitances from small-signal AC at that frequency (a high-frequency C-V); `--selfheat "Drain=0"`: the self-heated bias point (heat map, T_max, R_th, the current at the device temperature) | `device.json`, `results.npz`, `sweep.csv`, `iv.png`, `params.json`, `summary.txt` |
+| `ac DEVICE [--in T] [--out-terminal T\|none] [--f0 --f1 --ppd] [--bias T=V] [--sweep T:V0:V1:N]` | small-signal AC at the bias (or along a bias sweep): Y(f), f_T, f_max, g_m, g_ds, C_in, C_rss; a one-port's C(f), G(f) | `ac.csv`, `ac.png`, `params.json` |
 | `assess RUN_DIR or results.npz` | the results against theory and typical values | - |
 | `diagnose DEVICE [--sweep] [--budget S] [--method M]` | why it does not converge; a remedy that works | - |
 | `grid DEVICE --vary PATH=v1,v2 [--vary2 …] [--auto-bv] -o FILE [--run]` | a comparison grid; `--auto-bv` makes every cell a breakdown sweep (reverse, to 1.15 × its own estimated BV, avalanche on) | comparison `.json` (+ `_results/`) |
@@ -255,6 +256,23 @@ energy per cycle, validity).
 
 The agent works in its own folder, runs `check` before every run, reports numbers with
 their theory comparison and caveats, and never changes the program's source.
+
+## New in 0.3.0: AC, Fermi-Dirac, self-heating
+
+- `ac NMOS` solves the bias point, then the device's linearised equations at every frequency
+  (the gate is the input and the drain the output by default; `--out-terminal none` gives a
+  one-port). `params.json` holds every point's `fT_Hz`, `fmax_Hz`, `gm_S`, `gds_S`, `Cin_F`,
+  `Crss_F` (one-port: `C_lowf_F` and C(f), G(f)) and `ac_ok`. With `solver.trapdyn` on, deep
+  levels answer at their own rates (C and G disperse; the conductance peak sits at ω = 2 e_n).
+- `solver.fermi_dirac = true` switches Fermi-Dirac statistics on. `check` reports
+  `stats.degenerate` (with the suggestion) when it is off and a gated or floating layer is
+  degenerate, and `stats.fd_bgn` when it is on together with band-gap narrowing.
+- `solver.selfheat = {"on": true, "sinks": {"Drain": 0}, "Tamb": null, "feedback": true}`
+  (R_th in K cm^2/W per contact; 0 holds it at the ambient; `Tamb` null = `solver.T`), or
+  `run --selfheat "Drain=0"`. The bias point's `self_heating` in `params.json`: `P_VI`,
+  `P_joule`, `P_rec` (their sum is `P_VI` to 1e-6), `Tmax`, `T_dev`, `Rth` (K/W per cell),
+  `its`, `runaway`. `check` errors: `selfheat.nosink`, `selfheat.sink` (a name that is no
+  contact); `selfheat.phase1` says what the model does not do.
 
 ## For developers
 

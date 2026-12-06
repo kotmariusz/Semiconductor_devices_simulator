@@ -104,6 +104,8 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
 | `ionisation` (incomplete, 4H-SiC) | p-type SiC (Al ~few % ionised) | Si/GaN (no data; no effect) |
 | `metal_te`, `metal_tunnel` | real metal contacts (Schottky, ohmic on n⁺) | ideal contacts wanted |
 | `trapdyn` (trap dynamics) | transients with deep levels slower than the run (DLTS, current collapse, recovery after a stress); `check` lists each level's emission time | steady states (no effect), fast levels |
+| `fermi_dirac` (Fermi-Dirac statistics, 0.3.0) | degenerate layers that matter: a gated or floating n++/p++ layer, a degenerate BJT base or emitter, GaAs above ~4e17, HEMT channels, strong inversion; `check` suggests it (`stats.degenerate`) | non-degenerate devices (no effect); with `bgn` on it double-counts part of the degeneracy (`stats.fd_bgn`) |
+| `selfheat` (`{"on": true, "sinks": {"Drain": 0}}`, or `run --selfheat "Drain=0"`; 0.3.0, phase 1) | how hot the bias point runs: T_max, R_th, the current at the heated temperature (lumped feedback) | sweeps and transients (isothermal anyway); a tiny cell with a package-sized R_th per area runs away - the cell's power density is not the die's |
 | `tau0` (background lifetime) | leakage below the resolution floor, floating regions | default material lifetimes |
 | temperature `T` | 250-450 K is the fitted range | - |
 
@@ -114,9 +116,12 @@ traps/defects, doping profiles, GaN polarisation sheets, band-to-band tunnelling
 generation only), light (Beer-Lambert, AM1.5G or one wavelength; Si, GaAs, Ge absorb),
 transients (one driven terminal: source + series R, L, a load capacitor with its resistor,
 stabilized cycles; or a circuit netlist with up to four device nodes: R, L, C, sources,
-diodes, switches, a DC motor; a light pulse). Not modelled: small-signal AC, self-heating,
-Fermi-Dirac statistics, ballistic transport, field plates, light trapping and reflections
-inside the device, forward (Esaki) tunnel currents.
+diodes, switches, a DC motor; a light pulse), small-signal AC (`ac`: Y(f), f_T, f_max, C(f);
+`run --cap --cap-f 1e6`: a high-frequency C-V; trap dynamics give C and G dispersion),
+Fermi-Dirac statistics (switch) and self-heating of the bias point (phase 1: heat map + one
+device temperature). Not modelled: a temperature map inside the electrical models and
+thermal transients, ballistic transport, field plates, light trapping and reflections inside
+the device, forward (Esaki) tunnel currents.
 
 Sweeps can drive the terminal by a current (`sweep.drive=current`, `I0`, `I1` in A per cell),
 through a load line (`drive="load line"`, `R`) or along the curve (`drive="arc length"`,
