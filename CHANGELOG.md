@@ -77,6 +77,16 @@
   netlist's editor (both on one grid row since 0.2.9); it now sits below the
   editor, which has scroll bars for long lines and long netlists, and the
   summary line under it wraps.
+- The editor drawer keeps to its width: on a 1366-pixel-wide screen it cut
+  off `Small-signal AC`, several Solver-page switches (Fermi-Dirac, trap
+  dynamics, surface mobility), the heat-sink and c-axis notes and the
+  Transient form's right-hand fields. Long check boxes and the notes beside
+  fields now wrap, the Sweep page's three modes go to a second row when
+  they do not fit, and the fields of a form get narrower together when the
+  drawer is narrow (back to their width when it is wide again). The
+  Transient form's fields are 9 characters wide (were 11); two long section
+  titles are shorter (`Regions (later rows override)`, `Doping profiles
+  (implants, diffusions)`).
 - Compare devices: the plots took the `figure.dpi` of a matplotlibrc (some
   set-ups use 200), so their text came out twice as large and covered the
   panels; they now draw at 100 dpi like the main window's plots.

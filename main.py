@@ -10464,6 +10464,7 @@ class App(tk.Tk):
         for st in ("TCheckbutton","TRadiobutton"):
             s.configure(st,background=pn,foreground=tx,font=self.F["ui"],indicatorbackground=fl,
                         indicatorforeground=ac,upperbordercolor=sub,lowerbordercolor=sub)
+            if getattr(self,"_cbwrap",None): s.configure(st,wraplength=self._cbwrap)   # (_fit_page)
             s.map(st,background=[("active",pn)],foreground=[("disabled",sub)],
                   indicatorbackground=[("pressed",bd),("disabled",pn),("!disabled",fl)],
                   indicatorforeground=[("disabled",sub),("!disabled",ac)])
@@ -10578,6 +10579,7 @@ class App(tk.Tk):
         for l in getattr(self,"_hints",[]):
             try: l.configure(wraplength=wl)
             except Exception: pass
+        if hasattr(self,"dnb"): self.after_idle(self._fit_page)
     def _tree(self,parent,cols,widths,height=7,anchor="center",fixed=True):
         """Treeview with both scrollbars in its own frame.  fixed=True: the
         frame does not grow with the table's natural width (a 10-column table
@@ -10865,11 +10867,111 @@ class App(tk.Tk):
         self._page_device(pages["dev"]); self._page_regions(pages["reg"])
         self._page_contacts(pages["con"]); self._page_defects(pages["def"])
         self._page_solver(pages["sol"]); self._page_sweep(pages["swp"])
+        fit=lambda e=None:self._debounce("_fit_after_id",self._fit_page,80)
+        nb.bind("<<NotebookTabChanged>>",fit,add="+")
+        def mapped(w):                                   # a row or a page shown, a text-size change
+            for c in w.winfo_children():
+                if isinstance(c,(tk.Entry,tk.Label,tk.Frame)): c.bind("<Map>",fit,add="+")
+                mapped(c)
+        for pg in pages.values(): pg.bind("<Configure>",fit,add="+"); mapped(pg)
+
+    def _fit_page(self):
+        """Keep the visible drawer page inside the drawer's width: check boxes and radio
+        buttons wrap their text, notes beside the entries wrap, the entries and lists of a
+        form that runs past the edge get narrower together (back to their width when there
+        is room), rows of buttons wrap (_flow). Without this a narrow drawer (a laptop
+        screen) cut texts and fields off at its right edge."""
+        try:
+            sf=self.dnb.nametowidget(self.dnb.select()); cv=sf.canvas
+            if cv.winfo_width()<=50: return
+            right=cv.winfo_rootx()+cv.winfo_width()-12            # the sections' right margin
+        except Exception: return
+        try:
+            cw=max(160,cv.winfo_width()-62)                        # the text of a check box (its indicator,
+            if getattr(self,"_cbwrap",None)!=cw:                   # the section's margins)
+                self._cbwrap=cw; st=ttk.Style(self)
+                for k in ("TCheckbutton","TRadiobutton"): st.configure(k,wraplength=cw)
+        except Exception: pass
+        for fl in getattr(self,"_flows",[]): fl()
+        def walk(w):
+            for c in w.winfo_children():
+                yield c; yield from walk(c)
+        def notes():                                               # labels beside entries (grid column 2 on)
+            for w in walk(sf.inner):
+                try:
+                    if type(w) is not tk.Label or not w.winfo_ismapped() or w.winfo_manager()!="grid": continue
+                    if int(w.grid_info().get("column",0))<2: continue
+                    t=str(w.cget("text"))
+                    if not t: continue
+                    f=tkfont.nametofont(str(w.cget("font")))
+                    need=max(f.measure(x) for x in t.split("\n"))+4
+                    avail=right-w.winfo_rootx()
+                    wl=0 if need<=avail else max(60,avail)
+                    if int(float(str(w.cget("wraplength")) or 0))!=wl: w.configure(wraplength=wl,justify="left")
+                except Exception: pass
+        try:
+            notes(); self.update_idletasks()
+            forms={}                                               # the frames that hold entries or lists
+            for w in walk(sf.inner):
+                if isinstance(w,(tk.Entry,tk.Text)) and w.winfo_ismapped() and w.winfo_manager() in ("grid","pack"):
+                    if not hasattr(w,"_w0"): w._w0=int(w.cget("width"))
+                    forms.setdefault(str(w.winfo_parent()),[]).append(w)
+            for ents in forms.values():
+                fm=ents[0].nametowidget(ents[0].winfo_parent())
+                def fits():
+                    self.update_idletasks()
+                    return fm.winfo_rootx()+fm.winfo_reqwidth()<=right
+                def cut(r):                                        # r characters off each (5 at least,
+                    for w in ents:                                 # 20 for a text box)
+                        lo=20 if isinstance(w,tk.Text) else 5
+                        nw=max(min(lo,w._w0),w._w0-r)
+                        if int(w.cget("width"))!=nw: w.configure(width=nw)
+                r=max(w._w0-int(w.cget("width")) for w in ents); top=max(w._w0 for w in ents)-5
+                if fits():
+                    while r>0:                                     # room again: give characters back
+                        cut(r-1)
+                        if not fits(): cut(r); break
+                        r-=1
+                else:
+                    while r<top:
+                        r+=1; cut(r)
+                        if fits(): break
+            notes()
+        except Exception: pass
+
+    def _flow(self,fr,ws,padx=4):
+        """Widgets side by side in fr; those that do not fit the drawer's width go to the
+        next row (instead of running past its edge)."""
+        rows=[tk.Frame(fr,bg=C["panel"]) for _ in ws]; last=[None]
+        def lay(_=None):
+            try:
+                W=fr.winfo_width()
+                if W<=1: W=10**6
+                m=fr
+                while m is not None and not isinstance(m,ScrollFrame): m=getattr(m,"master",None)
+                if m is not None and m.canvas.winfo_width()>50:
+                    W=min(W,m.canvas.winfo_rootx()+m.canvas.winfo_width()-12-fr.winfo_rootx())
+                ri=[]; r=x=0
+                for w in ws:
+                    need=w.winfo_reqwidth()+2*padx
+                    if x and x+need>W: r+=1; x=0
+                    ri.append(r); x+=need
+                if ri==last[0]: return
+                last[0]=ri
+                for w in ws: w.pack_forget()
+                for rf in rows: rf.pack_forget()
+                for k in range(ri[-1]+1): rows[k].pack(fill=tk.X,anchor="w")
+                for w,k in zip(ws,ri):
+                    w.pack(in_=rows[k],side=tk.LEFT,padx=padx); w.lift()     # above the row frames, made after them
+            except Exception: pass
+        fr.bind("<Configure>",lay,add="+")
+        self._flows=getattr(self,"_flows",[])+[lay]
+        lay()
 
     def _page_device(self,p):
         fr=self._sec(p,"Template")
         self.t_name=tk.Label(fr,text="—",bg=C["panel"],fg=C["accent"],font=self.F["head"],anchor="w",justify="left")
-        self.t_name.pack(fill=tk.X,padx=6,pady=(2,0))
+        self.t_name.pack(fill=tk.X,padx=6,pady=(2,0)); self._hints=getattr(self,"_hints",[])+[self.t_name]   # wraps
         self.t_cat=tk.Label(fr,text="",bg=C["panel"],fg=C["sub"],font=self.F["small"],anchor="w")
         self.t_cat.pack(fill=tk.X,padx=6)
         tf=tk.Frame(fr,bg=C["panel"]); tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
@@ -10892,16 +10994,17 @@ class App(tk.Tk):
         ttk.Checkbutton(fm,text="Graded mesh (dense at junctions, interfaces, gates)",
                         variable=self.use_graded).grid(row=2,column=0,columnspan=7,sticky="w",padx=4,pady=3)
         self._L(fm,"Mesh",3,0)
-        for k,(txt,val) in enumerate((("Rectangular","rect"),("Triangular (prisms)","tri"))):
-            ttk.Radiobutton(fm,text=txt,variable=self.mesh_type,value=val,
-                            command=self._mesh_changed).grid(row=3,column=1+2*k,columnspan=2,sticky="w",padx=2)
+        mf_=tk.Frame(fm,bg=C["panel"]); mf_.grid(row=3,column=1,columnspan=6,sticky="w")   # (not in the entries'
+        for txt,val in (("Rectangular","rect"),("Triangular (prisms)","tri")):              # columns: they would
+            ttk.Radiobutton(mf_,text=txt,variable=self.mesh_type,value=val,                 # widen them)
+                            command=self._mesh_changed).pack(side=tk.LEFT,padx=2)
         self._L(fm,"Prism axis",4,0)
         cb=self._CB(fm,self.prism_ax,["auto","x","y","z"],4,1,w=6,columnspan=2)
         cb.bind("<<ComboboxSelected>>",lambda e:self._mesh_changed())
         bf=tk.Frame(fr,bg=C["panel"]); bf.pack(fill=tk.X,padx=4)
         self._btn(bf,"Update mesh & structure",self._mesh_update,bg=C["accent"]).pack(side=tk.LEFT,padx=2,pady=2)
         self.mesh_lbl=tk.Label(fr,text="",bg=C["panel"],fg=C["green"],font=self.F["mono"],anchor="w",justify="left")
-        self.mesh_lbl.pack(fill=tk.X,padx=8,pady=2)
+        self.mesh_lbl.pack(fill=tk.X,padx=8,pady=2); self._hints.append(self.mesh_lbl)
         self.dense_lbl=self._hint(fr,"")
         self._hint(fr,"y is depth (y = 0 is the top surface). For a 2-D cross-section keep Lz small in "
                       "nodes (Nz = 3-6); currents are then per Lz of width.")
@@ -10935,7 +11038,7 @@ class App(tk.Tk):
         self.sheet_lbl=self._hint(fr,"none")
 
     def _page_regions(self,p):
-        fr=self._sec(p,"Regions (applied in order - later rows override)")
+        fr=self._sec(p,"Regions (later rows override)")
         cols=("#","Label","Mat","Type","Doping cm⁻³","x0","x1","y0","y1","z0","z1")
         tf,self.rtree=self._tree(fr,cols,[30,170,56,40,78,52,52,52,52,52,52],height=9)
         tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
@@ -10959,7 +11062,7 @@ class App(tk.Tk):
         for c in range(4): bf.columnconfigure(c,weight=1)
         self._hint(fr2,"Select a row to load it into the form, edit, then Update. Coordinates in nm; "
                        "'i' = intrinsic. Insulators (SiO2, Al2O3) ignore the doping.")
-        fr3=self._sec(p,"Doping profiles (implants, diffusions) - added to the regions")
+        fr3=self._sec(p,"Doping profiles (implants, diffusions)")
         cols=("#","Label","Type","Kind","Peak cm⁻³","Face","Lv","Rp","r","Window (nm)")
         tf,self.itree=self._tree(fr3,cols,[30,150,40,48,72,40,50,46,36,170],height=4)
         tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
@@ -10982,7 +11085,7 @@ class App(tk.Tk):
         for k,(t2,cmd,bg) in enumerate(items):
             self._btn(bf,t2,cmd,bg=bg).grid(row=k//3,column=k%3,padx=2,pady=2,sticky="ew")
         for c in range(3): bf.columnconfigure(c,weight=1)
-        self._hint(fr3,"A profile adds donors (n) or acceptors (p) to the semiconductor under a mask window "
+        self._hint(fr3,"A profile adds donors (n) or acceptors (p) to the regions' doping under a mask window "
                        "on one face (y0 = the top surface): 'gauss' = an implant, peak·exp(−((d − Rp)/Lv)²) at "
                        "depth d (Rp the projected range, Lv the straggle); 'erfc' = a diffusion from the surface, "
                        "peak·erfc(d/Lv). Under a mask edge it spreads sideways over r·Lv (lateral diffusion, "
@@ -11561,8 +11664,9 @@ class App(tk.Tk):
     def _page_sweep(self,p):
         fr=self._sec(p,"Sweep")
         mf=tk.Frame(fr,bg=C["panel"]); mf.pack(fill=tk.X,padx=4,pady=(4,0))
-        for val,txt in (("sweep","I-V sweep (DC)"),("transient","Transient (time domain)"),("ac","Small-signal AC")):
-            ttk.Radiobutton(mf,text=txt,variable=self.run_mode,value=val,command=self._run_mode_changed).pack(side=tk.LEFT,padx=4)
+        self._flow(mf,[ttk.Radiobutton(mf,text=txt,variable=self.run_mode,value=val,command=self._run_mode_changed)
+                       for val,txt in (("sweep","I-V sweep (DC)"),("transient","Transient (time domain)"),
+                                       ("ac","Small-signal AC"))])     # wraps in a narrow drawer
         Tip(mf,"What ↔ (F6) runs: a DC sweep of one terminal's voltage, a time-domain run -\n"
                "one terminal driven by a source waveform (sine, square, pulse, step …) through\n"
                "a series R and L, the charge stored in the device followed in time - or a\n"
@@ -12028,7 +12132,7 @@ class App(tk.Tk):
         self.tr_net.grid(row=0,column=0,sticky="we"); ys_.grid(row=0,column=1,sticky="ns"); xs_.grid(row=1,column=0,sticky="we")
         self.tr_net.bind("<<Modified>>",lambda e:(self.tr_net.edit_modified(False),self._tr_note()))
         self._tr_rowsw={}
-        def row(key,label,var,r,c,w=11,hint=None):
+        def row(key,label,var,r,c,w=9,hint=None):
             lb=self._L(fm,label,r,c); en=self._E(fm,var,r,c+1,w)
             if hint: Tip(en,hint,self.F["small"])
             self._tr_rowsw[key]=(lb,en)
@@ -12043,20 +12147,20 @@ class App(tk.Tk):
         lb=self._L(fm,"Points t,V;…",7,0); en=self._E(fm,self.tr_pts,7,1,34,columnspan=3)
         Tip(en,"Piecewise linear: time,value pairs separated by ; e.g. 0,0; 1e-6,10; 2e-6,10; 3e-6,-5",self.F["small"])
         self._tr_rowsw["pts"]=(lb,en)
-        self.tr_lR=self._L(fm,"R (Ω)",8,0); self.tr_eR=self._E(fm,self.tr_R,8,1,11)
-        self.tr_lL=self._L(fm,"L (H)",8,2); self.tr_eL=self._E(fm,self.tr_L,8,3,11)
+        self.tr_lR=self._L(fm,"R (Ω)",8,0); self.tr_eR=self._E(fm,self.tr_R,8,1,9)
+        self.tr_lL=self._L(fm,"L (H)",8,2); self.tr_eL=self._E(fm,self.tr_L,8,3,9)
         Tip(self.tr_eR,"Series resistance of the die (Power device: active area below; 0 mm² = per simulated cell)",self.F["small"])
         Tip(self.tr_eL,"Series inductance: sets di/dt at turn-off (an inductive switching test)",self.F["small"])
-        self.tr_lC=self._L(fm,"Load C (F)",9,0); self.tr_eC=self._E(fm,self.tr_C,9,1,11)
-        self.tr_lRp=self._L(fm,"R across C (Ω)",9,2); self.tr_eRp=self._E(fm,self.tr_Rp,9,3,11)
+        self.tr_lC=self._L(fm,"Load C (F)",9,0); self.tr_eC=self._E(fm,self.tr_C,9,1,9)
+        self.tr_lRp=self._L(fm,"R across C (Ω)",9,2); self.tr_eRp=self._E(fm,self.tr_Rp,9,3,9)
         Tip(self.tr_eC,"A capacitor in series with the terminal (0 = none), discharged at the start: with a\n"
                        "diode it is a rectifier's smoothing capacitor - the first cycles charge it",self.F["small"])
         Tip(self.tr_eRp,"The load across the capacitor (Ω, die; 0 = none: a series capacitor alone)",self.F["small"])
-        self._L(fm,"Periods",10,0); self.tr_ePer=self._E(fm,self.tr_periods,10,1,11)
+        self._L(fm,"Periods",10,0); self.tr_ePer=self._E(fm,self.tr_periods,10,1,9)
         Tip(self.tr_ePer,"How long to run, in periods of a periodic source",self.F["small"])
-        self._L(fm,"or end (s)",10,2); self.tr_eEnd=self._E(fm,self.tr_tend,10,3,11)
+        self._L(fm,"or end (s)",10,2); self.tr_eEnd=self._E(fm,self.tr_tend,10,3,9)
         Tip(self.tr_eEnd,"End time in seconds (0 = the periods; a step or a single pulse needs one)",self.F["small"])
-        self._L(fm,"Accuracy",11,0); e=self._E(fm,self.tr_rtol,11,1,11)
+        self._L(fm,"Accuracy",11,0); e=self._E(fm,self.tr_rtol,11,1,9)
         Tip(e,"Relative error per step (local truncation error, 1e-3 is a good default;\n"
               "1e-4 for precise waveforms - more steps)",self.F["small"])
         cb=tk.Checkbutton(fm,text="Stabilized cycles",variable=self.tr_ss,command=self._tr_kind_changed,bg=C["panel"],
@@ -12066,13 +12170,13 @@ class App(tk.Tk):
         Tip(cb,"Run cycle after cycle until a cycle repeats the one before (the start-up is over: a\n"
                "capacitor charged, the stored charge built up), then record the stabilized cycles -\n"
                "the numbers, the slider and the maps come from them. Periodic sources only.",self.F["small"])
-        self.tr_lTol=self._L(fm,"Tolerance",12,2); self.tr_eTol=self._E(fm,self.tr_ss_tol,12,3,11)
+        self.tr_lTol=self._L(fm,"Tolerance",12,2); self.tr_eTol=self._E(fm,self.tr_ss_tol,12,3,9)
         Tip(self.tr_eTol,"How alike two cycles must be: the change of the state from one cycle end to the next\n"
                          "(the currents, voltages and stored charges, relative to their peaks over the cycle) -\n"
                          "and the distance to the periodic state that change implies",
             self.F["small"])
-        self.tr_lMax=self._L(fm,"At most (cycles)",13,0); self.tr_eMax=self._E(fm,self.tr_ss_max,13,1,11)
-        self.tr_lOut=self._L(fm,"Record (cycles)",13,2); self.tr_eOut=self._E(fm,self.tr_ss_out,13,3,11)
+        self.tr_lMax=self._L(fm,"At most (cycles)",13,0); self.tr_eMax=self._E(fm,self.tr_ss_max,13,1,9)
+        self.tr_lOut=self._L(fm,"Record (cycles)",13,2); self.tr_eOut=self._E(fm,self.tr_ss_out,13,3,9)
         Tip(self.tr_eOut,"Stabilized cycles recorded after the search (the slider and the numbers use them)",self.F["small"])
         cb=tk.Checkbutton(fm,text="Light pulse",variable=self.tr_lp,bg=C["panel"],fg=C["text"],selectcolor=C["field"],
                           activebackground=C["panel"],activeforeground=C["text"],font=self.F["ui"],anchor="w")
