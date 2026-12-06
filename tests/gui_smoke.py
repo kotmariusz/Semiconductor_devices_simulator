@@ -184,7 +184,10 @@ try:
         assert any(a.get_title().startswith("Capacitances") for a in app.fiv.axes), "C-V panel"
         par = app.res_par.get("1.0", "end"); assert "C_iss" in par and "C_rss" in par and "C_o(tr)" in par, par
         app._cap_here(); wait(); assert "C_iss" in app._last_report[1], app._last_report
-        app.iv_cap.set(False)
+        app.iv_capf.set("1e6"); app.ivN.set(2); app._sweep(); wait()          # 0.3.0: the C-V at 1 MHz (small-signal AC)
+        R = app.ivd["R"]; assert "K" in R and np.isfinite(R["K"]).all(), "HF capacitance matrices"
+        par = app.res_par.get("1.0", "end"); assert "small-signal capacitances at 1 MHz" in par, par[-400:]
+        app.iv_capf.set("0"); app.iv_cap.set(False)
         for c in app.cons:
             if c.bc == 2: c.V = 5.
         app.ivS.set(0.); app.ivE.set(0.4); app.ivN.set(3); app._sweep(); wait()

@@ -2842,8 +2842,8 @@ def s37_current_drive():
 
 
 def s38_small_signal_ac():
-    print("38. Small-signal AC: a long diode's diffusion admittance, the DC limit, Kirchhoff, a MOSFET's conductances, "
-          "capacitances and f_T")
+    print("38. Small-signal AC: a long diode's diffusion admittance, the DC limit, Kirchhoff, high-frequency MOS C-V, "
+          "a MOSFET's conductances, capacitances and f_T")
     # a p+/n diode (lifetime 10 us everywhere: the n side, 20 um, is a long diode up to f ~ 1 MHz)
     EPS = 11.7 * EPS0; Na, Nd = 1e20, 1e16; Wp, Wn = 300., 20000.; Lnm = Wp + Wn; Vf = 0.5; tau = 1e-5
     xs = M.graded_grid(Lnm, 700, [Wp])
@@ -2884,6 +2884,32 @@ def s38_small_signal_ac():
     check(38, f"... at {Vr:g} V: C = Im Y / w at 1 kHz against the quasi-static dQ/dV (charge partition, central differences)",
           Cac, float(K["K"][0, 0]), 2e-3)
     check(38, "... and against the depletion approximation eps A / x_d", Cac, EPS * A / xd, 0.03, "rel", "(x_d from V_bi - V - 2 kT/q)")
+    # high-frequency C-V of a MOS capacitor (p-Si 1e17, 10 nm oxide, 1 MHz): the inversion layer cannot follow
+    Nam = 1e23; x, ys, gid, Cox, ni = _mos_cap()
+    Eg = 1.170 - 4.73e-4 * 300 ** 2 / 936.; VFB = 4.05 - (4.05 + Eg - VT * np.log(3.10e25 / Nam))
+    phiF = VT * np.log(Nam / ni); VTth = VFB + 2 * phiF + np.sqrt(4 * EPS * Q * Nam * phiF) / Cox
+    mos = [M.Con(0, 0, 1, 0, 1, 2, label="gate"), M.Con(1, 0, 1, 0, 1, 0, label="bulk")]; gm = M.con_groups(mos)
+    Am = M.api_conA(0)
+    L.api3_set_contact_V(gid, VFB + 0.5); L.api3_resolve()
+    Ch = M.cap_matrix_ac(gm, 1e6)["K"][0, 0]; Cq = M.cap_matrix(mos, gm, vapp=[VFB + 0.5, 0.], dV=5e-3)["K"][0, 0]
+    check(38, "MOS capacitor in depletion (V_FB + 0.5 V): C at 1 MHz = the quasi-static C (majority carriers follow)",
+          float(Ch), float(Cq), 1e-3)
+    Cs_ = []; errs = []; neus = []
+    for VG in (VTth + 0.5, VTth + 1.0, VTth + 2.0):
+        L.api3_set_contact_V(gid, VG); L.api3_resolve()
+        p = line(PP, x, ys, ys); W = np.trapezoid(np.clip(1 - p / Nam, 0, 1), np.asarray(x))
+        r = M.cap_matrix_ac(gm, 1e6); C = r["K"][0, 0] / Am
+        Cs_.append(C); errs.append(C * (1 / Cox + W / EPS) - 1); neus.append(r["neutral"])
+    Wm = np.sqrt(4 * EPS * phiF / (Q * Nam)); Cmin = 1 / (1 / Cox + Wm / EPS)
+    check(38, "... in inversion (V_T + 0.5, 1, 2 V) at 1 MHz: C against C_ox in series with eps/W, W the depletion "
+          "charge / q N_A (worst)", float(np.max(np.abs(errs))), 0., 0.02, "range", f"(C/C_ox {np.round(np.array(Cs_) / Cox, 4).tolist()})")
+    check(38, "... flat: the depletion minimum (largest / smallest - 1)", float(max(Cs_) / min(Cs_) - 1), 0., 5e-3, "range")
+    check(38, "... C_min against the textbook C_ox in series with eps/W_max, W_max = sqrt(4 eps phi_F / q N_A)",
+          float(np.mean(Cs_)), Cmin, 0.03)
+    check(38, "... charge conservation at 1 MHz (worst column sum / |K|)", float(max(neus)), 0., 1e-6, "range")
+    L.api3_set_contact_V(gid, VTth + 1.0); L.api3_resolve()
+    Clf = M.cap_matrix(mos, gm, vapp=[VTth + 1.0, 0.], dV=5e-3)["K"][0, 0] / Am
+    check(38, "... while the quasi-static (low-frequency) C is back near C_ox", float(Clf / Cox), 0.9, 1.0, "range")
     # the NMOS template (3-D, every default model): conductances, capacitances, f_T
     dv = M.template_device_json("NMOS", M.TEMPLATES["NMOS"]())
     t, solver, mdl, T, graded = M.device_from_json(dv)

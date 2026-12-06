@@ -2484,7 +2484,7 @@ def analyse_sweep(t, d, R, info, groups, S=None):
     return m
 
 
-def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, cap=None, plot=True, log=None):
+def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, cap=None, plot=True, log=None, cap_f=None):
     """Solve a device the way the GUI's Run and Sweep buttons do, without a
     window, and write into `out`: device.json (as run), results.npz (File ->
     Open results), sweep.csv, params.json, iv.png, summary.txt.  Returns the
@@ -2546,6 +2546,12 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
             roles = M.cap_roles(groups, [c.bc for c in cons], tkey)
             if roles:
                 capd = dict(groups=roles["groups"], ref=roles["ref"], kind=roles["kind"])
+                try:
+                    cf = float(cap_f if cap_f is not None else (sw.get("capf") or 0.))
+                except (TypeError, ValueError):
+                    cf = 0.
+                if cf > 0:
+                    capd["f"] = cf            # a high-frequency C-V: small-signal AC at cf Hz at every point
         keep = dict(first=None, last=None, peaks=[])
         want = set(np.unique(np.round(np.linspace(0, Np - 1, min(25, Np))).astype(int)).tolist())
 
@@ -2585,7 +2591,8 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
             log(f"sweep {tkey}: arc length {Vs:g} → {Ve:g} V, up to {I1:g} A per cell ...")
             R = M.run_sweep_arclength(cons, tgt, Vs, Ve, I1, Np, on_point=on_point, vapp=vapp)
         else:
-            log(f"sweep {tkey}: {Vs:g} → {Ve:g} V, {Np} points{' with C-V' if capd else ''} ...")
+            log(f"sweep {tkey}: {Vs:g} → {Ve:g} V, {Np} points"
+                f"{(' with C-V' + (' at ' + M.fmt_si(capd['f'], 'Hz') if capd.get('f') else '')) if capd else ''} ...")
             R = M.run_sweep(cons, tgt, Vs, Ve, Np, flt, None, on_point=on_point, vapp=vapp, refine=True,
                             max_fail=2 if models & (M.M_II | M.M_BTB) else 0, cap=capd)
         dt = time.time() - t0
@@ -5189,6 +5196,9 @@ def main(argv=None):
     s.add_argument("device"); s.add_argument("--out"); s.add_argument("--no-sweep", action="store_true")
     s.add_argument("--no-point", action="store_true"); s.add_argument("--amr", action="store_true")
     s.add_argument("--cap", action="store_true"); s.add_argument("--threads", type=int)
+    s.add_argument("--cap-f", type=float, metavar="HZ",
+                   help="with --cap: the capacitances at this frequency (small-signal AC, a high-frequency C-V) "
+                        "instead of quasi-static")
     s.add_argument("--no-plot", action="store_true"); s.add_argument("--json", action="store_true")
     s.add_argument("--assess", action="store_true", help="assess the results afterwards")
     s.add_argument("--method", choices=M.DC_METHODS, help="the solver (default: the device's, normally auto)")
@@ -5343,7 +5353,8 @@ def main(argv=None):
             return 1 if Rp.counts()["error"] else 0
         elif args.cmd == "run":
             P = run_device(args.device, args.out, sweep=not args.no_sweep, point=not args.no_point, amr=args.amr,
-                           threads=args.threads, cap=True if args.cap else None, plot=not args.no_plot, log=say)
+                           threads=args.threads, cap=True if args.cap else None, plot=not args.no_plot, log=say,
+                           cap_f=args.cap_f)
             txt = run_text(P)
             if args.assess:
                 Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n" + Ra.text(show_ok=True)

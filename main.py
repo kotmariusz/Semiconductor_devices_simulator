@@ -4478,8 +4478,9 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
     just past avalanche breakdown the Gummel iteration fails at every point,
     and each failed point costs the solver its whole step-halving search);
     0 = never (the GUI uses 2 when impact ionisation is on).
-    cap: dict(groups, ref[, dV]) (cap_roles) - also the quasi-static
-    capacitance matrix of those terminals at every converged point (K,
+    cap: dict(groups, ref[, dV][, f]) (cap_roles) - also the quasi-static
+    capacitance matrix of those terminals at every converged point (with f
+    > 0: the small-signal one at f Hz, cap_matrix_ac - a high-frequency C-V) (K,
     points x n x n, F per cell; capm/capr/capn: meeting edges, reciprocity
     and charge-conservation errors - see cap_matrix); not with flt.
     Returns a dict of numpy arrays ordered along the sweep (+ 'stop_fail':
@@ -4515,7 +4516,10 @@ def run_sweep(cons,tgt,Vs,Ve,Np,flt=None,job=None,on_point=None,vapp=None,refine
             if ok and not (job is not None and job.stop):
                 vc=list(vapp)
                 for c in tgt: vc[c]=Vt
-                r=cap_matrix(cons,cap["groups"],vapp=vc,dV=cap.get("dV"),ref=cap.get("ref"),restore=True,job=job)
+                if cap.get("f"):
+                    r=cap_matrix_ac(cap["groups"],cap["f"])
+                else:
+                    r=cap_matrix(cons,cap["groups"],vapp=vc,dV=cap.get("dV"),ref=cap.get("ref"),restore=True,job=job)
             rec.update(K=r["K"] if r else np.full((n,n),np.nan),capm=r["meet"] if r else -1,
                        capr=r["recip"] if r else np.nan,capn=r["neutral"] if r else np.nan)
         for kk in R: R[kk].append(rec[kk])
@@ -8280,6 +8284,22 @@ def ac_csv_text(R,cells=1.):
         lines.append(",".join(row))
     return "\n".join(lines)+"\n"
 
+def cap_matrix_ac(groups,f):
+    """The capacitance matrix at the frequency f (Hz) from small-signal AC at
+    the present solution: K[i,j] = Im Y_ij / w (F per simulated cell) of the
+    terminals `groups` - what an LCR meter measures (a high-frequency C-V:
+    above the minority carriers' response an inversion layer cannot follow,
+    and a MOS capacitor shows its depletion minimum).  G = Re Y (S).
+    -> dict as cap_matrix (meet 0, recip, neutral, ok) or None when the
+    device has no Newton path."""
+    r=ac_matrix(groups,[float(f)])
+    if r is None: return None
+    Y=r["Y"][0]; w=2*np.pi*float(f); K=Y.imag/w; m=np.abs(K).max() or 1.
+    n=len(groups)
+    rec=max([abs(K[i,j]-K[j,i])/m for i in range(n) for j in range(n) if i<j] or [0.])
+    return dict(K=K,G=Y.real,Q=None,meet=0,recip=rec,neutral=float(np.abs(K.sum(axis=0)).max()/m),
+                ok=bool(r["ok"]),nsolve=0,dV=None,f=float(f))
+
 def cap_roles(groups,bcs,tkey):
     """Terminals of a C-V sweep of the terminal tkey.  With insulated gates
     and a swept terminal that is not a gate: the MOSFET set - gate (every gate
@@ -9740,6 +9760,7 @@ class App(tk.Tk):
         self.bv_thr=tk.DoubleVar(value=0.); self.iv_refine=tk.BooleanVar(value=True)
         self.iv_live=tk.BooleanVar(value=True)
         self.iv_cap=tk.BooleanVar(value=False)        # quasi-static C-V at every sweep point
+        self.iv_capf=tk.StringVar(value="0")         # ... or at this frequency (Hz, small-signal AC): 0 = quasi-static
         self.iv_drive=tk.StringVar(value="voltage")   # what drives the swept terminal: voltage, current, load line
         self.iv_I0=tk.DoubleVar(value=1e-12); self.iv_I1=tk.DoubleVar(value=1e-5); self.iv_R=tk.DoubleVar(value=1e6)
         # power device: active area (mm2, 0 = none) and the series resistances
@@ -11427,8 +11448,14 @@ class App(tk.Tk):
                         variable=self.iv_refine).grid(row=6,column=0,columnspan=4,sticky="w",padx=4,pady=1)
         ttk.Checkbutton(fm,text="Live plot while sweeping",
                         variable=self.iv_live).grid(row=7,column=0,columnspan=4,sticky="w",padx=4,pady=1)
-        cb=ttk.Checkbutton(fm,text="Capacitances (quasi-static C-V)",variable=self.iv_cap)
-        cb.grid(row=8,column=0,columnspan=4,sticky="w",padx=4,pady=1)
+        cb=ttk.Checkbutton(fm,text="Capacitances (C-V)",variable=self.iv_cap)
+        cb.grid(row=8,column=0,columnspan=2,sticky="w",padx=4,pady=1)
+        self._L(fm,"at f (Hz)",8,2); ecf=self._E(fm,self.iv_capf,8,3,9)
+        Tip(ecf,"0: quasi-static capacitances (charge derivatives, the low-frequency limit).\n"
+                "A frequency (e.g. 1e6): small-signal AC at every point, C = Im Y / ω - what an\n"
+                "LCR meter measures.  Above the minority carriers' response an inversion layer\n"
+                "cannot follow: a MOS capacitor shows the high-frequency C-V with its depletion\n"
+                "minimum (C_min) instead of the low-frequency rise back to C_ox.",self.F["small"])
         Tip(cb,"At every point also the capacitances: each terminal is moved by a few mV and\n"
                "re-solved, and the change of every terminal's charge (Gauss's law) gives\n"
                "C_ij = dQ_i/dV_j (2-4 extra solves per point).  Sweep the drain of a MOSFET\n"
@@ -13461,7 +13488,10 @@ class App(tk.Tk):
                                          "(or turn 'Capacitances' off)."); return
             roles=cap_roles(groups,[c.bc for c in cons],tkey)
             if roles is None: messagebox.showerror("Cannot sweep","Capacitances need a second terminal."); return
-            cap=dict(groups=roles["groups"],ref=roles["ref"],kind=roles["kind"])
+            try: capf=float(self.iv_capf.get() or 0.)
+            except Exception: messagebox.showerror("Cannot sweep","'at f (Hz)' must be a number (0: quasi-static)."); return
+            if capf<0: messagebox.showerror("Cannot sweep","'at f (Hz)' must be ≥ 0."); return
+            cap=dict(groups=roles["groups"],ref=roles["ref"],kind=roles["kind"],**({"f":capf} if capf>0 else {}))
         sig=device_signature(t,solver,models,T,graded)
         vapp=[c.V for c in cons]
         job=Job("sweep",Np); job.nthreads=self._nthreads()
@@ -15784,9 +15814,12 @@ class App(tk.Tk):
         q=[]
         if len(rec)==len(V) and np.isfinite(rec[ok]).any(): q.append(f"reciprocity C_gd/C_dg within {np.nanmax(rec[ok]):.1e}")
         if len(neu)==len(V) and np.isfinite(neu[ok]).any(): q.append(f"charge conservation {np.nanmax(neu[ok]):.1e}")
-        par.append("   quasi-static capacitances ("+", ".join(q)+")"+
-                   (f"; at {bad} points a terminal's domain touches another (a channel is on): the split of "
-                    "its charge is approximate" if bad else "; off state everywhere: exact at low frequency"))
+        if cap.get("f"):
+            par.append(f"   small-signal capacitances at {fmt_si(cap['f'],'Hz')} (C = Im Y / ω; "+", ".join(q)+")")
+        else:
+            par.append("   quasi-static capacitances ("+", ".join(q)+")"+
+                       (f"; at {bad} points a terminal's domain touches another (a channel is on): the split of "
+                        "its charge is approximate" if bad else "; off state everywhere: exact at low frequency"))
     def _plot_cv_panel(self,ax,P,PP):
         """Capacitance-voltage curves of the last sweep and of pinned sweeps (log axis)."""
         cols={"C_iss":"#38bdf8","C_oss":"#4ade80","C_rss":"#f472b6","C":"#38bdf8"}
@@ -16229,7 +16262,7 @@ class App(tk.Tk):
                    mesh=dict(type=self.mesh_type.get(),prism_axis=self.prism_ax.get(),amr=self.amr_nodes or {}),
                    sweep=dict(tgt=self._gmap.get(self.iv_tgt.get()),flt=self._gmap.get(self.iv_flt.get()),
                               out=self._gmap.get(self.iv_out.get()),Vs=self.ivS.get(),Ve=self.ivE.get(),
-                              N=self.ivN.get(),bv=self.bv_thr.get(),cap=bool(self.iv_cap.get()),
+                              N=self.ivN.get(),bv=self.bv_thr.get(),cap=bool(self.iv_cap.get()),capf=self.iv_capf.get(),
                               **({"drive":self.iv_drive.get(),"I0":self._fnum(self.iv_I0),"I1":self._fnum(self.iv_I1),
                                   "R":self._fnum(self.iv_R)} if self.iv_drive.get()!="voltage" else {})),
                    power=dict(area=self._fnum(self.pw_area),rsp=self._fnum(self.pw_rsp),rpkg=self._fnum(self.pw_rpkg)),
@@ -17769,7 +17802,7 @@ class App(tk.Tk):
         self.implants=[Implant(**x) for x in (d.get("implants") or [])]
         sw=d.get("sweep",{})
         self.ivS.set(sw.get("Vs",0.)); self.ivE.set(sw.get("Ve",1.)); self.ivN.set(sw.get("N",11)); self.bv_thr.set(sw.get("bv",0.))
-        self.iv_cap.set(bool(sw.get("cap",False)))
+        self.iv_cap.set(bool(sw.get("cap",False))); self.iv_capf.set(str(sw.get("capf","0") or "0"))
         self.iv_drive.set(sw.get("drive") or "voltage"); self.iv_I0.set(float(sw.get("I0",1e-12)))
         self.iv_I1.set(float(sw.get("I1",1e-5))); self.iv_R.set(float(sw.get("R",1e6)))
         pw=d.get("power") or {}
