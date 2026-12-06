@@ -2571,8 +2571,11 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
             bp["self_heating"] = {k: (float(v) if isinstance(v, (int, float, np.floating)) and not isinstance(v, bool) else v)
                                   for k, v in shi.items()
                                   if k in ("P_VI", "P_joule", "P_rec", "P_out", "Tmax", "T_dev", "Tamb", "Rth", "its",
-                                           "runaway", "sinks", "feedback")}
+                                           "runaway", "sinks", "feedback", "ok", "why")}
             log(M.selfheat_text(shi))
+            if sweep and sw.get("tgt"):                  # sweeps stay isothermal (phase 1): back to the set temperature
+                M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+                M.run_point(cons, flt, None, vapp)
         P["bias_point"] = bp
         log(f"bias point: {'converged' if ok else 'NOT converged'} in {bp['seconds']:.1f} s")
         st = M.get_state()
@@ -2822,10 +2825,13 @@ def run_text(P):
         out.append(f"  peak field {bp['Emax_MVcm']:.3g} MV/cm at {[round(v, 1) for v in bp['Emax_at_nm']]} nm"
                    + (f"; oxide {bp['Eins_MVcm']:.3g} MV/cm" if bp.get("Eins_MVcm") else ""))
         sh = bp.get("self_heating")
-        if sh:
+        if sh and sh.get("Tmax") is None:
+            out.append(f"  self-heating: no heat map ({sh.get('why') or 'no solution'})")
+        elif sh:
             out.append(f"  self-heating: P = {sh['P_VI']:.4g} W, T_max = {sh['Tmax']:.2f} K, device T = {sh['T_dev']:.2f} K "
                        f"(ambient {sh['Tamb']:.1f} K), R_th = {sh['Rth']:.4g} K/W per cell, sinks {', '.join(sh['sinks'])}"
-                       + (" - THERMAL RUNAWAY" if sh.get("runaway") else ""))
+                       + (" - THERMAL RUNAWAY" if sh.get("runaway") else "")
+                       + ("" if sh.get("ok", True) else f" - NOT CONVERGED ({sh.get('why') or 'the heat equation'})"))
     swp = P.get("sweep")
     if swp:
         out.append(f"\nSweep {swp['terminal']} {swp['Vs']:g} → {swp['Ve']:g} V: {swp['converged']}/{swp['points']} "
@@ -4179,6 +4185,9 @@ def _ac_default_ports(d, cons, groups):
         inp = next((k for k, idx in groups if any(cons[c].bc == 2 for c in idx)), None) \
             or next((k for k in keys if k.lower().startswith(("base", "gate", "anode"))), keys[0])
     out = a.get("out")
+    if isinstance(out, str) and (out == getattr(M, "AC_ONEPORT", "(none: one-port)")
+                                 or out.strip().lower() in ("none", "one", "oneport", "one-port")):
+        return inp, None                          # a one-port chosen in the GUI (or by hand)
     if out not in keys:
         out = next((k for k in keys if k != inp and k.lower().startswith(("drain", "collector"))), None)
     return inp, out

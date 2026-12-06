@@ -8316,12 +8316,13 @@ def parse_sinks(txt,strict=True):
 
 def selfheat_text(info):
     """One line on a self-heated bias point."""
-    if not info.get("ok",False) and info.get("Tmax") is None: return "Self-heating: no heat map ("+str(info.get("why",""))+")"
+    if info.get("Tmax") is None: return "Self-heating: no heat map ("+str(info.get("why") or "no solution")+")"
     return (f"Self-heating: P = {info['P_VI']:.4g} W, T_max = {info['Tmax']:.2f} K, device T = {info['T_dev']:.2f} K "
             f"(ambient {info['Tamb']:.1f} K), R_th = {info['Rth']:.4g} K/W per cell, sinks {', '.join(info['sinks'])}, "
             f"{info['its']} electrical solve{'s' if info['its']!=1 else ''}"
             +(" - RUNAWAY" if info.get("runaway") else "")
-            +f"; energy check: heat {info['P_joule']+info['P_rec']:.4g} W vs ΣV·I")
+            +f"; energy check: heat {info['P_joule']+info['P_rec']:.4g} W vs ΣV·I"
+            +("" if info.get("ok",True) else f" - NOT CONVERGED: {info.get('why') or 'the heat equation'}"))
 
 def heat_map(cons,sinks,Tamb):
     """Solve the heat equation of the solution in the core.  sinks: {contact
@@ -8345,7 +8346,9 @@ def heat_map(cons,sinks,Tamb):
     _lib.api3_heat_T(T,H)
     Ta=np.frombuffer(T,dtype=np.float64).copy().reshape(nz,ny,nx); Ha=np.frombuffer(H,dtype=np.float64).copy().reshape(nz,ny,nx)
     P=o[4]
-    return dict(ok=rc==1,Tmax=o[0],at=int(o[1]),P_joule=o[2],P_rec=o[3],P_VI=P,P_out=o[5],dT_w=o[6],picard=int(o[7]),
+    return dict(ok=rc==1,**({} if rc==1 else dict(why="the heat equation did not converge (CG breakdown or "
+                                                       "60 Picard iterations of kappa(T))")),
+                Tmax=o[0],at=int(o[1]),P_joule=o[2],P_rec=o[3],P_VI=P,P_out=o[5],dT_w=o[6],picard=int(o[7]),
                 cg=int(o[8]),Rth=(o[0]-Tamb)/P if P>0 else float("nan"),T=Ta,H=Ha,Tamb=float(Tamb),sinks=sorted(named))
 
 def selfheat_point(t,solver,models,Tamb,graded,cons,flt,vapp,sinks,feedback=True,tol=0.05,maxit=12,log=None):
@@ -8355,13 +8358,13 @@ def selfheat_point(t,solver,models,Tamb,graded,cons,flt,vapp,sinks,feedback=True
     the last heat map plus T_dev, its, history; the core holds the last
     solution (at T_dev)."""
     log=log or (lambda *a:None)
-    T=float(Tamb); hist=[]; ok=False; Vx=None; hm=None; runaway=False
+    T=float(Tamb); hist=[]; ok=False; Vx=None; hm=None; runaway=False; why=""
     for it in range(1,(maxit if feedback else 1)+1):
         setup_device(t,solver=solver,models=models,T=T,graded=graded)
         ok,Vx=run_point(cons,flt,None,vapp)
-        if not ok: break
+        if not ok: why=f"the bias point did not converge at {T:.1f} K"; break
         hm=heat_map(cons,sinks,Tamb)
-        if not hm.get("ok"): break
+        if not hm.get("ok"): why=hm.get("why") or "the heat equation did not converge"; break
         Tn=Tamb+hm["dT_w"]; hist.append((T,hm["P_VI"],hm["Tmax"]))
         log(f"self-heating {it}: T = {T:.2f} K, P = {hm['P_VI']:.4g} W, T_max = {hm['Tmax']:.2f} K")
         if not feedback or abs(Tn-T)<tol: break
@@ -8370,6 +8373,7 @@ def selfheat_point(t,solver,models,Tamb,graded,cons,flt,vapp,sinks,feedback=True
         if len(hist)>=3 and (hist[-1][0]-hist[-2][0])*(Tn-T)<0: Tn=0.5*(T+Tn)   # (an oscillation: halve)
         T=Tn
     info=dict(hm or {}); info.update(T_dev=T,its=len(hist),history=hist,feedback=feedback,runaway=runaway)
+    if why: info.update(why=why,ok=False)     # (a heat map of an earlier pass may be in it)
     return ok,Vx,info
 
 def cap_matrix_ac(groups,f):

@@ -2126,7 +2126,7 @@ static void apply_bc(Dev *d, const double *Vapp){
         if((d->models&4096) && g_fdtab && d->kind[k]==K_SEMI){   /* Fermi-Dirac: the contact's factors from its exact densities */
             double n,p,a,b; np_fd(d,k,d->phi[k],V,V,&n,&p,&a,&b);
             const Mat *m=MK(d,k);
-            d->fdn[k]=fd_lngam(n*exp(-d->qcn[k])/m->Nc); d->fdp[k]=fd_lngam(p*exp(-d->qcp[k])/m->Nv);
+            d->fdn[k]=fd_lngam(n/m->Nc); d->fdp[k]=fd_lngam(p/m->Nv);   /* (eta holds qcn: gamma(n/Nc), as in fd_update) */
         }
         d->n[k]=nK(d,k,d->phi[k],V); d->p[k]=pK(d,k,d->phi[k],V);
     }
@@ -4424,8 +4424,8 @@ static int equilibrium(Dev *d){
        the exact densities by refreshing them (a contraction: d ln gamma /
        d ln n > -1/2) */
     if((d->models&4096) && d->fdd){
-        size_t N=NN(d); double *o=d->wk[5];
-        for(int r=0;r<100 && ok;r++){
+        size_t N=NN(d); double *o=(double*)malloc(N*sizeof(double));   /* (not a wk[] buffer: poisson_newton's scratch) */
+        for(int r=0;r<100 && ok && o;r++){
             memcpy(o,d->fdn,N*sizeof(double));
             ok=poisson_newton(d,Va,newton_tol(d,Va),300);
             rebuild_np(d); upd_mob(d);
@@ -4433,6 +4433,7 @@ static int equilibrium(Dev *d){
             if(d->verbose>1) fprintf(stderr,"  equilibrium: Fermi-Dirac factors changed by %.2e\n",e);
             if(e<1e-10) break;
         }
+        free(o);
     }
     for(int c=0;c<d->n_cons;c++) d->cons[c].Vprev=Va[c];
     d->have_solution=1;
@@ -7889,9 +7890,9 @@ static struct {
 } g_ac;
 static Sp g_sp6;
 static double ac_maxbytes(void);
-static int AC_CX = 1;
+static int AC_CX = 1;            /* the complex factors as the preconditioner (SEMISIM_AC_CX=0: the real one alone) */
 static double AC_REW = 1e30;     /* the last factors are tried up to this frequency ratio away (any: a failing try costs AC_REIT iterations) */
-static int AC_REIT = 12;         /* ... and kept while a port needs at most this many iterations */            /* (SEMISIM_AC_CX=0: the real preconditioner alone) */
+static int AC_REIT = 12;         /* ... and kept while a port needs at most this many iterations */
 static void ac_free(void){
     free(g_ac.J6); free(g_ac.rs6); free(g_ac.cs6); sp_free(&g_sp6); free(g_ac.L); free(g_ac.rs3); free(g_ac.cs3); free(g_ac.bv); free(g_ac.cv);
     free(g_ac.J0); free(g_ac.JP); free(g_ac.Mv); free(g_ac.qv); free(g_ac.bl); free(g_ac.tdb); free(g_ac.tdk); free(g_ac.xs);
@@ -7958,8 +7959,8 @@ static void ac_lag_eval(Dev *d, const double *v, const double *dV, double e, dou
         for(int j=0;j<g_ac.np;j++){ Io[j]=0.; for(int c=0;c<nc;c++) if((g_ac.pm[j]>>c)&1u) Io[j]+=Ic[c]; }
     }
 }
-static int AC_LAGB = 3;
-static double AC_LAGE = 1e-5;    /* the relative step (SEMISIM_AC_LAGE) */          /* decades per piece of a direction (SEMISIM_AC_LAGB; 0: one piece) */
+static int AC_LAGB = 3;          /* decades per piece of a direction (SEMISIM_AC_LAGB; 0: one piece) */
+static double AC_LAGE = 1e-5;    /* the relative step (SEMISIM_AC_LAGE) */
 static void ac_lag(Dev *d, const double *v, double *out, double *Io){
     size_t N=NN(d), nu=3*N; double Ip[NPM], Im[NPM];
     for(int j=0;j<g_ac.np;j++) Io[j]=0.;
@@ -9088,7 +9089,7 @@ int api3_heat_solve(const double *Rth, double Tamb, double *out){
                 if(sqrt(rn)<=1e-13*bn) break;
                 TH_MV(p,q);
                 double pq=0.; for(size_t k=0;k<N;k++) pq+=p[k]*q[k];
-                if(!(pq>0.)) break;
+                if(!(pq>0.)){ conv=0; break; }            /* (a breakdown before the residual is small) */
                 double a=rz/pq;
                 for(size_t k=0;k<N;k++){ x[k]+=a*p[k]; r[k]-=a*q[k]; z[k]= fix[k] ? 0. : r[k]/C[7*k]; }
                 double rz1=0.; for(size_t k=0;k<N;k++) rz1+=r[k]*z[k];
@@ -9101,6 +9102,7 @@ int api3_heat_solve(const double *Rth, double Tamb, double *out){
             for(size_t k=0;k<N;k++){ double t=Tamb+x[k]; dT=fmax(dT,fabs(t-T[k])); T[k]=t; }
             if(dT<1e-7) break;
         }
+        if(pic>60) conv=0;                            /* kappa(T) did not settle */
     }
     if(ok && nsink && out){
         double Tm=-1e300, Sh=0., Sw=0., Po=0.; size_t km=0;
