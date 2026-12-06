@@ -9040,8 +9040,15 @@ int api3_heat_solve(const double *Rth, double Tamb, double *out){
     for(int mi=0;mi<d->n_mats && ok;mi++){ th_default(d->mats[mi].id,&k3[mi],&al[mi]); if(TH_SET[mi]){ k3[mi]=TH_K300[mi]; al[mi]=TH_ALPHA[mi]; } }
     for(int c=0;c<d->n_cons && ok;c++){
         if(!(Rth && Rth[c]>=0.)) continue;
-        Con *cn=&d->cons[c]; nsink++;
-        FOR_CON_ANY(d,c,cn,{ if(Rth[c]==0.) fix[k]=1; else Gs[k]+=area/Rth[c]; });
+        const Con *cn=&d->cons[c]; nsink++;
+        size_t cnt=0; for(size_t k=0;k<N;k++) if(d->con_mask[k]==c+1) cnt++;
+        for(int l=0;l<Nz;l++) for(int j=0;j<Ny;j++) for(int i=0;i<Nx;i++){
+            size_t k=IDX(i,j,l,Nx,Ny); if(d->con_mask[k]!=c+1) continue;
+            if(Rth[c]==0.){ fix[k]=1; continue; }
+            double area = cn->face<=1 ? d->Ly[j]*d->Lz[l] : cn->face<=3 ? d->Lx[i]*d->Lz[l] :
+                          cn->face<=5 ? d->Lx[i]*d->Ly[j] : (cnt ? cn->A/(double)cnt : 0.);
+            Gs[k]+=area/Rth[c];
+        }
     }
     int pic=0, cgt=0, conv=1;
     if(ok && nsink){

@@ -3068,6 +3068,10 @@ def s40_self_heating():
         rc, Tl, P = bar(1.0, (0., -1.), k, 0.)
         check(40, "one end adiabatic: T(L) = T_0 + H L^2 / 2 kappa (the thermal resistance of the slab)",
               float(Tl[-1] - T0), P / (A * Lb) * Lb ** 2 / (2 * k), 2e-3)
+        Rs = 1e-8                                          # K m^2/W (1e-4 K cm^2/W)
+        rc, Tl2, P = bar(1.0, (Rs, -1.), k, 0.)
+        check(40, "... the sink behind R_th = 1e-4 K cm^2/W: T(0) = T_0 + P R_th / A, the profile shifted by it",
+              float(Tl2[0] - T0), P * Rs / A, 1e-6, "rel", f"(T(L) - T(0) {Tl2[-1] - Tl2[0]:.4f} K = {Tl[-1] - T0:.4f} K)")
         k0, al = 5., 1.3
         rc, Tl, P = bar(1.0, (0., 0.), k0, al)
         th_ = P / (A * Lb) * Lb ** 2 / (8 * k0)            # Kirchhoff: theta = int kappa/kappa0 dT obeys the linear equation
