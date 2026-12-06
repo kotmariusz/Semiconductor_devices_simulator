@@ -281,7 +281,7 @@ try:
 
     def panels():
         redraw = {"td": app._ddev, "ts": app._upd_slice, "tb": app._upd_band_plot, "tc": app._upd_curr_plot,
-                  "tf": app._upd_fi_plot, "ti": app._replot_iv, "tt": app._plot_tr}
+                  "tf": app._upd_fi_plot, "ti": app._replot_iv, "tt": app._plot_tr, "ta": app._plot_ac}
         for tab, keys in M.App._PANELS.items():
             for k, _ in keys:                      # each panel off on its own, then all off, then all on
                 app._panels_all(tab, True); app.pv[tab][k].set(False); redraw[tab](); pump(0.15)
