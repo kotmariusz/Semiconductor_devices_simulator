@@ -254,6 +254,11 @@ typedef struct {
        holes; qd = distance (m) of the node to the nearest semiconductor/
        insulator interface (1 m = none within reach)                       */
     double *qcn,*qcp,*qd;
+    /* Fermi-Dirac statistics (models bit 4096): ln of the degeneracy factor
+       gamma = F_1/2(eta) / exp(eta) of electrons / holes at the present
+       densities (0: Boltzmann); a lagged quantity like the mobility */
+    double *fdn,*fdp;
+    double *fdd;                  /* (2 per node) d(ln gamma_n)/dn, d(ln gamma_p)/dp: the Newton Jacobian's part */
     double *tk,*tg;               /* tunnelling sink of the carrier being solved:
                                      rate = tk*c - tg (m^3/s, 1/s); after a
                                      solve tg holds the display J_tun (A/m^2) */
@@ -770,6 +775,90 @@ static inline double dB(double x){
 }
 
 static inline double clampe(double e){ return e<LN_MIN?LN_MIN:(e>LN_MAX?LN_MAX:e); }
+/* ------------------------------------------------ Fermi-Dirac integrals
+   F(eta) = F_1/2(eta) = 2/sqrt(pi) int_0^inf sqrt(x) / (1 + exp(x - eta)) dx
+   (normalised: F -> exp(eta) for eta -> -inf) and its derivative F_-1/2.
+   eta < -1: the alternating series sum (-1)^(k+1) exp(k eta) / k^1.5;
+   -1 <= eta <= 80: a table (step 1/64) from quadrature (Simpson, x = t^2,
+   8000 panels), cubic Hermite between its points; above: the Sommerfeld
+   expansion.  Relative error below 1e-10 everywhere (validate.py section
+   39 against an independent quadrature).  Blakemore 1982; Fukushima 2015. */
+#define FD_LO (-1.0)
+#define FD_HI 80.0
+#define FD_DH (1.0/64.0)
+#define FD_NT ((int)((FD_HI-FD_LO)/FD_DH)+1)
+static int g_fd_frozen = 0;     /* (small-signal AC: the factors stay at the steady state's; their derivatives are in J) */
+static double *g_fdtab = NULL;                /* F, F' at the table points */
+static void fd_quad(double eta, double *F, double *dF){
+    const int M=8000; const double tm=sqrt(fmax(eta,0.)+50.), h=tm/M;
+    double s1=0., s2=0.;
+    for(int i=0;i<=M;i++){
+        double t=i*h, x=t*t-eta, fe = x>700. ? 0. : 1./(1.+exp(x));
+        double w = (i==0||i==M) ? 1. : (i&1) ? 4. : 2.;
+        s1+=w*2.*t*t*fe; s2+=w*2.*fe;
+    }
+    *F=s1*h/3.*2./sqrt(M_PI); *dF=s2*h/3./sqrt(M_PI);
+}
+static int fd_init(void){
+    if(g_fdtab) return 1;
+    double *t=(double*)malloc(2*(size_t)FD_NT*sizeof(double));
+    if(!t) return 0;
+    #pragma omp parallel for schedule(static)
+    for(int i=0;i<FD_NT;i++) fd_quad(FD_LO+i*FD_DH,&t[2*i],&t[2*i+1]);
+    g_fdtab=t;
+    return 1;
+}
+static double fd_F12(double eta, double *dF){
+    if(eta<FD_LO){
+        double e=exp(eta), ek=e, s=0., sd=0.;
+        for(int k=1;k<200;k++){
+            double sg = (k&1) ? 1. : -1., kk=(double)k;
+            s+=sg*ek/(kk*sqrt(kk)); sd+=sg*ek/sqrt(kk);
+            ek*=e; if(ek<1e-18*s) break;
+        }
+        if(dF) *dF=sd;
+        return s;
+    }
+    if(eta>FD_HI || !g_fdtab){
+        if(eta>FD_HI){
+            double a=4./(3.*sqrt(M_PI))*eta*sqrt(eta), i2=1./(eta*eta), P=M_PI*M_PI;
+            double c=1.+P/8.*i2+7.*P*P/640.*i2*i2;
+            if(dF) *dF=2./sqrt(M_PI)*sqrt(eta)*(1.-P/24.*i2-7.*P*P/384.*i2*i2);
+            return a*c;
+        }
+        double F,D; fd_quad(eta,&F,&D); if(dF) *dF=D; return F;
+    }
+    double u=(eta-FD_LO)/FD_DH; int i=(int)u; if(i>FD_NT-2) i=FD_NT-2; if(i<0) i=0;
+    double x=u-i, h=FD_DH, f0=g_fdtab[2*i], d0=g_fdtab[2*i+1], f1=g_fdtab[2*i+2], d1=g_fdtab[2*i+3];
+    double x2=x*x, x3=x2*x;
+    double h00=2*x3-3*x2+1, h10=x3-2*x2+x, h01=-2*x3+3*x2, h11=x3-x2;
+    if(dF){
+        double g00=(6*x2-6*x)/h, g10=3*x2-4*x+1, g01=(-6*x2+6*x)/h, g11=3*x2-2*x;
+        *dF=g00*f0+g10*d0+g01*f1+g11*d1;
+    }
+    return h00*f0+h10*h*d0+h01*f1+h11*h*d1;
+}
+/* eta with F_1/2(eta) = u (u > 0): Newton on ln F from a Joyce-Dixon /
+   Sommerfeld start */
+static double fd_inv(double u){
+    double eta;
+    if(u<=0.) return -745.;
+    if(u<1e-8) return log(u)+u/sqrt(8.);
+    if(u<8.) eta=log(u)+0.353553390593*u-4.95009e-3*u*u+1.48386e-4*u*u*u-4.42563e-6*u*u*u*u;
+    else eta=pow(0.75*sqrt(M_PI)*u,2./3.);
+    for(int it=0;it<40;it++){
+        double D, F=fd_F12(eta,&D), st=(log(F)-log(u))*F/D;
+        eta-=st; if(fabs(st)<1e-14*(1.+fabs(eta))) break;
+    }
+    return eta;
+}
+/* ln gamma = ln F_1/2(eta) - eta of the density ratio u = n / N_c (0 for u -> 0) */
+static double fd_lngam(double u){
+    if(!(u>0.)) return 0.;
+    if(u<1e-8) return -u/sqrt(8.);
+    return log(u)-fd_inv(u);
+}
+
 static inline double n_of(const Mat *m, double phi, double phin){
     return exp(clampe(m->lnc+(phi-phin)/m->VT));
 }
@@ -828,14 +917,14 @@ static inline void unidx(const Dev *d, size_t k, int *i, int *j, int *l){
 static inline const Mat *MK(const Dev *d, size_t k){ return &d->mats[d->mat_idx[k]]; }
 /* ln of the effective densities of states at node k: material + band-gap
    narrowing + quantum-confinement factor (electrons qcn, holes qcp) */
-static inline double lncK(const Dev *d, size_t k){ return MK(d,k)->lnc+d->bgn[k]+d->qcn[k]; }
-static inline double lnvK(const Dev *d, size_t k){ return MK(d,k)->lnv+d->bgn[k]+d->qcp[k]; }
-static inline double niK (const Dev *d, size_t k){ return MK(d,k)->ni*exp(d->bgn[k]+0.5*(d->qcn[k]+d->qcp[k])); }
+static inline double lncK(const Dev *d, size_t k){ return MK(d,k)->lnc+d->bgn[k]+d->qcn[k]+d->fdn[k]; }
+static inline double lnvK(const Dev *d, size_t k){ return MK(d,k)->lnv+d->bgn[k]+d->qcp[k]+d->fdp[k]; }
+static inline double niK (const Dev *d, size_t k){ return MK(d,k)->ni*exp(d->bgn[k]+0.5*(d->qcn[k]+d->qcp[k]+d->fdn[k]+d->fdp[k])); }
 static inline double nK(const Dev *d, size_t k, double psi, double qn){
-    const Mat *m=MK(d,k); return exp(clampe(m->lnc+d->bgn[k]+d->qcn[k]+(psi-qn)/m->VT));
+    const Mat *m=MK(d,k); return exp(clampe(m->lnc+d->bgn[k]+d->qcn[k]+d->fdn[k]+(psi-qn)/m->VT));
 }
 static inline double pK(const Dev *d, size_t k, double psi, double qp){
-    const Mat *m=MK(d,k); return exp(clampe(m->lnv+d->bgn[k]+d->qcp[k]+(qp-psi)/m->VT));
+    const Mat *m=MK(d,k); return exp(clampe(m->lnv+d->bgn[k]+d->qcp[k]+d->fdp[k]+(qp-psi)/m->VT));
 }
 /* band-potential differences of an edge a->b (units of VT): electrons
    D = dpsi/VT + d(ln Nc_eff), holes D = dpsi/VT - d(ln Nv_eff) */
@@ -857,7 +946,7 @@ static inline void ion_eval(const Dev *d, size_t k, double n, double p,
     if(!d->ion) return;
     const double *x=d->ion+ION_W*k; const Mat *m=MK(d,k); double VT=m->VT;
     if(Nd>0. && x[0]>0.){
-        double e=d->bgn[k]+d->qcn[k], ne= e!=0. ? n*exp(-e) : n;
+        double e=d->bgn[k]+d->qcn[k]+d->fdn[k], ne= e!=0. ? n*exp(-e) : n;
         double a=ne/x[0], f=m->ion_w[0]/(1.+a), df=-m->ion_w[0]*a/((1.+a)*(1.+a));
         if(m->ion_w[1]>0. && x[1]>0.){
             double b=ne/x[1]; f+=m->ion_w[1]/(1.+b); df-=m->ion_w[1]*b/((1.+b)*(1.+b));
@@ -865,7 +954,7 @@ static inline void ion_eval(const Dev *d, size_t k, double n, double p,
         *Np=Nd*f; *dNp=Nd*df/VT;
     }
     if(Na>0. && x[2]>0.){
-        double e=d->bgn[k]+d->qcp[k], pe= e!=0. ? p*exp(-e) : p;
+        double e=d->bgn[k]+d->qcp[k]+d->fdp[k], pe= e!=0. ? p*exp(-e) : p;
         double c=pe/x[2];
         *Nm=Na/(1.+c); *dNm=Na*c/((1.+c)*(1.+c)*VT);
     }
@@ -917,6 +1006,12 @@ static inline double te_vsat_w(const Dev *d, size_t a, size_t b, const double *t
 }
 static inline void recombK(const Dev *d, size_t k, double *R, double *dRn, double *dRp){
     recomb(MK(d,k),niK(d,k),tauf(d,k),d->n[k],d->p[k],R,dRn,dRp);
+    if(d->fdd){                     /* Fermi-Dirac: n_i^2 = n p in equilibrium moves with gamma_n gamma_p */
+        const Mat *m=MK(d,k); double ni=niK(d,k), n=d->n[k], p=d->p[k];
+        double den=tauf(d,k)*(m->tau_p0*(n+ni)+m->tau_n0*(p+ni))+1e-300;
+        double c=-ni*ni*(1./den+m->Cn*n+m->Cp*p+m->Brad);
+        *dRn+=c*d->fdd[2*k]; *dRp+=c*d->fdd[2*k+1];
+    }
     if(d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]){
         double r,a,b,c,e; trap_eval(d,k,d->n[k],d->p[k],&r,&a,&b,&c,&e);
         *R+=r; *dRn+=a; *dRp+=b;
@@ -1024,7 +1119,7 @@ static double bgn_half(const Mat *m, double N){       /* dEg/(2 VT) */
 }
 
 /* ----------------------------------------------------------- allocation */
-#define NODE_D(d) { &d->Nd,&d->Na,&d->Nf,&d->eps,&d->bgn,&d->qcn,&d->qcp,&d->qd,&d->tk,&d->tg, \
+#define NODE_D(d) { &d->Nd,&d->Na,&d->Nf,&d->eps,&d->bgn,&d->qcn,&d->qcp,&d->qd,&d->fdn,&d->fdp,&d->tk,&d->tg, \
     &d->phi,&d->phi_n,&d->phi_p,&d->n,&d->p, \
     &d->Jx,&d->Jy,&d->Jz,&d->mu_n,&d->mu_p,&d->R_tot,&d->gii,&d->gopt, \
     &d->A.c,&d->A.xm,&d->A.xp,&d->A.ym,&d->A.yp,&d->A.zm,&d->A.zp,&d->ilu, \
@@ -1032,7 +1127,7 @@ static double bgn_half(const Mat *m, double N){       /* dEg/(2 VT) */
     &d->h1[0],&d->h1[1],&d->h1[2],&d->h2[0],&d->h2[1],&d->h2[2], \
     &d->e2[0],&d->e2[1],&d->e2[2], \
     &d->sc,&d->rhs,&d->sol,&d->dsc,&d->xsave }
-#define N_NODE_D 52
+#define N_NODE_D 54
 
 static void mg_free(Dev *d);
 static int  mg_alloc(Dev *d);
@@ -1118,6 +1213,7 @@ static void free_dev(Dev *d){
     traps_free(d,1);
     coul_free(d);
     free(d->ion); d->ion=NULL;
+    free(d->fdd); d->fdd=NULL;
     for(int q=0;q<6;q++){ free(d->fmu[q]); d->fmu[q]=NULL; }
     d->xs=d->ys=d->zs=d->Lx=d->Ly=d->Lz=NULL;
     d->mat_idx=d->con_mask=d->gate_mask=NULL; d->kind=NULL;
@@ -1827,6 +1923,7 @@ static int prepare(Dev *d){
     if(!d->allocated||d->n_mats<1) return 0;
     size_t N=NN(d);
     mat_prepare(d);
+    if(!(d->models&4096) || !fd_init()){ memset(d->fdn,0,N*sizeof(double)); memset(d->fdp,0,N*sizeof(double)); }
     for(size_t k=0;k<N;k++){
         int mi=d->mat_idx[k]; if(mi<0||mi>=d->n_mats) mi=d->mat_idx[k]=0;
         const Mat *m=&d->mats[mi];
@@ -1967,20 +2064,35 @@ static int prepare(Dev *d){
    closed form without traps; with deep traps the root of
    p - n + Nd - Na + Nf + trapped charge = 0 (decreasing in psi; safeguarded
    Newton) - an ohmic contact on compensated material stays neutral */
+/* the exact Fermi-Dirac densities of node k at psi and quasi-Fermi qn, qp
+   (N_c F_1/2(eta)); dn, dp: their derivatives with respect to psi */
+static void np_fd(const Dev *d, size_t k, double psi, double qn, double qp, double *n, double *p, double *dn, double *dp){
+    const Mat *m=MK(d,k); double VT=m->VT, D;
+    double en=m->lnc+d->bgn[k]+d->qcn[k]-log(m->Nc)+(psi-qn)/VT;
+    double ep=m->lnv+d->bgn[k]+d->qcp[k]-log(m->Nv)+(qp-psi)/VT;
+    double a=m->Nc, b=m->Nv;                  /* (qcn, qcp: band-edge shifts - in eta, not in the DOS) */
+    *n=a*fd_F12(en,&D); *dn=a*D/VT;
+    *p=b*fd_F12(ep,&D); *dp=-b*D/VT;
+}
 static double neutral_psi(const Dev *d, size_t k, double V){
     const Mat *m=&d->mats[d->mat_idx[k]];
     double D=d->Nd[k]-d->Na[k], VT=m->VT;
+    const int fd = (d->models&4096) && g_fdtab;
     double psi=V+VT*(asinh(D/(2.*niK(d,k)))-0.5*(lncK(d,k)-lnvK(d,k)));
     int io=ion_node(d,k);
-    if(!(d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]) && !io) return psi;
+    if(!(d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]) && !io && !fd) return psi;
+    if(fd)                                        /* (the Boltzmann value as the start) */
+        psi=V+VT*(asinh(D/(2.*m->ni*exp(d->bgn[k]+0.5*(d->qcn[k]+d->qcp[k]))))
+                  -0.5*((m->lnc+d->bgn[k]+d->qcn[k])-(m->lnv+d->bgn[k]+d->qcp[k])));
     double lo=psi-m->Eg-1., hi=psi+m->Eg+1.;
     for(int it=0;it<200;it++){
-        double n=nK(d,k,psi,V), p=pK(d,k,psi,V), r,dr,a,b,c;
+        double n=nK(d,k,psi,V), p=pK(d,k,psi,V), r,dr,a,b,c, dnf=n/VT, dpf=-p/VT;
+        if(fd) np_fd(d,k,psi,V,V,&n,&p,&dnf,&dpf);
         trap_eval(d,k,n,p,&a,&b,&c,&r,&dr);
-        double g=p-n+D+d->Nf[k]+r, dg=-(n+p)/VT+dr;
+        double g=p-n+D+d->Nf[k]+r, dg=dpf-dnf+dr;
         if(io){                                   /* incompletely ionised dopants */
             double Np,dNp,Nm,dNm; ion_eval(d,k,n,p,&Np,&dNp,&Nm,&dNm);
-            g=p-n+Np-Nm+d->Nf[k]+r; dg=-(n+p)/VT+dr+dNp-dNm;
+            g=p-n+Np-Nm+d->Nf[k]+r; dg=dpf-dnf+dr+dNp-dNm;
         }
         if(g>0.) lo=psi; else hi=psi;
         double nx = dg<0. ? psi-g/dg : 0.5*(lo+hi);
@@ -2011,6 +2123,11 @@ static void apply_bc(Dev *d, const double *Vapp){
             }
         } else d->phi[k]=neutral_psi(d,k,V);
         d->phi_n[k]=d->phi_p[k]=V;
+        if((d->models&4096) && g_fdtab && d->kind[k]==K_SEMI){   /* Fermi-Dirac: the contact's factors from its exact densities */
+            double n,p,a,b; np_fd(d,k,d->phi[k],V,V,&n,&p,&a,&b);
+            const Mat *m=MK(d,k);
+            d->fdn[k]=fd_lngam(n*exp(-d->qcn[k])/m->Nc); d->fdp[k]=fd_lngam(p*exp(-d->qcp[k])/m->Nv);
+        }
         d->n[k]=nK(d,k,d->phi[k],V); d->p[k]=pK(d,k,d->phi[k],V);
     }
 }
@@ -2922,6 +3039,7 @@ static void ii_update(Dev *d);
 static double poisson_eval(Dev *d, const double *phi, const double *Vapp,
                            int build, double *F){
     const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz; Sten *A=&d->A; size_t N=NN(d);
+    const int fdx=(d->models&4096) && g_fdtab && !g_fd_frozen;
     if(d->unstr) poisson_core_g(d,phi,build,F);
     else
     #pragma omp parallel for collapse(2) schedule(static) if(N>PAR_MIN)
@@ -2944,14 +3062,15 @@ static double poisson_eval(Dev *d, const double *phi, const double *Vapp,
         double vol=volume(d,i,j,l);
         if(d->kind[k]==K_SEMI){
             const Mat *m=&d->mats[d->mat_idx[k]];
-            double n=nK(d,k,pk,d->phi_n[k]), p=pK(d,k,pk,d->phi_p[k]);
+            double n=nK(d,k,pk,d->phi_n[k]), p=pK(d,k,pk,d->phi_p[k]), dnp=(n+p)/m->VT;
+            if(fdx){ double a,b; np_fd(d,k,pk,d->phi_n[k],d->phi_p[k],&n,&p,&a,&b); dnp=a-b; }   /* (Fermi-Dirac: exact) */
             if(ion_node(d,k)){                    /* incompletely ionised dopants */
                 double Np,dNp,Nm,dNm; ion_eval(d,k,n,p,&Np,&dNp,&Nm,&dNm);
                 f +=vol*Q*(p-n+Np-Nm+d->Nf[k]);
-                dg+=vol*Q*((n+p)/m->VT-dNp+dNm);
+                dg+=vol*Q*(dnp-dNp+dNm);
             } else {
                 f +=vol*Q*(p-n+d->Nd[k]-d->Na[k]+d->Nf[k]);
-                dg+=vol*Q*(n+p)/m->VT;
+                dg+=vol*Q*dnp;
             }
             if(d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]){       /* charge in deep traps */
                 double rho,drho; trap_rho_psi(d,k,n,p,m->VT,&rho,&drho);
@@ -3014,12 +3133,17 @@ static int poisson_newton(Dev *d, const double *Vapp, double ntol, int maxit){
 
 /* ======================================================= carriers */
 static void rebuild_np(Dev *d){
-    size_t N=NN(d);
+    size_t N=NN(d); const int fdx=(d->models&4096) && g_fdtab && !g_fd_frozen;
     #pragma omp parallel for schedule(static) if(N>PAR_MIN)
     for(size_t k=0;k<N;k++){
         if(d->kind[k]!=K_SEMI){ d->n[k]=d->p[k]=0.; continue; }
         d->n[k]=nK(d,k,d->phi[k],d->phi_n[k]);
         d->p[k]=pK(d,k,d->phi[k],d->phi_p[k]);
+        if(fdx){                                  /* (Fermi-Dirac: the exact densities, their factors with them) */
+            const Mat *m=MK(d,k); double a,b;
+            np_fd(d,k,d->phi[k],d->phi_n[k],d->phi_p[k],&d->n[k],&d->p[k],&a,&b);
+            d->fdn[k]=fd_lngam(d->n[k]/m->Nc); d->fdp[k]=fd_lngam(d->p[k]/m->Nv);
+        }
     }
 }
 
@@ -3242,7 +3366,30 @@ static void upd_mob_ref(Dev *d, const double *qn_, const double *qp_){
         }
     }
 }
+/* Fermi-Dirac statistics: the degeneracy factors of the present densities
+   (lagged like the mobility: refreshed wherever it is) */
+static double fd_dlng(double u, double scale){              /* d(ln gamma)/d(density), u = density / scale */
+    if(!(u>0.)) return -1./(sqrt(8.)*scale);
+    if(u<1e-8) return -1./(sqrt(8.)*scale);
+    double D, eta=fd_inv(u); fd_F12(eta,&D);
+    return (1.-u/D)/(u*scale);
+}
+static void fd_update(Dev *d){
+    size_t N=NN(d);
+    if(!(d->models&4096)){ if(d->fdd){ free(d->fdd); d->fdd=NULL; } return; }
+    if(g_fd_frozen || !fd_init()) return;
+    if(!d->fdd){ d->fdd=(double*)calloc(2*N,sizeof(double)); if(!d->fdd) return; }
+    #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+    for(size_t k=0;k<N;k++){
+        if(d->kind[k]!=K_SEMI){ d->fdn[k]=d->fdp[k]=0.; d->fdd[2*k]=d->fdd[2*k+1]=0.; continue; }
+        const Mat *m=MK(d,k);
+        double sn=m->Nc, sp=m->Nv, un=d->n[k]/sn, up=d->p[k]/sp;   /* (n = N_c F_1/2(eta), eta with qcn) */
+        d->fdn[k]=fd_lngam(un); d->fdp[k]=fd_lngam(up);
+        d->fdd[2*k]=fd_dlng(un,sn); d->fdd[2*k+1]=fd_dlng(up,sp);
+    }
+}
 static void upd_mob(Dev *d){
+    fd_update(d);
     if(d->unstr){ upd_mob_ref_g(d,d->phi_n,d->phi_p); return; }
     if(d->verbose>2 && (d->models&4)){
         /* diagnostic: largest relative change of an edge mobility vs last call */
@@ -3733,6 +3880,7 @@ static void te_one(Dev *d, int t, const double *Va){
     int q0=d->te_c0[t], nq=d->te_cn[t];
     double vn=m->rich_n*T*T/(Q*m->Nc), vp=m->rich_p*T*T/(Q*m->Nv);
     double n0=nK(d,k,d->phi[k],V), p0=pK(d,k,d->phi[k],V);
+    if((d->models&4096) && g_fdtab){ double a,b; np_fd(d,k,d->phi[k],V,V,&n0,&p0,&a,&b); }  /* (Fermi-Dirac: the metal's, not the present density's factor) */
     d->te_K[2*t]=A*vn; d->te_G[2*t]=A*vn*n0;
     d->te_K[2*t+1]=A*vp; d->te_G[2*t+1]=A*vp*p0;
     for(int q=q0;q<q0+nq;q++){ d->tc_K[2*q]=d->tc_K[2*q+1]=d->tc_G[2*q]=d->tc_G[2*q+1]=0.; }
@@ -3784,6 +3932,7 @@ static void te_one(Dev *d, int t, const double *Va){
                 double ci = hole ? d->p[ki] : d->n[ki];
                 double zs=(eFi-e)/VT, Ls=softplus(zs);
                 double z=exp(fmin(zs,700.)), dLs = ci>0. ? z/((1.+z)*ci) : 0.;
+                if(d->fdd) dLs*=1.-ci*d->fdd[2*ki+hole];      /* (Fermi-Dirac: d phi / d c) */
                 d->tc_K[2*qi+hole]+=S*wt*dLs;
                 d->tc_G[2*qi+hole]+=S*wt*(Lm-Ls+dLs*ci);
             }
@@ -4204,6 +4353,17 @@ static void load_state(Dev *d, double **h){
     memcpy(d->phi,h[0],N*sizeof(double));
     memcpy(d->phi_n,h[1],N*sizeof(double));
     memcpy(d->phi_p,h[2],N*sizeof(double));
+    /* (Fermi-Dirac: the factors belong to the restored state, not to the
+       failed step - the densities follow from the quasi-Fermi levels) */
+    if((d->models&4096) && g_fdtab && !g_fd_frozen){
+        #pragma omp parallel for schedule(static) if(N>PAR_MIN)
+        for(size_t k=0;k<N;k++){
+            if(d->kind[k]!=K_SEMI) continue;
+            const Mat *m=MK(d,k); double n,p,a,b;
+            np_fd(d,k,d->phi[k],d->phi_n[k],d->phi_p[k],&n,&p,&a,&b);
+            d->fdn[k]=fd_lngam(n/m->Nc); d->fdp[k]=fd_lngam(p/m->Nv);
+        }
+    }
 }
 static void clamp_qf(Dev *d){
     size_t N=NN(d); double lo=d->vlo-QF_MARGIN, hi=d->vhi+QF_MARGIN;
@@ -4260,6 +4420,20 @@ static int equilibrium(Dev *d){
     g_prog[4]=1.;
     int ok=poisson_newton(d,Va,newton_tol(d,Va),300);
     rebuild_np(d); upd_mob(d);
+    /* Fermi-Dirac: the factors were those of the start; the equilibrium of
+       the exact densities by refreshing them (a contraction: d ln gamma /
+       d ln n > -1/2) */
+    if((d->models&4096) && d->fdd){
+        size_t N=NN(d); double *o=d->wk[5];
+        for(int r=0;r<100 && ok;r++){
+            memcpy(o,d->fdn,N*sizeof(double));
+            ok=poisson_newton(d,Va,newton_tol(d,Va),300);
+            rebuild_np(d); upd_mob(d);
+            double e=0.; for(size_t k=0;k<N;k++) e=fmax(e,fabs(d->fdn[k]-o[k]));
+            if(d->verbose>1) fprintf(stderr,"  equilibrium: Fermi-Dirac factors changed by %.2e\n",e);
+            if(e<1e-10) break;
+        }
+    }
     for(int c=0;c<d->n_cons;c++) d->cons[c].Vprev=Va[c];
     d->have_solution=1;
     if(d->verbose) fprintf(stderr,"semisim: equilibrium %s (newton its %ld)\n",ok?"ok":"NOT converged",d->newton_its);
@@ -4502,6 +4676,7 @@ static void report_currents(Dev *d, int ok_all){
 
 static void poisson_core_g(Dev *d, const double *phi, int build, double *F){
     size_t N=NN(d); double *dgv=d->A.c;
+    const int fdx=(d->models&4096) && g_fdtab && !g_fd_frozen;
     #pragma omp parallel for schedule(static) if(N>PAR_MIN)
     for(size_t k=0;k<N;k++){
         int e0=d->grp[k], e1=d->grp[k+1];
@@ -4519,14 +4694,15 @@ static void poisson_core_g(Dev *d, const double *phi, int build, double *F){
         double vol=d->gvol[k];
         if(d->kind[k]==K_SEMI){
             const Mat *m=&d->mats[d->mat_idx[k]];
-            double n=nK(d,k,pk,d->phi_n[k]), p=pK(d,k,pk,d->phi_p[k]);
+            double n=nK(d,k,pk,d->phi_n[k]), p=pK(d,k,pk,d->phi_p[k]), dnp=(n+p)/m->VT;
+            if(fdx){ double a,b; np_fd(d,k,pk,d->phi_n[k],d->phi_p[k],&n,&p,&a,&b); dnp=a-b; }   /* (Fermi-Dirac: exact) */
             if(ion_node(d,k)){                    /* incompletely ionised dopants */
                 double Np,dNp,Nm,dNm; ion_eval(d,k,n,p,&Np,&dNp,&Nm,&dNm);
                 f +=vol*Q*(p-n+Np-Nm+d->Nf[k]);
-                dg+=vol*Q*((n+p)/m->VT-dNp+dNm);
+                dg+=vol*Q*(dnp-dNp+dNm);
             } else {
                 f +=vol*Q*(p-n+d->Nd[k]-d->Na[k]+d->Nf[k]);
-                dg+=vol*Q*(n+p)/m->VT;
+                dg+=vol*Q*dnp;
             }
             if(d->tr_rp && d->tr_rp[k]<d->tr_rp[k+1]){       /* charge in deep traps */
                 double rho,drho; trap_rho_psi(d,k,n,p,m->VT,&rho,&drho);
@@ -5671,6 +5847,7 @@ double api3_get_time(int w){
 }
 double api3_mat_ni(int mi){ return (mi>=0&&mi<gdev.n_mats)?gdev.mats[mi].ni:0.; }
 double api3_mat_Eg(int mi){ return (mi>=0&&mi<gdev.n_mats)?gdev.mats[mi].Eg:0.; }
+double api3_mat_Nc(int mi, int holes){ return (mi>=0&&mi<gdev.n_mats)?(holes?gdev.mats[mi].Nv:gdev.mats[mi].Nc):0.; }
 
 /* Carrier current density component (A/m^2) at node k: mean of the two
    adjacent face fluxes along axis ax; hole=0 electrons, 1 holes */
@@ -6889,6 +7066,7 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
             fn+=gn*(Bmn*n-Bpn*nb_); fp+=gp*(Bpp*p-Bmp*pb);
             double sn=gn*(-dB(-Dn)*n-dB(Dn)*nb_)/VT;       /* d(flux)/d psi_b; d/d psi_k = -that */
             double sp=gp*( dB(Dp)*p+dB(-Dp)*pb)/VT;
+            const double an=sn*VT, ap=sp*VT;                /* d(flux)/dD (Fermi-Dirac below) */
             /* velocity saturation: the edge mobility's dependence on the
                iterate (otherwise lagged - a saturated channel then converges
                only linearly, ~0.75 per iteration in a GaN HEMT) */
@@ -6899,9 +7077,17 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
                     double c0=ar*VT/h, Pn=c0*(Bmn*n-Bpn*nb_), Pp=c0*(Bpp*p-Bmp*pb), VTb=MK(d,kb)->VT;
                     double an=sg*(mqn+msn), ap=sg*(mqp+msp);
                     sn+=Pn*an; sp+=Pp*ap;                    /* (the psi_b column, -it the psi_k one) */
-                    JB(k,0,1,1)+=Pn*mqn*sg*VT/n;  JB(k,0,2,2)-=Pp*mqp*sg*VT/p;
-                    if(!car_fix(d,kb)){ JB(k,1+dir,1,1)-=Pn*mqn*sg*VTb/nb_; JB(k,1+dir,2,2)+=Pp*mqp*sg*VTb/pb; }
+                    /* (d phi_n / dn = -V_T (1/n - d ln gamma_n/dn): Fermi-Dirac's factor) */
+                    const double *fq=d->fdd;
+                    double ck = fq ? 1.-n*fq[2*k] : 1., ckp = fq ? 1.-p*fq[2*k+1] : 1.;
+                    double cb = fq ? 1.-nb_*fq[2*kb] : 1., cbp = fq ? 1.-pb*fq[2*kb+1] : 1.;
+                    JB(k,0,1,1)+=Pn*mqn*sg*VT/n*ck;  JB(k,0,2,2)-=Pp*mqp*sg*VT/p*ckp;
+                    if(!car_fix(d,kb)){ JB(k,1+dir,1,1)-=Pn*mqn*sg*VTb/nb_*cb; JB(k,1+dir,2,2)+=Pp*mqp*sg*VTb/pb*cbp; }
                 }
+            }
+            if(d->fdd){                                     /* Fermi-Dirac: D depends on the densities */
+                JB(k,0,1,1)-=an*d->fdd[2*k]; JB(k,0,2,2)+=ap*d->fdd[2*k+1];
+                if(!car_fix(d,kb)){ JB(k,1+dir,1,1)+=an*d->fdd[2*kb]; JB(k,1+dir,2,2)-=ap*d->fdd[2*kb+1]; }
             }
             JB(k,0,1,1)+=gn*Bmn; JB(k,0,2,2)+=gp*Bpp;
             JB(k,0,1,0)-=sn;     JB(k,0,2,0)-=sp;
@@ -6982,7 +7168,13 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
             double sD=(gn*(nb_*dB(Dn)+nk*dB(-Dn))+gp*(pk*dB(Dp)+pb*dB(-Dp)))/VT;   /* dI/d psi_b */
             if(!bfix) cv[3*kb]+=sD;
             if(bj!=jk){ G[jk*np+jk]-=sD; if(bj>=0) G[jk*np+bj]+=sD; }
-            if(!car_fix(d,kb)){ cv[3*kb+1]+=gn*B(Dn); cv[3*kb+2]-=gp*B(-Dp); }
+            if(!car_fix(d,kb)){
+                cv[3*kb+1]+=gn*B(Dn); cv[3*kb+2]-=gp*B(-Dp);
+                if(d->fdd){                                 /* Fermi-Dirac: through D */
+                    cv[3*kb+1]+=gn*(nb_*dB(Dn)+nk*dB(-Dn))*d->fdd[2*kb];
+                    cv[3*kb+2]-=gp*(pk*dB(Dp)+pb*dB(-Dp))*d->fdd[2*kb+1];
+                }
+            }
         }
     }
     for(int t=0;t<d->n_te;t++){                             /* metal contacts: linear in n, p */
@@ -6997,6 +7189,7 @@ static void nw_assemble_p(Dev *d, const double *Va, int np, const unsigned *pm, 
 /* quasi-Fermi potentials of the free semiconductor nodes from (psi, n, p) */
 static void nw_qf(Dev *d){
     size_t N=NN(d);
+    fd_update(d);                       /* (Fermi-Dirac: the factors of these densities) */
     #pragma omp parallel for schedule(static) if(N>PAR_MIN)
     for(size_t k=0;k<N;k++){
         if(d->kind[k]!=K_SEMI || car_fix(d,k)) continue;
@@ -7113,7 +7306,9 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
     for(it=1;it<=maxit;it++){
         if(g_stop) break;
         g_nw.dmu_on=full;
-        if(zsym) nw_zsym(d);                     /* (the noise of a whole-mesh iteration) */
+        /* (the noise of a whole-mesh iteration; the quasi-Fermi levels of
+           the last update first - the layers are rebuilt from them) */
+        if(zsym){ nw_qf(d); nw_zsym(d); }
         nw_qf(d);
         nw_mob(d); tun_update(d,Va); te_update(d,Va); ii_update(d);
         for(int h=0;h<2;h++){
@@ -7147,6 +7342,9 @@ static int nw_solve_p(Dev *d, double *Va, int np, const unsigned *pm, const doub
         /* dx = -J^-1 F */
         double *y=g_nw.y2, fres=0.;
         for(size_t q=0;q<nu;q++){ double f=F[q]/rs[q]; if(fabs(f)>fres) fres=fabs(f); y[q]=-F[q]/rsu[q]; }
+        if(d->verbose>3){ size_t qm=0; double fm=0.; for(size_t q=0;q<nu;q++) if(fabs(F[q]/rs[q])>fm){ fm=fabs(F[q]/rs[q]); qm=q; }
+            int i_,j_,l_; size_t km=qm/3; unidx(d,km,&i_,&j_,&l_);
+            fprintf(stderr,"    max |F| %.3e row %zu at (%d,%d,%d) n %.3e p %.3e phin %.4e phi %.4e fdn %.3e qcn %.3e tk %.3e tg %.3e\n",fm,qm%3,i_,j_,l_,d->n[km],d->p[km],d->phi_n[km],d->phi[km],d->fdn[km],d->qcn[km],d->tk[km],d->tg[km]); }
         /* the equations hold to round-off (scaled residual): converged,
            whatever the update - in a floating region (the drift region of
            a blocking IGBT, no contact to its majority carriers) the
@@ -7576,6 +7774,8 @@ int api3_nw_mobcheck(double eps, double *out){
     }
     for(int q=0;q<6;q++) out[q]=rr[q];
     for(int q=0;q<3;q++) out[6+q]=rr[6+q];
+    if(d->verbose){ for(int r=0;r<3;r++){ size_t k=(size_t)rr[3+r]; int i,j,l; unidx(d,k,&i,&j,&l);
+        fprintf(stderr,"  worst row %d at (%d,%d,%d) kind %d con %d n %.3e p %.3e Nd %.3e Na %.3e fdn %.3e fdp %.3e qcn %.3e qcp %.3e mat %d\n",r,i,j,l,(int)d->kind[k],d->con_mask[k],d->n[k],d->p[k],d->Nd[k],d->Na[k],d->fdn[k],d->fdp[k],d->qcn[k],d->qcp[k],d->mat_idx[k]); } }
     g_nw.dc=dc0; g_nw.dmu_on=0;
     free(F0); free(Jv); free(v); free(x0); free(F1);
     return 1;
@@ -7703,7 +7903,9 @@ static int AC_LAGMASK = -1;
 static void ac_lagged(Dev *d, const double *Va){
     size_t N=NN(d);
     if(AC_LAGMASK<0){ const char *e=env_get("SEMISIM_AC_LAGMASK"); AC_LAGMASK = e ? atoi(e) : 15; }
+    const int fz=g_fd_frozen; g_fd_frozen=1;       /* (Fermi-Dirac: analytic in J, not a lagged term) */
     nw_qf(d); if(AC_LAGMASK&1) upd_mob(d); if(AC_LAGMASK&2) tun_update(d,Va); if(AC_LAGMASK&4) te_update(d,Va); if(AC_LAGMASK&8) ii_update(d);
+    g_fd_frozen=fz;
     for(int h=0;h<2;h++){
         tun_scatter(d,h); te_scatter(d,h);
         memcpy(g_nw.tk[h],d->tk,N*sizeof(double)); memcpy(g_nw.tg[h],d->tg,N*sizeof(double));
@@ -8353,6 +8555,15 @@ double api3_ac_set(int what, double v){
     if(what==0){ o=AC_TRAPDYN; AC_TRAPDYN = v!=0.; }
     else if(what==1){ o=AC_LAG; AC_LAG = v!=0.; }
     return o;
+}
+/* Fermi-Dirac integral F_1/2(eta) (normalised: -> exp(eta)) and its
+   derivative F_-1/2 into out[0..1]; out[2] = the inverse of out[0]
+   (eta back); returns ln gamma = ln F - eta (validation) */
+double api3_fd_eval(double eta, double *out){
+    fd_init();
+    double D, F=fd_F12(eta,&D);
+    if(out){ out[0]=F; out[1]=D; out[2]=fd_inv(F); }
+    return log(F)-eta;
 }
 /* the exact avalanche derivatives in the Newton Jacobian (0 lagged, 1 in DC
    circuit solves, 2 always); returns the old setting */

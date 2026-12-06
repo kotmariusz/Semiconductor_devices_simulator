@@ -603,7 +603,8 @@ MODEL_NAMES = [(M.M_BGN, "bgn", "band-gap narrowing"), (M.M_TAU, "tau", "lifetim
                (M.M_TE, "metal_te", "metal contacts: thermionic emission"),
                (M.M_SBT, "metal_tunnel", "metal contacts: barrier tunnelling"),
                (M.M_II, "avalanche", "impact ionisation (avalanche)"), (M.M_INC, "ionisation", "incomplete ionisation"),
-               (M.M_BTB, "btbt", "band-to-band tunnelling"), (M.M_TRD, "trapdyn", "trap dynamics in transients")]
+               (M.M_BTB, "btbt", "band-to-band tunnelling"), (M.M_TRD, "trapdyn", "trap dynamics in transients"),
+               (M.M_FD, "fermi_dirac", "Fermi-Dirac statistics")]
 
 
 def models_text(models):
@@ -1743,11 +1744,17 @@ def check_device(spec):
                and any(regs[r].mat == m for r in isl["region_idx"])]
         Nn = max([isl["Nmed"] for isl in deg if isl["kind"] == "n"] + [0.])
         Np = max([isl["Nmed"] for isl in deg if isl["kind"] == "p"] + [0.])
-        if deg and (Nn > nc or Np > nv):
+        if deg and (Nn > nc or Np > nv) and not (models & M.M_FD):
             R.add("info", "stats.degenerate", f"{m}: doping up to {max(Nn, Np):.1e} cm⁻³ is above the effective "
                   f"density of states ({'N_c' if Nn > nc else 'N_v'} {nc if Nn > nc else nv:.1e}): the layer is "
-                  "degenerate and Boltzmann statistics (no Fermi-Dirac in the core) overestimate its carriers - "
-                  "fine for contact layers, approximate for a gated or floating degenerate layer like this one.")
+                  "degenerate and Boltzmann statistics overestimate its carriers - fine for contact layers, "
+                  "approximate for a gated or floating degenerate layer like this one.",
+                  "Switch on 'fermi_dirac' (Fermi-Dirac statistics, 0.3.0).")
+    if (models & M.M_FD) and (models & M.M_BGN):
+        R.add("info", "stats.fd_bgn", "Fermi-Dirac statistics and band-gap narrowing are both on: the BGN model "
+              "(Slotboom) was fitted with Boltzmann statistics, so part of the degeneracy is counted twice in "
+              "heavily doped layers (n_ie a little low there). Fine for comparisons; for absolute emitter "
+              "currents prefer one of the two.")
     if any(m in ("4H-SiC",) for m in semis) and not (models & M.M_INC):
         if any(r.mat == "4H-SiC" and r.dtype == "p" and r.doping > 1e16 for r in regs):
             R.add("warn", "models.incomplete", "p-type 4H-SiC with incomplete ionisation off: Al acceptors are only a "

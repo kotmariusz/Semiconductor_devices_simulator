@@ -2955,6 +2955,64 @@ def s38_small_signal_ac():
     check(38, "... C_gd (Miller): -Im Y(gate, drain) / w against -K[gate, drain]", float(-C[0, 1]), float(-K["K"][ig, idr]), 0.03)
 
 
+def s39_fermi_dirac():
+    print("39. Fermi-Dirac statistics: F_1/2 against quadrature and Joyce-Dixon, the non-degenerate limit, "
+          "a degenerate n++/n junction's built-in potential, a degenerate bar's current")
+    fde = L.api3_fd_eval; fde.restype = _D; fde.argtypes = [_D, ctypes.POINTER(_D)]
+    L.api3_mat_Nc.restype = _D; L.api3_mat_Nc.argtypes = [_I, _I]
+    o = (D3 * 3)()
+
+    def quad(eta):                                       # x = t^2: F_1/2 = 4/sqrt(pi) int t^2 f dt, F_-1/2 = 2/sqrt(pi) int f dt
+        t = np.linspace(0., np.sqrt(max(eta, 0.) + 60.), 40001)
+        f = 1. / (1. + np.exp(np.clip(t * t - eta, -700, 700))); h = t[1] - t[0]
+        w = np.ones_like(t); w[1:-1:2] = 4; w[2:-1:2] = 2; w *= h / 3
+        return 4 / np.sqrt(np.pi) * np.sum(w * t * t * f), 2 / np.sqrt(np.pi) * np.sum(w * f)
+    etas = np.linspace(-10., 20., 61); eF = eD = eI = 0.
+    for e in etas:
+        fde(float(e), o); F, Dq = quad(e)
+        eF = max(eF, abs(o[0] / F - 1)); eD = max(eD, abs(o[1] / Dq - 1)); eI = max(eI, abs(o[2] - e))
+    check(39, "F_1/2(eta) (normalised) against Simpson quadrature, eta = -10 ... 20 (worst relative error)", eF, 0., 1e-9, "range")
+    check(39, "... its derivative F_-1/2 (the Newton Jacobian's) (worst relative error)", eD, 0., 1e-7, "range")
+    check(39, "... the inverse eta(F_1/2) back to eta (worst, in kT)", eI, 0., 1e-9, "range")
+    A = (3.53553e-1, -4.95009e-3, 1.48386e-4, -4.42563e-6); eJ = 0.
+    for u in (0.01, 0.1, 0.5, 1., 2., 4.):
+        fde(0., o); eta_jd = np.log(u) + sum(a * u ** (m + 1) for m, a in enumerate(A))
+        lg = fde(eta_jd, o); eJ = max(eJ, abs(o[0] / u - 1))
+    check(39, "... against the Joyce-Dixon approximation, n/N_c = 0.01 ... 4 (worst relative error of n)", eJ, 0., 1e-4, "range",
+          "(the four-term series' own error: 4e-5 at n/N_c = 4, 9e-4 at 8)")
+    # p-n junctions: the built-in potential from the neutral sides' Fermi levels
+    xs = np.linspace(0, 2e-6, 401)
+    res = {}
+    for name, Nl, Nr, typ in (("p/n 1e16/1e16", 1e16, 1e16, "pn"), ("n++/n 1e20/1e16", 1e20, 1e16, "nn")):
+        for fd in (0, 4096):
+            lay = ([(0, 1000, "Si", 0, Nl), (1000, 2000, "Si", Nr, 0)] if typ == "pn"
+                   else [(0, 1000, "Si", Nl, 0), (1000, 2000, "Si", Nr, 0)])
+            stack1d(lay, xs, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)], models=fd)
+            ok = L.api3_solve(); phi = line(PHI, xs, xs[:3], xs[:3])
+            res[(name, fd)] = (abs(phi[-1] - phi[0]), ok)
+    Nc, Nv, ni = L.api3_mat_Nc(0, 0), L.api3_mat_Nc(0, 1), L.api3_mat_ni(0)
+
+    def eta(u):
+        fde(0., o); lo, hi = -50., 60.                    # bisection on F_1/2 (independent of the inverse checked above)
+        for _ in range(200):
+            m = 0.5 * (lo + hi); fde(m, o)
+            lo, hi = (m, hi) if o[0] < u else (lo, m)
+        return 0.5 * (lo + hi)
+    v0, ok0 = res[("p/n 1e16/1e16", 0)]; v1, ok1 = res[("p/n 1e16/1e16", 4096)]
+    check(39, "non-degenerate p/n 1e16/1e16: V_bi with Fermi-Dirac = V_bi with Boltzmann", v1, v0, 2e-5, "abs",
+          f"(the degeneracy of 1e16 is ~1e-4 kT){'' if ok0 and ok1 else ' (not converged)'}")
+    v0, ok0 = res[("n++/n 1e20/1e16", 0)]; v1, ok1 = res[("n++/n 1e20/1e16", 4096)]
+    th = VT * (eta(1e26 / Nc) - eta(1e22 / Nc))
+    check(39, "degenerate n++/n 1e20/1e16: V_bi = kT/q [eta(N1/N_c) - eta(N2/N_c)] (exact Fermi-Dirac)", v1, th, 1e-4, "abs",
+          f"(Boltzmann: {v0:.4f} V, kT/q ln(N1/N2) = {VT * np.log(1e4):.4f} V){'' if ok1 else ' (not converged)'}")
+    # a degenerate bar: uniform, so drift only - its current is that of Boltzmann statistics
+    xb = np.linspace(0, 1e-6, 101); Ib = []
+    for fd in (0, 4096):
+        stack1d([(0, 1000, "Si", 1e20, 0)], xb, [(0, 0, 0.0, 0.0), (1, 0, 0.0, 0.0)], models=fd)
+        L.api3_solve(); L.api3_set_contact_V(0, 0.01); L.api3_resolve(); Ib.append(L.api3_get_contact_I(0))
+    check(39, "a uniform n++ bar (1e20, 1 um) at 10 mV: the current with Fermi-Dirac = with Boltzmann (drift only)", Ib[1], Ib[0], 1e-6)
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -2964,7 +3022,7 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient,
             27: s27_newton, 28: s28_bjt_design, 29: s29_circuits, 30: s30_switching, 31: s31_netlist_cycles,
             32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
-            36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac}
+            36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2974,7 +3032,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

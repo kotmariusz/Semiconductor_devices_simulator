@@ -4350,6 +4350,7 @@ M_II = 256                 # impact ionisation (avalanche generation, Chynoweth 
 M_INC = 512                # incomplete ionisation of dopants (materials with level data: 4H-SiC)
 M_BTB = 1024               # band-to-band tunnelling (local Hurkx model): Zener breakdown, GIDL
 M_TRD = 2048               # trap dynamics in transients: deep levels fill and empty at their own rates
+M_FD = 4096                # Fermi-Dirac statistics (degenerate doping; off: Boltzmann, as before 0.3.0)
 M_DEFAULT = M_BGN|M_TAU|M_VSAT|M_TE|M_SBT|M_INC
 # the c-axis of hexagonal crystals (4H-SiC: anisotropic mobility); "y" = the
 # wafer normal of the templates' vertical devices
@@ -7115,7 +7116,7 @@ def template_device_json(name,t):
                        tau=bool(mdl&M_TAU),vsat=bool(mdl&M_VSAT),qc=bool(mdl&M_QC),lombardi=bool(mdl&M_LB),
                        tunnel=bool(mdl&M_TUN),metal_te=bool(mdl&M_TE),metal_tunnel=bool(mdl&M_SBT),
                        avalanche=bool(mdl&M_II),ionisation=bool(mdl&M_INC),btbt=bool(mdl&M_BTB),
-                       trapdyn=bool(mdl&M_TRD),
+                       trapdyn=bool(mdl&M_TRD),fermi_dirac=bool(mdl&M_FD),
                        tau0="" if tau is None else ("none" if tau==0 else f"{tau:g}"),caxis=caxis_of(t)))
     if t.get("implants"): d["implants"]=[obj_dict(im) for im in t["implants"]]
     return _jsonable(d)
@@ -7143,11 +7144,11 @@ def device_from_json(d):
            **_sweep_drive_t(d.get("sweep") or {}),
            light=SO.light_settings(d["light"]) if d.get("light") else None)
     dflt=dict(qc=False,lombardi=False,tunnel=False,avalanche=False,metal_te=True,metal_tunnel=True,ionisation=True,
-              bgn=True,tau=True,vsat=True,btbt=False,trapdyn=False)
+              bgn=True,tau=True,vsat=True,btbt=False,trapdyn=False,fermi_dirac=False)
     models=0
     for k,b in (("bgn",M_BGN),("tau",M_TAU),("vsat",M_VSAT),("qc",M_QC),("lombardi",M_LB),("tunnel",M_TUN),
                 ("metal_te",M_TE),("metal_tunnel",M_SBT),("avalanche",M_II),("ionisation",M_INC),("btbt",M_BTB),
-                ("trapdyn",M_TRD)):
+                ("trapdyn",M_TRD),("fermi_dirac",M_FD)):
         if so.get(k,dflt[k]): models|=b
     solver=(int(so.get("max_p",2000)),int(so.get("max_c",1000)),int(so.get("max_g",500)),
             float(so.get("tol_p",1e-8)),float(so.get("tol_c",1e-6)),1.,1.,dc_method((0,)*7+(so.get("method","auto"),)))
@@ -9744,6 +9745,7 @@ class App(tk.Tk):
         self.m_ii=tk.BooleanVar(value=False)          # impact ionisation (avalanche)
         self.m_btb=tk.BooleanVar(value=False)         # band-to-band tunnelling (Zener)
         self.m_trd=tk.BooleanVar(value=False)         # trap dynamics in transients
+        self.m_fd=tk.BooleanVar(value=False)          # Fermi-Dirac statistics
         # light (Solver page): semioptics' settings
         self.lt_on=tk.BooleanVar(value=False); self.lt_spec=tk.StringVar(value="AM1.5G")
         self.lt_suns=tk.DoubleVar(value=1.0); self.lt_wl=tk.DoubleVar(value=850.); self.lt_P=tk.DoubleVar(value=10.)
@@ -11313,10 +11315,10 @@ class App(tk.Tk):
         fr=self._sec(p,"Physics")
         fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
         self._L(fm,"Temperature (K)",0,0); self._E(fm,self.T,0,1,8)
-        self._L(fm,"Background SRH τ0 (s)",11,0); self._E(fm,self.tau0,11,1,8)
-        self._L(fm,"empty = material",11,2)
-        self._L(fm,"4H-SiC c-axis",12,0); self._CB(fm,self.caxis,list(CAXES),12,1,w=5)
-        self._L(fm,"along it: μn +20 %, μp −13 %",12,2)
+        self._L(fm,"Background SRH τ0 (s)",20,0); self._E(fm,self.tau0,20,1,8)
+        self._L(fm,"empty = material",20,2)
+        self._L(fm,"4H-SiC c-axis",21,0); self._CB(fm,self.caxis,list(CAXES),21,1,w=5)
+        self._L(fm,"along it: μn +20 %, μp −13 %",21,2)
         for k,(txt,var) in enumerate([("Band-gap narrowing (Klaassen)",self.m_bgn),
                                       ("SRH lifetime τ(N)",self.m_tau),
                                       ("Velocity saturation",self.m_vsat),
@@ -11328,6 +11330,7 @@ class App(tk.Tk):
                                       ("Impact ionisation (avalanche breakdown)",self.m_ii),
                                       ("Band-to-band tunnelling (Zener breakdown, GIDL; Hurkx)",self.m_btb),
                                       ("Trap dynamics in transients (deep levels fill and empty at their own rates)",self.m_trd),
+                                      ("Fermi-Dirac statistics (degenerate doping, above ~1e19 cm⁻³)",self.m_fd),
                                       ("Incomplete ionisation of dopants (4H-SiC: N, Al)",self.m_inc)]):
             ttk.Checkbutton(fm,text=txt,variable=var).grid(row=1+k,column=0,columnspan=3,sticky="w",padx=4,pady=1)
         self._hint(fr,"MLDA, Lombardi and gate tunnelling matter for thin-oxide MOS devices: MLDA pushes the "
@@ -12666,7 +12669,7 @@ class App(tk.Tk):
         mdl=int(t.get("models",M_DEFAULT))
         for v,b in ((self.m_bgn,M_BGN),(self.m_tau,M_TAU),(self.m_vsat,M_VSAT),(self.m_qc,M_QC),
                     (self.m_lb,M_LB),(self.m_tun,M_TUN),(self.m_te,M_TE),(self.m_sbt,M_SBT),
-                    (self.m_ii,M_II),(self.m_inc,M_INC),(self.m_btb,M_BTB),(self.m_trd,M_TRD)): v.set(bool(mdl&b))
+                    (self.m_ii,M_II),(self.m_inc,M_INC),(self.m_btb,M_BTB),(self.m_trd,M_TRD),(self.m_fd,M_FD)): v.set(bool(mdl&b))
         self._light_set(t.get("light"))
         groups=con_groups(self.cons)
         tgt=t.get("ivnet")
@@ -13161,7 +13164,7 @@ class App(tk.Tk):
                 (M_LB if self.m_lb.get() else 0)|(M_TUN if self.m_tun.get() else 0)|
                 (M_TE if self.m_te.get() else 0)|(M_SBT if self.m_sbt.get() else 0)|
                 (M_II if self.m_ii.get() else 0)|(M_INC if self.m_inc.get() else 0)|
-                (M_BTB if self.m_btb.get() else 0)|(M_TRD if self.m_trd.get() else 0))
+                (M_BTB if self.m_btb.get() else 0)|(M_TRD if self.m_trd.get() else 0)|(M_FD if self.m_fd.get() else 0))
     def _forget(self):
         self._c_sig=None; self._c_ok=False; self._log("Solution forgotten - next run starts from equilibrium")
 
@@ -13698,7 +13701,7 @@ class App(tk.Tk):
     # ─── A/B COMPARE ───────────────────────────────────────────
     MODEL_NAMES={M_BGN:"BGN",M_TAU:"τ(N)",M_VSAT:"v_sat",M_QC:"MLDA",M_LB:"Lombardi",M_TUN:"tunnelling",
                  M_TE:"TE",M_SBT:"barrier tunnelling",M_II:"avalanche",M_INC:"incomplete ionisation",
-                 M_BTB:"band-to-band tunnelling",M_TRD:"trap dynamics"}
+                 M_BTB:"band-to-band tunnelling",M_TRD:"trap dynamics",M_FD:"Fermi-Dirac"}
     def _ab_win(self):
         top=self._ab_top
         if top is not None and top.winfo_exists():
@@ -16275,7 +16278,7 @@ class App(tk.Tk):
                                lombardi=self.m_lb.get(),tunnel=self.m_tun.get(),
                                metal_te=self.m_te.get(),metal_tunnel=self.m_sbt.get(),
                                avalanche=self.m_ii.get(),ionisation=self.m_inc.get(),btbt=self.m_btb.get(),
-                               trapdyn=self.m_trd.get(),tau0=self.tau0.get(),caxis=self.caxis.get()))
+                               trapdyn=self.m_trd.get(),fermi_dirac=self.m_fd.get(),tau0=self.tau0.get(),caxis=self.caxis.get()))
     def _open_device(self):
         if self.busy: return
         p=filedialog.askopenfilename(filetypes=[("SemiSim device","*.json"),("All files","*")])
@@ -17813,8 +17816,8 @@ class App(tk.Tk):
                     (self.tol_p,"tol_p"),(self.tol_c,"tol_c"),(self.m_bgn,"bgn"),(self.m_tau,"tau"),(self.m_vsat,"vsat"),
                     (self.m_qc,"qc"),(self.m_lb,"lombardi"),(self.m_tun,"tunnel"),
                     (self.m_te,"metal_te"),(self.m_sbt,"metal_tunnel"),(self.m_ii,"avalanche"),
-                    (self.m_inc,"ionisation"),(self.m_btb,"btbt"),(self.m_trd,"trapdyn")):
-            v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche","btbt","trapdyn") else
+                    (self.m_inc,"ionisation"),(self.m_btb,"btbt"),(self.m_trd,"trapdyn"),(self.m_fd,"fermi_dirac")):
+            v.set(so[k] if k in so else (False if k in ("qc","lombardi","tunnel","avalanche","btbt","trapdyn","fermi_dirac") else
                                          True if k in ("metal_te","metal_tunnel","ionisation") else v.get()))
         self.tau0.set(str(so.get("tau0","") or ""))
         self.caxis.set(caxis_of(so))

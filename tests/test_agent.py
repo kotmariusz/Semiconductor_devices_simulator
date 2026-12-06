@@ -491,11 +491,41 @@ def t_ac():
     check("ac PN Diode --in Anode (no output terminal): a one-port, its capacitance", ok, str(p)[:200] + r.stderr.strip()[-200:])
 
 
+def t_fd():
+    section("15. Fermi-Dirac statistics (0.3.0)")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    dev = os.path.join(TMP, "nmos_fd.json")
+    r = subprocess.run(exe + ["derive", "NMOS", "--set", "solver.fermi_dirac=true", "-o", dev], capture_output=True,
+                       text=True, encoding="utf-8")
+    ok = r.returncode == 0 and os.path.isfile(dev)
+    if ok:
+        with open(dev, encoding="utf-8") as f:
+            ok = json.load(f)["solver"].get("fermi_dirac") is True
+    check("derive --set solver.fermi_dirac=true: the switch in the device file", ok, r.stderr.strip()[-200:])
+    r = subprocess.run(exe + ["check", dev, "--json"], capture_output=True, text=True, encoding="utf-8")
+    try:
+        codes = [f["code"] for f in json.loads(r.stdout)["findings"]]
+    except Exception as e:
+        codes = [str(e)]
+    check("check: Fermi-Dirac with band-gap narrowing on is pointed out (stats.fd_bgn)", "stats.fd_bgn" in codes, str(codes)[:200])
+    I = []
+    for d in ("NMOS", dev):
+        r = subprocess.run(exe + ["run", d, "--no-sweep", "--no-plot", "--json", "--out", os.path.join(TMP, "fd_run")],
+                           capture_output=True, text=True, encoding="utf-8")
+        try:
+            bp = json.loads(r.stdout)["bias_point"]
+            I.append(bp["terminals"][1]["I_A"] if bp["converged"] else float("nan"))
+        except Exception:
+            I.append(float("nan"))
+    ok = all(x == x for x in I) and abs(I[1] / I[0] - 1) < 0.03
+    check("run NMOS with and without it: both converge, I_D within 3 % (the channel is barely degenerate)", ok, str(I))
+
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac):
+                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
