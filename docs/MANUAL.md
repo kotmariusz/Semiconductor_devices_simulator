@@ -1289,8 +1289,8 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 363 checks against closed-form theory (about 28 min
-on two cores); `--templates` adds section 9: all 449 checks in about 31 min.
+`python3 validate.py` runs 401 checks against closed-form theory (about 29 min
+on two cores); `--templates` adds section 9: all 487 checks in about 32 min.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).

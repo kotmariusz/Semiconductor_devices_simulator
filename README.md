@@ -208,7 +208,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 363
+- The physics is checked against textbook theory (`validate.py`, 401
   checks), not yet against measurements of real devices.
 - Results can be wrong; self-heating is a lumped estimate (a heat map and
   one device temperature fed back, not a temperature that varies across

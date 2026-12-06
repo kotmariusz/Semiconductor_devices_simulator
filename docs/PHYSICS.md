@@ -469,9 +469,9 @@ parameter table and the Transient tab.
 ## 7. How it is checked
 
 `python3 validate.py` runs the core against closed-form theory and exact
-solutions: 363 checks in 36 sections (about 28 minutes on two cores);
+solutions: 401 checks in 39 sections (about 29 minutes on two cores);
 `--templates` adds section 9, every one of the 86 templates at its default
-bias: 449 checks. Each check prints its value, the reference and the
+bias: 487 checks. Each check prints its value, the reference and the
 tolerance. Some of them:
 
 | Check | Agreement |
