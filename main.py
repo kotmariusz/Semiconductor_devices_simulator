@@ -17100,6 +17100,7 @@ class App(tk.Tk):
         pw.add(fr,weight=5); pw.add(tf,weight=1)
         self._cmp_fig=Figure(figsize=(12,7),facecolor=C["bg"])
         self._cmp_cv=FigureCanvasTkAgg(self._cmp_fig,master=fr); self._cmp_cv.get_tk_widget().pack(fill=tk.BOTH,expand=True)
+        self._scale_fig(self._cmp_fig,1.)        # 100 dpi like the main window's plots, whatever figure.dpi a matplotlibrc sets
         self._cmp_cv.mpl_connect("button_press_event",self._cmp_click)
         self._cmp_cv.mpl_connect("pick_event",self._cmp_pick)
         cols=[c for c,_,_ in self.CMP_COLS]

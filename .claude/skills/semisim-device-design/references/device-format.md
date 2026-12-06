@@ -26,6 +26,10 @@ in **nm**, doping in **cm⁻³**, voltages in **V**. `main.check_device_json()` 
 | `sweep` | the ↔ Sweep page (below) |
 | `power` | die scaling: `area` (active area mm²), `rsp` (series resistance outside the cell, mΩ·cm²), `rpkg` (mΩ) |
 | `solver` | temperature, iteration limits, tolerances, model switches (below) |
+| `run` | what ▶ Run does: `"sweep"` (bias point and sweep), `"transient"`, `"ac"` (small-signal AC) |
+| `transient` | the Transient page: `tgt`, `wave` (`kind` sine/square/pulse/step/triangle/dc/pwl, `v0`, `v1`, `f`, `duty`, `tr`, `tf`, `td`, `tw`, `pts`), `circ` (`kind` V/I, `R`, `L`, load `C` with `Rp` across it), `netlist` (text; replaces `circ`), `periods` or `t_end`, `rtol`, `steady` (stabilized cycles: `on`, `tol`, `max`, `out`), `light` (a light pulse: `td`, `tr`, `tw`, `tf`) |
+| `light` | illumination (Solver page): `on`, `spectrum` (`AM1.5G` or `mono`), `suns`, `wl` (nm), `P` (W/m²), `face` (`y-` = top), `R` (front reflectance), `shade` (contacts on the lit face block light) |
+| `ac` | small-signal AC: `inp`, `out` (terminals; `"(none: one-port)"` for a one-port), `f0`, `f1` (Hz), `ppd` (points per decade) |
 | `agent` | written by semiagent: family, parameters, design numbers, edits (the GUI ignores it) |
 
 ## Region (`regs[i]`)
@@ -82,7 +86,8 @@ spread under a mask edge as a fraction of Lv (0.7-0.85 Si diffusion; 0 SiC impla
 `tgt` swept terminal (contact label or net), `Vs`, `Ve`, `N` points (≤ 2000), `flt` a
 terminal solved for zero current at every point (inverter output, open base) or null,
 `out` observed terminal ("auto"), `bv` current density (A/cm²) that defines BV (0 = runaway),
-`cap` true = quasi-static capacitance matrix at every point (C-V; MOSFET set C_iss/C_oss/C_rss).
+`cap` true = capacitance matrix at every point (C-V; MOSFET set C_iss/C_oss/C_rss): quasi-static,
+or with `capf` (Hz, 0 = quasi-static) from small-signal AC at that frequency (a high-frequency C-V).
 `drive` (absent = "voltage"): "current" - a current source on `tgt`, its voltage solved; it
 follows the voltage from `Vs` until the current reaches `I0`, then steps the current to `I1`
 (A per simulated cell, log steps) - snapback; "load line" - a source `Vs` → `Ve` behind `R`
@@ -95,8 +100,11 @@ Non-swept contacts stay at their `V`. ▶ Run solves the contacts' `V` (the bias
 `T` (K), `max_p`, `max_c`, `max_g` (iteration limits), `tol_p`, `tol_c` (1e-8, 1e-6),
 switches `bgn`, `tau` (lifetime vs doping), `vsat`, `qc`, `lombardi`, `tunnel`, `metal_te`,
 `metal_tunnel`, `avalanche`, `ionisation`, `btbt`, `trapdyn` (deep levels fill and empty at
-their own rates in transients); `tau0` background SRH lifetime ("" = material
-default, `1e-7` s, `none`); `caxis` x | y | z | off (4H-SiC c-axis, default y).
+their own rates in transients and AC), `fermi_dirac` (0.3.0); `tau0` background SRH lifetime
+("" = material default, `1e-7` s, `none`); `caxis` x | y | z | off (4H-SiC c-axis, default
+y); `method` auto | newton | gummel; `selfheat` (0.3.0): `{"on": true, "sinks": {"Drain": 0}}`
+- the heat-sink contacts with their R_th to the ambient in K cm²/W (0 = held at the
+ambient), optional `Tamb` (K, default `T`) and `feedback` (default true).
 
 ## Results file (`.npz`)
 

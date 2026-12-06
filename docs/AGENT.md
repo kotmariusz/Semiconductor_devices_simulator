@@ -271,7 +271,8 @@ their theory comparison and caveats, and never changes the program's source.
   (R_th in K cm^2/W per contact; 0 holds it at the ambient; `Tamb` null = `solver.T`), or
   `run --selfheat "Drain=0"`. The bias point's `self_heating` in `params.json`: `P_VI`,
   `P_joule`, `P_rec` (their sum is `P_VI` to 1e-6), `Tmax`, `T_dev`, `Rth` (K/W per cell),
-  `its`, `runaway`. `check` errors: `selfheat.nosink`, `selfheat.sink` (a name that is no
+  `its`, `runaway`, `ok` (false, with `why`, when the heated bias point or the heat map did
+  not converge - its numbers are then not to be quoted). `check` errors: `selfheat.nosink`, `selfheat.sink` (a name that is no
   contact); `selfheat.phase1` says what the model does not do.
 
 ## For developers

@@ -11,7 +11,8 @@ be solved and grabs the window.  It needs a display; on Linux without one:
     python3 tools/screenshots.py --list
     python3 tools/screenshots.py --out /tmp/shots    # somewhere else
 
-A fresh settings file is used (dark theme, default panels), so the pictures do
+A fresh settings file is used (dark theme, default panels) and matplotlib's
+own defaults (a matplotlibrc of this computer is ignored), so the pictures do
 not depend on how the program was left, and every shot starts from the same
 state (no pinned sweeps, 300 K, the dark theme).  Some shots solve 3-D
 devices or run sweeps: all of them take about ten minutes on two cores (the
@@ -31,6 +32,8 @@ sys.path.insert(0, ROOT)
 _TMP = tempfile.mkdtemp(prefix="semisim_shots_")
 os.environ["HOME"] = _TMP                                   # a fresh settings file
 os.environ["SEMISIM_SETTINGS"] = os.path.join(_TMP, "settings.json")
+os.environ["MATPLOTLIBRC"] = _TMP                           # matplotlib's own defaults (fonts, dpi), not
+os.environ["MPLCONFIGDIR"] = _TMP                           # a matplotlibrc of this computer
 
 import main as M                                             # noqa: E402
 

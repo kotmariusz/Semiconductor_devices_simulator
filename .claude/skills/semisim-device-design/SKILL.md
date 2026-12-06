@@ -1,6 +1,6 @@
 ---
 name: semisim-device-design
-description: Design, simulate, check and debug semiconductor devices with SemiSim 3D (the kotmariusz/Semiconductor_devices_simulator repo, semiagent.py). Use when asked to create a device or template (diode, Zener, MOSFET, BJT, power device, Schottky, MOS capacitor, solar cell, photodiode...), check a device's physics before a run, run devices without the GUI, judge results against theory and real devices, find out why a device does not converge, build comparison grids, tune parameters for a target or fit them to measured data, or simulate in time (reverse recovery, switching, gate charge, a rectifier against frequency, a circuit netlist, a light pulse).
+description: Design, simulate, check and debug semiconductor devices with SemiSim 3D (the kotmariusz/Semiconductor_devices_simulator repo, semiagent.py). Use when asked to create a device or template (diode, Zener, MOSFET, BJT, power device, Schottky, MOS capacitor, solar cell, photodiode...), check a device's physics before a run, run devices without the GUI, judge results against theory and real devices, find out why a device does not converge, build comparison grids, tune parameters for a target or fit them to measured data, simulate in time (reverse recovery, switching, gate charge, a rectifier against frequency, a circuit netlist, a light pulse), or find a device's small-signal AC response (f_T, f_max, a high-frequency C-V) or how hot its bias point runs (self-heating).
 ---
 
 # SemiSim 3D device engineering
@@ -196,6 +196,30 @@ rectifier with capacitor`.
 **quasi-static** sketch: a steady-state solve per time point, I(t) = I_DC(V(t)) + dQ/dt,
 with the frequency up to which that holds for this device. It has no reverse recovery or
 transit-time delay - use `transient` for those.
+
+## Small-signal AC and self-heating
+
+`ac dev.json [--in Gate] [--out-terminal Drain|none] [--f0 1e3 --f1 1e12 --ppd 4]
+[--bias "Gate=1.2,Drain=1"] [--sweep Gate:0.4:1.2:9]` solves the bias point, then the
+device's linearised equations at every frequency: Y(f), the current gain |h21| and Mason's
+U, f_T (|h21| = 1) and f_max (U = 1; extrapolated at -20 dB/dec when outside the range, and
+marked so), g_m, g_ds, C_in, C_rss (`ac.csv`, `ac.png`, params.json; `ac_ok` false: some
+frequencies did not converge). `--out-terminal none` gives a one-port's C(f) and G(f): a
+MOS capacitor, a junction, a deep level (with `solver.trapdyn` on its conductance peaks at
+ω = 2 e_n). `--sweep` gives f_T against bias. A high-frequency C-V: `run dev.json --cap
+--cap-f 1e6` (the quasi-static `--cap` lets the inversion layer follow, which a 1 MHz meter
+never sees). Rectangular mesh only, and the numbers are the intrinsic cell's: no pad
+capacitances or lead inductances.
+
+`run dev.json --selfheat "Drain=0"` (or `solver.selfheat`; the R_th of each heat-sink
+contact in K cm²/W, 0 holds it at the ambient) solves the bias point, the heat map of its
+Joule and recombination heat, and the bias point again at the device temperature (lumped
+feedback). params.json `self_heating`: `P_VI`, `Tmax`, `T_dev`, `Rth` (K/W per cell),
+`runaway`, and `ok` - false, with `why`, when a solve did not converge: don't quote its
+numbers then. The sweep after it runs at the ambient (isothermal). The cell is a slice of
+the die: lateral spreading and the package belong in the sinks' R_th, and a tiny cell
+given a die's R_th per area runs too hot (its power density is the cell's, not that of a
+die with space between its devices). Phase 1 has no thermal transients (Z_th).
 
 ## Habits that prevent wrong answers
 

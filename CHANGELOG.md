@@ -52,7 +52,8 @@
   ambient plus the power-weighted mean temperature rise until that settles
   (a lumped feedback: one temperature for every electrical model). The
   map: Slices → `lattice T`; the results give P, T_max, the device
-  temperature and R_th = (T_max − T_amb)/P. Sweeps and transients stay
+  temperature and R_th = (T_max − T_amb)/P, and say when the heated bias
+  point or the heat map did not converge (agent: `ok`, `why`). Sweeps and transients stay
   isothermal; a temperature map inside the electrical models, thermal
   transients (Z_th) and the coupled electro-thermal Newton are phase 2.
 - A Newton fix that matters with the new models: on a device that is the
@@ -75,6 +76,11 @@
   netlist's editor (both on one grid row since 0.2.9); it now sits below the
   editor, which has scroll bars for long lines and long netlists, and the
   summary line under it wraps.
+- Compare devices: the plots took the `figure.dpi` of a matplotlibrc (some
+  set-ups use 200), so their text came out twice as large and covered the
+  panels; they now draw at 100 dpi like the main window's plots.
+  `tools/screenshots.py` ignores a matplotlibrc, so the pictures show
+  matplotlib's own fonts.
 - Known limits: with Fermi-Dirac on, 57 of the 58 templates checked
   converge at their bias; the Si lateral PNP LDO (LM2940), solved by the
   Gummel loop, stalls at about 40 mV.
