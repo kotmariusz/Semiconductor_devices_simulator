@@ -1025,8 +1025,7 @@ def T_pn():
     I end -1e-8 A: the knee at 20.8 V. A fixed reverse bias past it does not converge, because nothing
     limits the current there (the red banner's Trace breakdown sets this sweep up).
     Limits: ideal ohmic contacts; isothermal; currents are per 200 x 200 nm cell (x 2.5e9 for 1 cm2).
-    Sources: Sze and Ng, Physics of Semiconductor Devices, ch. 2.
-    """
+    Sources: Sze and Ng 2007 (ch. 2)."""
     Lx,Ly,Lz=1000.,200.,200.; Nx,Ny,Nz=48,20,6
     # junction at x = 500 nm, contacts at x = 0 and 1000 nm: each side holds the depletion layer up to
     # breakdown (since 0.3.0; with 200 nm sides it reached both contacts at 5.4 V reverse)
@@ -1039,6 +1038,21 @@ def T_pn():
                 desc="Si p-n diode at 0.6 V forward - junction at x = 500 nm")
 
 def T_pin():
+    """PIN Diode - silicon p+ / intrinsic / n+, swept from -1 to +1 V.
+
+    Device: p+ (2e18 cm-3, 100 nm) / near-intrinsic n (1e14, 400 nm) / n+ (2e18, 100 nm) silicon along
+    x, the mesh dense at both junctions. A 200 x 200 nm column: 1-D in effect.
+    Run: Run solves 0 V; Sweep runs the anode from -1 to +1 V in 41 points.
+    Look at: Bands (at 0 V the built-in 0.98 V drops across the whole i-layer: it is depleted),
+    3D Slicer log10(p) (above ~0.7 V the i-layer fills with electrons and holes), I-V.
+    Expect: ideality 1.00 and J0 = 3.5e-11 A/cm2 (fit 0.5-0.65 V); 1.9e5 A/cm2 at 1 V, where high
+    injection bends the curve; -2.0e-9 A/cm2 at -1 V: generation in the depleted i-layer (q n_i W/2 tau
+    ~ 3e-9 A/cm2).
+    Try: Solver page impact ionisation on and a reverse sweep to -20 V (the 1-D estimate of the
+    breakdown: 17 V, the field nearly flat across the i-layer); T = 350 K: the reverse current follows
+    n_i up.
+    Limits: ideal ohmic contacts; isothermal; currents are per 200 x 200 nm cell (x 2.5e9 for 1 cm2).
+    Sources: Sze and Ng 2007 (ch. 2)."""
     Lx,Ly,Lz=600.,200.,200.; Nx,Ny,Nz=42,20,6
     regs=[Reg("Si",0,0,0,100,200,200,"p",2e18,"p+ emitter"),
           Reg("Si",100,0,0,500,200,200,"n",1e14,"i-region"),
@@ -1050,6 +1064,21 @@ def T_pin():
                 desc="Si PIN diode — dense at both p+/i and i/n+ junctions")
 
 def T_schottky():
+    """Schottky - a tungsten / n-silicon Schottky diode (barrier 0.67 eV), swept from -1.5 to +0.7 V.
+
+    Device: W contact (barrier 0.67 eV) on n-Si (1e16 cm-3, 450 nm) with an n+ back layer (1e18,
+    50 nm) under an ohmic contact; the mesh dense at the metal. 1-D in effect.
+    Run: Run solves 0 V; Sweep runs the metal from -1.5 to +0.7 V in 45 points (metal contacts:
+    thermionic emission over the image-force-lowered barrier and tunnelling through it).
+    Look at: Bands (the barrier and its depletion layer), I-V (no stored charge, a far lower turn-on
+    than a p-n junction).
+    Expect: J0 = 3.0e-4 A/cm2, 5 x the plain thermionic emission A**T2 exp(-q phi_B/kT): the image
+    force takes ~44 meV off the barrier; ideality 1.02 (0.1-0.25 V), 1.12 over 0.25-0.4 V where the n-
+    layer's resistance bends the curve; -2.3e-4 A/cm2 at -1.5 V, rising as the lowering grows.
+    Try: Metal = Pt (Contacts page; barrier 0.90 eV): J0 and the reverse current fall by orders of
+    magnitude; the n- doping 1e17: tunnelling through the thinner barrier raises the reverse current.
+    Limits: isothermal; currents per 200 x 200 nm cell (x 2.5e9 for 1 cm2).
+    Sources: Crowell and Sze 1966; Sze and Ng 2007 (ch. 3)."""
     Lx,Ly,Lz=500.,200.,200.; Nx,Ny,Nz=38,20,6
     regs=[Reg("Si",0,0,0,500,200,200,"n",1e16,"n-Si"),
           Reg("Si",450,0,0,500,200,200,"n",1e18,"n+ ohmic back")]
@@ -1081,18 +1110,66 @@ def _bjt(pol):
                 ivc=1,ivS=0.35*s_,ivE=0.80*s_,ivN=19,ivout="Collector",
                 dense_x=[900.,1400.],dense_y=[200.,450.,1300.],dense_z=[],
                 desc=f"{pol.upper()} BJT - vertical, p+ extrinsic base; sweep V_BE (Gummel plot of all terminals)")
-def T_npn(): return _bjt("npn")
-def T_pnp(): return _bjt("pnp")
+def T_npn():
+    """NPN BJT - a vertical silicon NPN of a planar process; the Gummel plot of all terminals.
+
+    Device: n+ emitter (2e19, 200 nm) at the top left, p base (1e17; 250 nm under the emitter), n
+    collector (1e16) on an n+ buried layer contacted at the bottom; the base contact sits on a p+
+    extrinsic base beside the emitter, so injected electrons cross the intrinsic base vertically.
+    A 2 x 1.6 um cross-section, 200 nm deep.
+    Run: Run solves V_BE = 0.7 V, V_CE = 2 V; Sweep is V_BE from 0.35 to 0.8 V (Gummel plot).
+    Look at: I-V (Gummel plot and its BJT panel: beta and f_T against I_C), Current, Bands.
+    Expect: I_C 0.28 uA at the bias point; beta 30 at low current, peaking at 36 (0.7 uA); f_T peaks
+    at 6.2 GHz (6 uA). The collector current's ideality is 1.02 up to 0.7 V and 1.23 by 0.8 V (high
+    injection).
+    Try: Regions page: base 5e16 (more gain, lower Early voltage); Sweep = Collector, 0 to 5 V, for
+    the output curve (the BJT effects templates take these further).
+    Limits: no avalanche (Solver page) and no self-heating; f_T is the quasi-static estimate;
+    currents per 200 nm-deep cell.
+    Sources: Taur and Ning 2009; Sze and Ng 2007."""
+    return _bjt("npn")
+def T_pnp():
+    """PNP BJT - the complementary vertical PNP: the NPN BJT template with every doping type swapped.
+
+    Device: p+ emitter (2e19), n base (1e17, 250 nm under the emitter), p collector (1e16) on a p+
+    buried layer, the base contact on an n+ extrinsic base; a 2 x 1.6 um section, 200 nm deep.
+    Run: Run solves V_BE = -0.7 V, V_CE = -2 V; Sweep is V_BE from -0.35 to -0.8 V (Gummel plot).
+    Look at: I-V (Gummel plot, BJT panel); compare with the NPN BJT's.
+    Expect: beta peaks at 11 and f_T at 3.1 GHz, against 36 and 6.2 GHz for the NPN: holes diffuse
+    across the base about 2.5 times slower than electrons, while the emitter's back-injection
+    stays; collector ideality 1.02.
+    Try: Regions page: n base 5e16 (more gain); Sweep = Collector, 0 to -5 V (the output curve).
+    Limits: no avalanche, no self-heating; f_T is the quasi-static estimate; currents per 200 nm-deep
+    cell.
+    Sources: Taur and Ning 2009; Sze and Ng 2007."""
+    return _bjt("pnp")
 
 def T_nmos():
-    """Planar n-MOSFET (y = depth, top surface y = 0 like every template).
-       n+ source/drain 100 nm deep at the surface, n+ poly gate (phi_m 4.1 eV)
-       over 7 nm SiO2 between them (L = 320 nm), p-body 3e17 with the bulk
-       contact at the bottom.  V_th ~ 0.6 V (0.57 V classical + ~25 mV from
-       quantum confinement).  Surface (Lombardi) mobility lowers the on-current
-       by ~30 % against bulk mobility; gate tunnelling through 7 nm is
-       negligible.  Default V_G = V_D = 1.5 V; the sweep is the output curve
-       I_D(V_D) (set sweep = Gate for I_D(V_G))."""
+    """NMOS - a planar n-channel MOSFET (L = 320 nm, 7 nm oxide), on at V_G = V_D = 1.5 V.
+
+    Device: n+ poly gate (work function 4.1 eV) on 7 nm SiO2 over a 3e17 cm-3 p-body; n+ source and
+    drain 100 nm deep; bulk contact at the bottom. A 500 x 300 nm cross-section, 200 nm deep.
+    Run: Run solves V_G = V_D = 1.5 V; Sweep is the output curve, V_D 0 to 3 V in 31 points (quantum
+    confinement, Lombardi surface mobility and gate tunnelling on).
+    Look at: Current (the inversion layer, pinched off near the drain), Bands (a cut across the
+    channel), I-V.
+    Expect: 122 uA/um at V_G = V_D = 1.5 V; V_A = 13 V. A transfer sweep gives V_th = 0.59 V (V_D =
+    0.05 V, max g_m), SS = 84 mV/dec (theory 60 (1 + C_dep/C_ox) = 80), 1.3e-13 A/um off at V_D = 1.5 V
+    (I_on/I_off 9e8) and a DIBL of 19 mV/V (constant-current V_th).
+    Try: Sweep = Gate, 0 to 1.5 V, for the transfer curve; Solver page: Lombardi off (~30 % more
+    current) or quantum confinement off (V_th ~25 mV lower).
+    Limits: drift-diffusion with velocity saturation (no ballistic or hot-carrier transport); currents
+    per 200 nm-deep cell (A/um = I / 0.2).
+    Sources: Taur and Ning 2009; Lombardi et al. 1988."""
+    # Design notes (the description before 0.3.0):
+    # Planar n-MOSFET (y = depth, top surface y = 0 like every template).
+    # n+ source/drain 100 nm deep at the surface, n+ poly gate (phi_m 4.1 eV)
+    # over 7 nm SiO2 between them (L = 320 nm), p-body 3e17 with the bulk
+    # contact at the bottom.  V_th ~ 0.6 V (0.57 V classical + ~25 mV from
+    # quantum confinement).  Surface (Lombardi) mobility lowers the on-current
+    # by ~30 % against bulk mobility; gate tunnelling through 7 nm is
+    # negligible.  Default V_G = V_D = 1.5 V; the sweep is the output curve
+    # I_D(V_D) (set sweep = Gate for I_D(V_G)).
     Lx,Ly,Lz=500.,300.,200.; Nx,Ny,Nz=42,30,6
     regs=[Reg("Si",0,0,0,500,300,200,"p",3e17,"p-body bulk"),
           Reg("Si",0,0,0,90,100,200,"n",1e20,"n+ source"),     # top-left
@@ -1108,10 +1185,25 @@ def T_nmos():
                 desc="N-MOSFET - 7nm oxide gate, Vth~0.5V; source/gate/drain on top, bulk at bottom")
 
 def T_pmos():
-    """Planar p-MOSFET: complementary to the NMOS template (p+ poly gate,
-    phi_m 5.2 eV, n-well 3e17, V_th ~ -0.52 V).  Holes lose about half of
-    their bulk mobility to the surface (Lombardi), so the PMOS delivers
-    ~45 % of the NMOS current at the same |V|."""
+    """PMOS - the planar p-channel MOSFET complementary to the NMOS, on at V_G = V_D = -1.5 V.
+
+    Device: p+ poly gate (work function 5.2 eV) on 7 nm SiO2 over a 3e17 cm-3 n-well; p+ source and
+    drain; the NMOS template's geometry (L = 320 nm, 200 nm deep).
+    Run: Run solves V_G = V_D = -1.5 V; Sweep is the output curve, V_D -3 to 0 V in 31 points
+    (quantum confinement, Lombardi surface mobility and gate tunnelling on).
+    Look at: Current (the hole inversion layer), I-V (compare with the NMOS's output curve).
+    Expect: 58 uA/um at V_G = V_D = -1.5 V, 48 % of the NMOS: holes lose about half of their bulk
+    mobility to the surface; V_A = 10 V. A transfer sweep gives V_th = -0.52 V (V_D = -0.05 V, max g_m)
+    and SS = 84 mV/dec.
+    Try: Sweep = Gate, 0 to -1.5 V, for the transfer curve; Solver page: Lombardi off and compare the
+    PMOS/NMOS current ratio.
+    Limits: drift-diffusion with velocity saturation; currents per 200 nm-deep cell (A/um = I / 0.2).
+    Sources: Taur and Ning 2009; Lombardi et al. 1988."""
+    # Design notes (the description before 0.3.0):
+    # Planar p-MOSFET: complementary to the NMOS template (p+ poly gate,
+    # phi_m 5.2 eV, n-well 3e17, V_th ~ -0.52 V).  Holes lose about half of
+    # their bulk mobility to the surface (Lombardi), so the PMOS delivers
+    # ~45 % of the NMOS current at the same |V|.
     Lx,Ly,Lz=500.,300.,200.; Nx,Ny,Nz=42,30,6
     regs=[Reg("Si",0,0,0,500,300,200,"n",3e17,"n-well bulk"),
           Reg("Si",0,0,0,90,100,200,"p",1e20,"p+ source"),
@@ -1126,30 +1218,45 @@ def T_pmos():
                 desc="P-MOSFET - 7nm oxide, p+ poly gate; source/gate/drain on top, n-well at bottom")
 
 def T_vdmos():
-    """Vertical Double-diffused MOSFET (VDMOS) — power switch
-    Truly VERTICAL device with proper JFET window between p-body cells.
+    """VDMOS - a vertical double-diffused power MOSFET cell with its JFET window, on at V_GS = 10 V.
 
-    Block stacking — KEY: p-body has a GAP in the middle so n- drift
-    extends up to the surface there (the "JFET window"). Current path:
-    n+ source → lateral channel under gate → JFET window → drift → drain.
-
-      Layer 1: n- drift everywhere (background)
-      Layer 2,3: p-body LEFT and RIGHT cells (with JFET gap in middle)
-      Layer 4: n+ substrate at bottom (drain)
-      Layer 5,6: n+ source islands at top (carve into p-body)
-      Layer 7,8: p+ body tap (carve into p-body, next to source)
-
-    Cross-section (X horizontal, Y is depth, top at y=0):
-
-       y=0  ┌[n+src]─[p+tap]─┤ JFET ├─[p+tap]─[n+src]┐  ← top
-            │  p-body     ←gate→     ←gate→  p-body  │
-            │             │ DRIFT │              │   │
-            │~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~│
-            │       n- drift bulk (long for high BV) │
-            ├────────────────────────────────────────┤
-       y=Ly │      n+ substrate                      │  ← bottom (drain)
-            └────────────────────────────────────────┘
-    """
+    Device: two p-bodies (2e17, 1 um deep) with n+ sources and p+ taps, a 1.2 um JFET window between
+    them under two planar gates (n+ poly on 50 nm oxide), n- drift 5e15 x 10 um (an ~85 V class
+    drift), n+ substrate as the drain. A 4 x 12 um cell, 400 nm deep.
+    Run: Run solves V_GS = 10 V, V_DS = 5 V; Sweep is the output curve, V_DS 0 to 20 V.
+    Look at: Current (the channel, the JFET window and the spreading into the drift), I-V,
+    Field & Mobility.
+    Expect: 286 A/cm2 at V_DS = 1 V (R_on,sp 3.5 mOhm cm2, ~6x the 1-D drift limit), 600 A/cm2 at
+    5 V; the current bends over as the channel and the JFET window saturate.
+    Try: Solver page: Lombardi on (lower current); Gate = 0 V, avalanche on and Sweep = Drain to
+    100 V (blocking).
+    Limits: check warns that the gates have no surface-mobility model (on-current ~30-50 % high);
+    isothermal; currents per 400 nm-deep cell (J per cell area).
+    Sources: Baliga 2019; Sze and Ng 2007."""
+    # Design notes (the description before 0.3.0):
+    # Vertical Double-diffused MOSFET (VDMOS) — power switch
+    # Truly VERTICAL device with proper JFET window between p-body cells.
+    #
+    # Block stacking — KEY: p-body has a GAP in the middle so n- drift
+    # extends up to the surface there (the "JFET window"). Current path:
+    # n+ source → lateral channel under gate → JFET window → drift → drain.
+    #
+    #   Layer 1: n- drift everywhere (background)
+    #   Layer 2,3: p-body LEFT and RIGHT cells (with JFET gap in middle)
+    #   Layer 4: n+ substrate at bottom (drain)
+    #   Layer 5,6: n+ source islands at top (carve into p-body)
+    #   Layer 7,8: p+ body tap (carve into p-body, next to source)
+    #
+    # Cross-section (X horizontal, Y is depth, top at y=0):
+    #
+    #    y=0  ┌[n+src]─[p+tap]─┤ JFET ├─[p+tap]─[n+src]┐  ← top
+    #         │  p-body     ←gate→     ←gate→  p-body  │
+    #         │             │ DRIFT │              │   │
+    #         │~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~│
+    #         │       n- drift bulk (long for high BV) │
+    #         ├────────────────────────────────────────┤
+    #    y=Ly │      n+ substrate                      │  ← bottom (drain)
+    #         └────────────────────────────────────────┘
     Lx,Ly,Lz=4000.,12000.,400.; Nx,Ny,Nz=44,72,4
     body_dep = 1000.   # p-body cell depth
     src_dep  = 200.    # n+ source / p+ tap depth
@@ -1202,25 +1309,41 @@ def T_vdmos():
                 desc="VDMOS - vertical; tap|source|channel, 50nm gate oxide, JFET window")
 
 def T_ldmos():
-    """Lateral Double-diffused MOSFET (LDMOS) — RF & audio power amplifier
-    LATERAL device: source/gate/drain all on top, but with extended n- drift
-    region between gate and drain to support high V_DS.
+    """LDMOS - a lateral double-diffused MOSFET: source, gate and an extended drain side by side.
 
-    Block stacking:
-      Layer 1: p- substrate (background)
-      Layer 2: n- drift extended drain region (CARVES top half)
-      Layer 3: p-body (CARVES at source side, must overlap drift edge)
-      Layer 4: n+ source island
-      Layer 5: n+ drain
-      Layer 6: p+ body tap (under source, shorted to source metal)
-
-    Cross-section:
-       y=0   ┌──[src][bodytap]─[gate]──[ n- drift ]──[drain]┐ ← top
-             │  n+    p+      |gateox|                  n+   │
-             │       p-body                                  │ ← p-body wraps source
-             │       p- substrate (long bulk)                │
-             └───────────────────────────────────────────────┘ ← bottom (substrate tap)
-    """
+    Device: p- substrate (1e16), a p-body (5e17) with n+ source and p+ tap, a gate on 25 nm oxide
+    over the channel, an n- drift (2e16, 250 nm deep, 1.5 um long) to the n+ drain; substrate
+    contact at the bottom. A 2.4 x 0.8 um section, 300 nm deep.
+    Run: Run solves V_GS = 5 V, V_DS = 15 V; Sweep is the output curve, V_DS 0 to 20 V.
+    Look at: Current (the channel and the drift region), Field & Mobility (the field under the gate
+    edge and at the drain), I-V.
+    Expect: 10 uA per cell (34 uA per um of width) at the bias point; the drift region's resistance
+    keeps the output curve rising instead of saturating; R_on,sp ~7.5 mOhm cm2.
+    Try: Regions page: drift 4e16 (lower resistance, higher field at the drain); Solver page:
+    Lombardi on.
+    Limits: check warns that the gate has no surface-mobility model (on-current ~30-50 % high) and
+    that the drift/substrate depletion reaches the Substrate contact from ~2.8 V (an 800 nm deep
+    section, not a real substrate), so this cell shows no realistic blocking. Isothermal.
+    Sources: Baliga 2019; Sze and Ng 2007."""
+    # Design notes (the description before 0.3.0):
+    # Lateral Double-diffused MOSFET (LDMOS) — RF & audio power amplifier
+    # LATERAL device: source/gate/drain all on top, but with extended n- drift
+    # region between gate and drain to support high V_DS.
+    #
+    # Block stacking:
+    #   Layer 1: p- substrate (background)
+    #   Layer 2: n- drift extended drain region (CARVES top half)
+    #   Layer 3: p-body (CARVES at source side, must overlap drift edge)
+    #   Layer 4: n+ source island
+    #   Layer 5: n+ drain
+    #   Layer 6: p+ body tap (under source, shorted to source metal)
+    #
+    # Cross-section:
+    #    y=0   ┌──[src][bodytap]─[gate]──[ n- drift ]──[drain]┐ ← top
+    #          │  n+    p+      |gateox|                  n+   │
+    #          │       p-body                                  │ ← p-body wraps source
+    #          │       p- substrate (long bulk)                │
+    #          └───────────────────────────────────────────────┘ ← bottom (substrate tap)
     Lx,Ly,Lz=2400.,800.,300.; Nx,Ny,Nz=44,30,4
     src_w   = 250.   # source island width
     tap_w0,tap_w1 = 250., 500.  # body tap x range
@@ -1263,20 +1386,36 @@ def T_ldmos():
                 desc="LDMOS — lateral power FET with extended n- drift, ~20V class")
 
 def T_igbt():
-    """Planar field-stop IGBT, 600 V class (one 6 um cell: two half gates).
-    MOS gate over a p-body/n- drift/n field-stop/p+ collector stack: channel
-    electrons flow down the n- drift and forward-bias the p+ collector
-    junction, which injects holes -> the drift is flooded with an e-h plasma
-    (conductivity modulation), which is why an IGBT beats a MOSFET of the same
-    rating in on-state voltage.
-      n- drift 1e14 cm^-3 x 30 um + 2 um n field stop (1e16): trapezoidal
-      field, BV_ideal ~ E_c W - qNW^2/2eps ~ 680 V.
-      JFET window 2 um with an n JFET implant (1e16): without it the lightly
-      doped drift between the p-bodies is pinched off by their built-in
-      depletion and the channel current has nowhere to go.
-    Default bias is the on-state (V_GE = 15 V, V_CE = 2 V); the sweep is the
-    on-state output curve with the ~0.7 V collector-junction knee.  For the
-    blocking state set Gate = 0 V and sweep the Collector up to ~600 V."""
+    """IGBT - a planar field-stop IGBT cell, 600 V class: a MOSFET that floods its drift with plasma.
+
+    Device: planar gates (n+ poly on 100 nm oxide) over two p-bodies (2e17) with n+ emitters and an
+    n JFET implant (1e16) between them; n- drift 1e14 x 30 um, an n field stop (1e16, 2 um) and a
+    p+ collector (1e18) at the bottom. BV_ideal ~680 V. A 6 um cell, 400 nm deep.
+    Run: Run solves V_GE = 15 V, V_CE = 2 V; Sweep is the on-state output curve, V_CE 0 to 5 V.
+    Look at: I-V (the ~0.7 V knee of the collector junction), 3D Slicer log10(p) (the hole plasma in
+    the drift), Current.
+    Expect: almost no current below 0.6 V, then 200 A/cm2 at 1 V and 1380 A/cm2 at 2 V: the injected
+    holes modulate the drift's conductivity, which a MOSFET of this rating cannot do.
+    Try: Gate = 0 V and Sweep = Collector to 600 V (blocking; slow); Solver page: SRH lifetime 1 us
+    (a lifetime-controlled drift: higher V_CE(sat)).
+    Limits: check warns that the gates have no surface-mobility model; the drift keeps silicon's
+    default 10 us lifetime, so the on-state beats a real part. Isothermal.
+    Sources: Baliga 2019; Lutz et al. 2018."""
+    # Design notes (the description before 0.3.0):
+    # Planar field-stop IGBT, 600 V class (one 6 um cell: two half gates).
+    # MOS gate over a p-body/n- drift/n field-stop/p+ collector stack: channel
+    # electrons flow down the n- drift and forward-bias the p+ collector
+    # junction, which injects holes -> the drift is flooded with an e-h plasma
+    # (conductivity modulation), which is why an IGBT beats a MOSFET of the same
+    # rating in on-state voltage.
+    #   n- drift 1e14 cm^-3 x 30 um + 2 um n field stop (1e16): trapezoidal
+    #   field, BV_ideal ~ E_c W - qNW^2/2eps ~ 680 V.
+    #   JFET window 2 um with an n JFET implant (1e16): without it the lightly
+    #   doped drift between the p-bodies is pinched off by their built-in
+    #   depletion and the channel current has nowhere to go.
+    # Default bias is the on-state (V_GE = 15 V, V_CE = 2 V); the sweep is the
+    # on-state output curve with the ~0.7 V collector-junction knee.  For the
+    # blocking state set Gate = 0 V and sweep the Collector up to ~600 V.
     Lx,Ly,Lz=6000.,34000.,400.; Nx,Ny,Nz=48,90,4
     body_dep, src_dep, jfet_dep = 1500., 250., 2000.
     fs_top, coll_top = 31000., 33000.
@@ -1310,19 +1449,34 @@ def T_igbt():
                 desc="Planar field-stop IGBT 600V - JFET implant, conductivity modulation; on-state sweep")
 
 def T_solar():
-    """Si Solar Cell — vertical PV with light entering from top
-    n+/p/p+ stack with front grid contact and full-area back contact.
-    Light on: AM1.5G, 1 sun through the top, no reflection (an ideal
-    antireflection coating); the finger is taken as transparent (in this
-    0.3 um slice it would shade 40 %, a real grid shades ~4 %: switch
-    'Contacts on that face shade' on to see it).  A 3 um absorber takes in
-    only a third of the sunlight: J_sc is a thin-film cell's.
+    """Si Solar - a thin silicon solar cell (3 um absorber) under one sun, AM1.5G.
 
-    Block stacking:
-      Layer 1: p-base absorber (background)
-      Layer 2: n+ emitter (top thin layer)
-      Layer 3: p+ BSF (back-surface field, bottom thin layer)
-    """
+    Device: n+ emitter on top, a 3 um p base, a p+ back-surface field at the bottom; a front finger
+    and a full back contact. Light: AM1.5G, 1000 W/m2 through the top, no reflection (an ideal
+    antireflection coating); the finger is taken as transparent. A 0.3 x 3 um slice, 300 nm deep.
+    Run: Run solves 0 V under light (the short-circuit current); Sweep is the back contact from
+    -0.1 to +0.7 V (the illuminated I-V).
+    Look at: I-V (the solar panel: J_sc, V_oc, FF, efficiency), 3D Slicer log10 G light.
+    Expect: J_sc 17.8 mA/cm2, V_oc 0.510 V, FF 0.80, efficiency 7.3 %: 3 um of silicon takes in only
+    a third of the sunlight, so J_sc is a thin film's.
+    Try: Solver page: 'Contacts on that face shade' on (the finger shades 40 % of this slice, a real
+    grid ~4 %); front reflectance 30 % (bare silicon).
+    Limits: one optical pass (no light trapping or texture); isothermal; no series resistance of
+    the grid.
+    Sources: Green 2008; ASTM G173-03."""
+    # Design notes (the description before 0.3.0):
+    # Si Solar Cell — vertical PV with light entering from top
+    # n+/p/p+ stack with front grid contact and full-area back contact.
+    # Light on: AM1.5G, 1 sun through the top, no reflection (an ideal
+    # antireflection coating); the finger is taken as transparent (in this
+    # 0.3 um slice it would shade 40 %, a real grid shades ~4 %: switch
+    # 'Contacts on that face shade' on to see it).  A 3 um absorber takes in
+    # only a third of the sunlight: J_sc is a thin-film cell's.
+    #
+    # Block stacking:
+    #   Layer 1: p-base absorber (background)
+    #   Layer 2: n+ emitter (top thin layer)
+    #   Layer 3: p+ BSF (back-surface field, bottom thin layer)
     Lx,Ly,Lz=300.,3000.,300.; Nx,Ny,Nz=18,42,4
     em_dep   = 80.    # n+ emitter depth (~80nm typical)
     bsf_top  = 2900.  # p+ BSF at the back
@@ -1345,8 +1499,25 @@ def T_solar():
                 desc="Si solar cell — vertical, AM1.5G through the top, n+/p/p+ stack")
 
 def T_sic_pn():
-    """4H-SiC PiN power diode — high voltage rectifier
-    Layered p+/i (n-)/n+ structure for high BV."""
+    """4H-SiC PiN - a 1.2 kV class silicon-carbide power diode, swept from -1200 V to +4 V.
+
+    Device: p+ anode (Al 1e18 cm-3, 0.5 um; incompletely ionised: ~6 % hold holes at 300 K) / n- drift
+    (5e15, 6.5 um) / n+ substrate (1e19, 1 um), vertical; a 400 x 400 nm column.
+    Run: Run solves 0 V; Sweep runs the anode from -1200 to +4 V in 41 points (30 V steps).
+    Look at: Field & Mobility (the drift punches through above ~195 V: the field turns into a
+    trapezoid), Bands (V_bi 2.9 V), I-V.
+    Expect: at -1200 V a peak field of 2.1 MV/cm; the 1-D ionisation integral puts the breakdown at
+    1.48 kV. The reverse current stays below the resolution floor (~1e-8 A/cm2 here): with n_i ~1e-8
+    cm-3 the generation leakage of 4H-SiC is ~1e-20 A/cm2. At +4 V 2.7e5 A/cm2, the drift flooded with
+    ~3e18 holes.
+    Try: Sweep 0 to 3.5 V for the forward knee (this sweep has one forward point); impact ionisation
+    on and a sweep to -1600 V.
+    Limits: impact ionisation off; ideal contacts; no defect leakage or edge termination; currents per
+    cell (x 6.25e8 for 1 cm2).
+    Sources: Kimoto and Cooper 2014; Baliga 2019."""
+    # Design notes (the description before 0.3.0):
+    # 4H-SiC PiN power diode — high voltage rectifier
+    # Layered p+/i (n-)/n+ structure for high BV.
     Lx,Ly,Lz=400.,8000.,400.; Nx,Ny,Nz=20,42,4
     pp_dep   = 500.    # p+ anode top region
     drift_to = 7000.   # n- drift bottom edge
@@ -1365,12 +1536,28 @@ def T_sic_pn():
                 desc="4H-SiC PiN power diode — vertical, ~1.2kV class")
 
 def T_gan_hemt():
-    """AlGaN/GaN HEMT (depletion mode) - high-frequency RF power FET.
-    The 2DEG is induced by the POLARISATION sheet charge at the AlGaN/GaN
-    interface (+1.2e13 q/cm^2 for Al0.25Ga0.75N; surface donors are assumed to
-    compensate the top-surface polarisation charge), with an UNDOPED 25 nm
-    AlGaN barrier - no artificial channel doping, so the 2DEG keeps the
-    undoped-GaN mobility.  Ni/Au Schottky gate (phi_m 5.1 eV -> phi_B ~1.3 eV)."""
+    """GaN HEMT - an AlGaN/GaN high-electron-mobility transistor (depletion mode), on at V_G = 0.
+
+    Device: an undoped 25 nm Al0.25GaN barrier on a semi-insulating GaN buffer; the polarisation
+    sheet charge at the interface (+1.2e13 q/cm2) induces the 2DEG, with no channel doping. A Ni
+    Schottky gate (5.1 eV, barrier ~1.3 eV, L_g = 180 nm) between n+ source and drain contacts
+    (L_gd = 400 nm). A 1.2 um section, 200 nm deep.
+    Run: Run solves V_G = 0, V_DS = 5 V; Sweep is the output curve, V_DS 0 to 10 V.
+    Look at: Bands (a cut down through the gate: the 2DEG well), 3D Slicer log10(n), Field &
+    Mobility (the peak at the drain-side gate edge), I-V.
+    Expect: 0.54 mA per cell (2.7 A/mm) at V_DS = 5 V, a knee near 2-3 V, 2.9 A/mm at 10 V; the
+    peak field, 2.5 MV/cm at 5 V, sits at the drain-side gate edge.
+    Try: Sweep = Gate, 0 to -5 V at V_DS = 5 V (pinch-off); Solver page: avalanche on, V_DS to 40 V.
+    Limits: no traps, so no current collapse; no self-heating, which lowers real parts' currents
+    (~1 A/mm); surface donors are assumed to compensate the top polarisation charge.
+    Sources: Mishra et al. 2008; Ambacher et al. 1999."""
+    # Design notes (the description before 0.3.0):
+    # AlGaN/GaN HEMT (depletion mode) - high-frequency RF power FET.
+    # The 2DEG is induced by the POLARISATION sheet charge at the AlGaN/GaN
+    # interface (+1.2e13 q/cm^2 for Al0.25Ga0.75N; surface donors are assumed to
+    # compensate the top-surface polarisation charge), with an UNDOPED 25 nm
+    # AlGaN barrier - no artificial channel doping, so the 2DEG keeps the
+    # undoped-GaN mobility.  Ni/Au Schottky gate (phi_m 5.1 eV -> phi_B ~1.3 eV).
     Lx,Ly,Lz=1200.,400.,200.; Nx,Ny,Nz=44,44,4
     bar=25.; s_w=200.; d_x=Lx-200.; cdep=60.
     regs=[
@@ -1391,21 +1578,38 @@ def T_gan_hemt():
                 dense_y=[0.,bar,cdep],dense_z=[],
                 desc="AlGaN/GaN HEMT - polarisation 2DEG (1.2e13 q/cm2), undoped barrier, Schottky gate")
 def T_trench_sic_mos():
-    """4H-SiC trench MOSFET, 1.2 kV class.
-    SiO2-lined trench (60 nm) with a buried poly gate; vertical channel along
-    the sidewall; p+ shield under the trench bottom protects the gate oxide
-    from the drift-region field (modern SiC trench feature).
-    The shield sits only under the trench bottom, and an n current-spreading
-    layer (8e16) keeps the gap between p-body and shield open - without it
-    the body/shield built-in depletion (~3 V in SiC) pinches the channel exit.
-    Default: on-state (V_GS = 15 V, V_DS = 2 V); sweep = output curve.
-    The channel runs along the trench sidewall with the surface model of the
-    Solver page (Lombardi with Coulomb scattering on the trapped charge of
-    NO-annealed band-tail interface traps, D_edge 1.5e13): ~30 cm^2/Vs, as on
-    the Si face - real (11-20) sidewalls conduct ~2x better, not modelled.
-    The output sweep takes a few minutes: towards saturation (V_DS ~4-5 V)
-    the trapped interface charge and the field-dependent channel mobility
-    make the solver take small steps."""
+    """SiC Trench MOS - a 1.2 kV class 4H-SiC trench MOSFET with a p+ shield under the trench.
+
+    Device: a 60 nm oxide-lined trench (1.5 um deep) with a buried n+ poly gate; p-body (2e17), n+
+    sources, an n current-spreading layer (8e16) and a p+ shield (5e18, tied to the source) under
+    the trench bottom; n- drift 8e15 to 11 um on an n+ substrate. A 4 x 12 um cell, 400 nm deep.
+    Run: Run solves V_GS = 15 V, V_DS = 2 V; Sweep is the output curve, V_DS 0 to 5 V (a few
+    minutes).
+    Look at: Current (the sidewall channel and the gap between body and shield), Field & Mobility
+    (the field the shield keeps off the trench oxide), I-V.
+    Expect: 490 A/cm2 at V_DS = 2 V (R_on,sp ~4 mOhm cm2); the sidewall channel mobility is ~30 cm2/Vs
+    (Lombardi with Coulomb scattering on NO-annealed interface traps).
+    Try: delete the current-spreading layer: the body/shield depletion (~3 V built-in) pinches the
+    channel exit.
+    Limits: real (11-20) sidewalls conduct ~2x better than the Si-face channel model here; towards
+    saturation the trapped charge makes the solver take small steps. Isothermal.
+    Sources: Kimoto and Cooper 2014; Baliga 2019."""
+    # Design notes (the description before 0.3.0):
+    # 4H-SiC trench MOSFET, 1.2 kV class.
+    # SiO2-lined trench (60 nm) with a buried poly gate; vertical channel along
+    # the sidewall; p+ shield under the trench bottom protects the gate oxide
+    # from the drift-region field (modern SiC trench feature).
+    # The shield sits only under the trench bottom, and an n current-spreading
+    # layer (8e16) keeps the gap between p-body and shield open - without it
+    # the body/shield built-in depletion (~3 V in SiC) pinches the channel exit.
+    # Default: on-state (V_GS = 15 V, V_DS = 2 V); sweep = output curve.
+    # The channel runs along the trench sidewall with the surface model of the
+    # Solver page (Lombardi with Coulomb scattering on the trapped charge of
+    # NO-annealed band-tail interface traps, D_edge 1.5e13): ~30 cm^2/Vs, as on
+    # the Si face - real (11-20) sidewalls conduct ~2x better, not modelled.
+    # The output sweep takes a few minutes: towards saturation (V_DS ~4-5 V)
+    # the trapped interface charge and the field-dependent channel mobility
+    # make the solver take small steps.
     Lx,Ly,Lz=4000.,12000.,400.; Nx,Ny,Nz=60,90,4
     tw=400.; tx0,tx1=Lx/2-tw,Lx/2+tw; td=1500.; tox=60.
     body_d=1200.; src_d=250.; sub_top=11000.; src_w=800.; tap_w=600.
@@ -1441,10 +1645,24 @@ def T_trench_sic_mos():
                                    label="NO-annealed interface (band tail)")],
                 desc="4H-SiC trench MOSFET 1.2kV - oxide-lined trench, buried gate, p+ shield")
 def T_trench_si_mos():
-    """Si trench MOSFET, 30 V class (DC-DC converter switch).
-    The trench is SiO2-lined (50 nm) and filled with an n+ poly gate electrode
-    (buried Gate contact); the channel forms VERTICALLY along the trench
-    sidewall in the p-body, between the n+ source and the n- drift."""
+    """Si Trench MOS - a 30 V trench MOSFET (DC-DC converter class): the channel runs down the trench wall.
+
+    Device: an oxide-lined trench (50 nm) filled with an n+ poly gate (buried Gate contact), p-body
+    (1.5e17, 700 nm deep) with n+ sources on both sides, n- epi (5e15) on an n+ substrate (3 um
+    down). A 2.4 x 3.5 um cell, 300 nm deep.
+    Run: Run solves V_GS = 10 V, V_DS = 1 V; Sweep is the output curve, V_DS 0 to 3 V.
+    Look at: Current (the vertical channels on both trench walls), 3D Slicer log10(n), I-V.
+    Expect: 617 A/cm2 at V_DS = 0.2 V (R_on,sp 0.32 mOhm cm2), 2420 A/cm2 at 1 V and 4870 A/cm2 at
+    3 V; no planar JFET region, which is why trench cells pack more channel per area.
+    Try: Sweep = Gate, 0 to 10 V (the transfer curve); Solver page: Lombardi on (less current).
+    Limits: no surface-mobility model in the channel by default, so the on-current is high;
+    isothermal; currents per 300 nm-deep cell.
+    Sources: Baliga 2019."""
+    # Design notes (the description before 0.3.0):
+    # Si trench MOSFET, 30 V class (DC-DC converter switch).
+    # The trench is SiO2-lined (50 nm) and filled with an n+ poly gate electrode
+    # (buried Gate contact); the channel forms VERTICALLY along the trench
+    # sidewall in the p-body, between the n+ source and the n- drift.
     Lx,Ly,Lz=2400.,3500.,300.; Nx,Ny,Nz=60,64,4
     tw=250.; tx0,tx1=Lx/2-tw,Lx/2+tw; td=900.; tox=50.
     body_d=700.; src_d=200.; sub_top=3000.; src_w=500.; tap_w=350.
@@ -1472,20 +1690,36 @@ def T_trench_si_mos():
                 dense_z=[],
                 desc="Si trench MOSFET 30V - SiO2-lined trench, buried poly gate, vertical channel")
 def T_sic_jbs():
-    """4H-SiC Junction Barrier Schottky (JBS) Diode — 1.2kV class
-    Titanium Schottky anode on the n- drift (Ti/4H-SiC: phi_B 1.10 eV,
-    measured) between p+ stripes that pinch off the Schottky regions under
-    reverse bias (lower leakage than a plain Schottky diode).  The p+ stripes
-    have their own ohmic contacts (in a real part a separate p-ohmic metal
-    under the anode); all anode contacts are one net, 'Anode'.  A Schottky
-    metal directly on p+ SiC would be a 2.1 eV hole barrier and leave the
-    grid floating.
+    """SiC JBS Diode - a 4H-SiC junction-barrier Schottky diode, 1.2 kV class, swept from -1200 to +2 V.
 
-    Block stacking:
-      Layer 1: n- drift (background)
-      Layer 2: n+ substrate at bottom
-      Layer 3: p+ stripes at top (carve into drift to form JBS structure)
-    """
+    Device: titanium Schottky segments (barrier 1.10 eV) on an n- drift (5e15 cm-3, 7.2 um) between
+    three p+ stripes (1e18, 0.4 x 0.4 um, with ohmic contacts); all anode contacts are one net, Anode.
+    A 4 x 8 um cross-section.
+    Run: Run solves 0 V; Sweep runs the anode from -1200 to +2 V in 31 points (about 6 minutes).
+    Look at: Field & Mobility (in reverse the p+ stripes pinch off the Schottky gaps and shield the
+    metal from the field), Current (forward current through the gaps), I-V.
+    Expect: 680 A/cm2 at +2 V with no minority-carrier injection (no reverse-recovery charge); the
+    reverse current at the resolution floor (~1e-7 A/cm2) up to 1.2 kV; the 1-D ionisation integral
+    puts the breakdown at 1.53 kV.
+    Try: delete the p+ stripes (Regions page): a plain Schottky diode, its metal under the full field.
+    Limits: impact ionisation off; the check's band-to-band warnings treat the gaps between the
+    stripes as 1-D junctions across the full voltage - the stripes share the anode's potential, and
+    the peak field is the vertical 2.1 MV/cm.
+    Sources: Baliga 2019 (JBS rectifiers); Kimoto and Cooper 2014."""
+    # Design notes (the description before 0.3.0):
+    # 4H-SiC Junction Barrier Schottky (JBS) Diode — 1.2kV class
+    # Titanium Schottky anode on the n- drift (Ti/4H-SiC: phi_B 1.10 eV,
+    # measured) between p+ stripes that pinch off the Schottky regions under
+    # reverse bias (lower leakage than a plain Schottky diode).  The p+ stripes
+    # have their own ohmic contacts (in a real part a separate p-ohmic metal
+    # under the anode); all anode contacts are one net, 'Anode'.  A Schottky
+    # metal directly on p+ SiC would be a 2.1 eV hole barrier and leave the
+    # grid floating.
+    #
+    # Block stacking:
+    #   Layer 1: n- drift (background)
+    #   Layer 2: n+ substrate at bottom
+    #   Layer 3: p+ stripes at top (carve into drift to form JBS structure)
     Lx,Ly,Lz=4000.,8000.,500.; Nx,Ny,Nz=36,48,4
     sub_top = 7200.
     pp_d = 400.    # p+ stripe depth
@@ -1519,6 +1753,20 @@ def T_sic_jbs():
                 desc="4H-SiC JBS diode — 1.2kV, Ti Schottky (1.1 eV) + ohmic p+ JBS stripes")
 
 def T_led_gaas():
+    """GaAs LED - a GaAs p+/i/n+ diode, the light-emitting junction of an 870 nm LED (E_g 1.42 eV).
+
+    Device: p+ GaAs (3e18, 150 nm) | a lightly doped active region (2e16, 200 nm) | n+ GaAs (3e18,
+    150 nm), contacts at both ends; a 1-D stack in a 500 x 200 x 200 nm block.
+    Run: Run solves 0 V; Sweep is the anode from -1 to +1.5 V.
+    Look at: I-V (log scale), 3D Slicer log10|R| (radiative recombination in the active region),
+    Bands at +1.3 V (the quasi-Fermi levels splitting).
+    Expect: turn-on near 1.1-1.2 V, about 0.5 V above silicon: 176 A/cm2 at 1.2 V, 6800 A/cm2 at
+    1.3 V; ideality 1.06 (1.2-1.35 V) with J_0 = 1.9e-17 A/cm2; reverse current -1.5 nA/cm2 at -1 V.
+    Try: Regions page: Si for all three layers (the diode turns on ~0.5 V earlier); compare with the
+    'RW: AlGaAs IR LED 870nm' double heterostructure.
+    Limits: no light output is computed (only the recombination rates); no photon recycling or
+    light extraction; isothermal.
+    Sources: Sze and Ng 2007; Adachi 1985."""
     Lx,Ly,Lz=500.,200.,200.; Nx,Ny,Nz=40,20,6
     regs=[Reg("GaAs",0,0,0,150,200,200,"p",3e18,"p+-GaAs"),
           Reg("GaAs",150,0,0,350,200,200,"n",2e16,"active i-region"),
@@ -1530,20 +1778,36 @@ def T_led_gaas():
                 desc="GaAs p+/i/n+ LED — Eg=1.42eV  λ≈870nm")
 
 def T_hbt():
-    """AlGaAs/GaAs HBT - vertical npn with a wide-bandgap AlGaAs emitter.
-       The emitter/base valence-band step blocks hole back-injection, so the
-       base can be doped far ABOVE the emitter (4e19 vs 5e17): a thin,
-       low-resistance base with high gain - the defining HBT trade.
-       Layout (y down): AlGaAs emitter mesa on the left, 80 nm p+ GaAs base,
-       n- collector, n+ sub-collector (collector contact at the bottom); the
-       base contact sits on a p+ extrinsic-base ledge 200 nm beside the mesa
-       (a contact on top of the intrinsic base would swallow the injected
-       electrons).  V_BE = 1.35 V (GaAs turn-on ~1.2-1.3 V) -> J_C of order
-       1e3 A/cm^2; the sweep is the output curve I_C(V_CE).
-       The E-B junction is ABRUPT: its 0.24 eV conduction-band spike throttles
-       electron injection (drift-diffusion has no thermionic-emission model),
-       so only dEv ~ 0.12 eV of the gap step helps and beta ~ 10.  Production
-       HBTs grade the E-B composition over ~30 nm to remove the spike."""
+    """GaAs HBT - an AlGaAs/GaAs heterojunction bipolar transistor with an abrupt emitter junction.
+
+    Device: an AlGaAs emitter mesa (5e17) on an 80 nm p+ GaAs base (4e19), n- collector and n+
+    sub-collector, collector contact at the bottom; the base contact on a p+ ledge 200 nm beside the
+    mesa. The valence-band step blocks hole back-injection, so the base can be doped far above the
+    emitter. A 1.2 x 1 um section, 200 nm deep.
+    Run: Run solves V_BE = 1.35 V, V_CE = 2 V; Sweep is the output curve, V_CE 0 to 3 V.
+    Look at: Bands (the conduction-band spike at the emitter junction), I-V, Current.
+    Expect: I_C 1.2 uA and beta 10 at the bias point (~500 A/cm2); the output curve saturates below
+    V_CE = 0.3 V and is flat above it.
+    Try: Sweep = Base, 1.0 to 1.45 V (Gummel plot).
+    Limits: the abrupt junction's 0.24 eV spike throttles injection and drift-diffusion has no
+    thermionic emission across it, so only ~0.12 eV of the step helps (beta ~10); production HBTs
+    grade the junction. No self-heating.
+    Sources: Sze and Ng 2007; Adachi 1985."""
+    # Design notes (the description before 0.3.0):
+    # AlGaAs/GaAs HBT - vertical npn with a wide-bandgap AlGaAs emitter.
+    # The emitter/base valence-band step blocks hole back-injection, so the
+    # base can be doped far ABOVE the emitter (4e19 vs 5e17): a thin,
+    # low-resistance base with high gain - the defining HBT trade.
+    # Layout (y down): AlGaAs emitter mesa on the left, 80 nm p+ GaAs base,
+    # n- collector, n+ sub-collector (collector contact at the bottom); the
+    # base contact sits on a p+ extrinsic-base ledge 200 nm beside the mesa
+    # (a contact on top of the intrinsic base would swallow the injected
+    # electrons).  V_BE = 1.35 V (GaAs turn-on ~1.2-1.3 V) -> J_C of order
+    # 1e3 A/cm^2; the sweep is the output curve I_C(V_CE).
+    # The E-B junction is ABRUPT: its 0.24 eV conduction-band spike throttles
+    # electron injection (drift-diffusion has no thermionic-emission model),
+    # so only dEv ~ 0.12 eV of the gap step helps and beta ~ 10.  Production
+    # HBTs grade the E-B composition over ~30 nm to remove the spike.
     Lx,Ly,Lz=1200.,1000.,200.; Nx,Ny,Nz=40,60,4
     regs=[Reg("GaAs",0,0,0,Lx,Ly,Lz,"n",5e15,"GaAs collector"),
           Reg("GaAs",0,700,0,Lx,Ly,Lz,"n",1e19,"n+ sub-collector"),
@@ -1559,11 +1823,27 @@ def T_hbt():
                 desc="AlGaAs/GaAs HBT - vertical, 5e17 wide-gap emitter over a 4e19 base (abrupt E-B)")
 
 def T_jfet():
-    """n-channel JFET, dual gate (top + bottom p+ gates tied together).
-    Channel 2e16 cm^-3, 800 nm thick between the gate junctions: pinch-off
-    voltage V_p = qN a^2/2eps ~ 2.5 V, so V_GS(off) ~ -(V_p - V_bi) ~ -1.6 V.
-    Default V_GS = -0.5 V (channel partly depleted), V_DS = 3 V (saturated:
-    the channel pinches at the drain end); sweep = output curve."""
+    """n-JFET - an n-channel junction FET with top and bottom p+ gates, V_GS = -0.5 V, V_DS = 3 V.
+
+    Device: an n channel (2e16 cm-3, 0.8 um thick) between two p+ gates (5e18, 2 um long) at -0.5 V;
+    source and drain at the channel's ends. A 3 x 1.1 um cross-section, 200 nm deep.
+    Run: Run solves V_GS = -0.5 V, V_DS = 3 V (saturated: the channel pinches off at the drain end);
+    Sweep is the output curve, V_DS 0 to 5 V in 26 points.
+    Look at: 3D Slicer log10(n) (both gates' depletion layers closing the channel towards the drain),
+    Current, I-V.
+    Expect: 3.9 uA per cell (20 uA/um) at the bias point; V_A = 36 V. A transfer sweep (both gates on
+    one net) gives I_DSS = 6.7 uA (33 uA/um) at V_GS = 0 and cut-off near -2.0 V (below 1 nA at
+    -1.9 V); the 1-D estimate is V_GS(off) = -(V_p - V_bi) = -1.6 V, with V_p = qNa2/2eps = 2.5 V.
+    Try: Contacts page: Net = Gate for both gates, then Sweep = Gate from 0.3 to -2.3 V (the transfer
+    curve); channel doping 4e16 (V_p doubles).
+    Limits: ideal ohmic contacts on the channel; isothermal; currents per 200 nm-deep cell.
+    Sources: Sze and Ng 2007 (JFETs)."""
+    # Design notes (the description before 0.3.0):
+    # n-channel JFET, dual gate (top + bottom p+ gates tied together).
+    # Channel 2e16 cm^-3, 800 nm thick between the gate junctions: pinch-off
+    # voltage V_p = qN a^2/2eps ~ 2.5 V, so V_GS(off) ~ -(V_p - V_bi) ~ -1.6 V.
+    # Default V_GS = -0.5 V (channel partly depleted), V_DS = 3 V (saturated:
+    # the channel pinches at the drain end); sweep = output curve.
     Lx,Ly,Lz=3000.,1100.,200.; Nx,Ny,Nz=60,44,4
     g0,g1=500.,2500.; gb,gt=150.,950.
     regs=[
@@ -1607,8 +1887,26 @@ def T_jfet():
 # ══════════════════════════════════════════════════════════════
 
 def T_rw_diode_1n4148():
-    """Si small-signal switching diode, 100 V class (1N4148-like).
-    Vertical p+/n/n+ mesa. Drift: Nd=4.3e15 cm^-3, 6 um -> BV_ideal ~ 100 V."""
+    """RW: Si diode 100V (1N4148) - a 100 V small-signal switching diode, swept from +1 V to -113 V.
+
+    Device: p+ anode (1e19 cm-3, 0.4 um) / n drift (3e15, 7 um) / n+ cathode (1e19), vertical; a 1 x 1
+    um cell. The drift is sized for a 116 V breakdown, above the 100 V rating.
+    Run: Run solves 0 V; Sweep runs the anode from +1 to -113 V in 58 points (2 V steps), impact
+    ionisation on.
+    Look at: I-V (the leakage turning up as the multiplication sets in), Field & Mobility (the
+    triangular field across the drift), 3D Slicer log10 G avalanche.
+    Expect: 1.8e4 A/cm2 at +1 V, the sweep's one forward point; -2.9e-8 A/cm2 at -21 V, -6.9e-8 at
+    -75 V; multiplication quadruples the current from 99 to 113 V; the 1-D ionisation integral puts
+    the breakdown at 116 V.
+    Try: Sweep 0 to 1 V for the forward curve; Solver page background tau0 = 4e-9 s, a gold-doped
+    lifetime like the real part's (t_rr 4 ns): the leakage rises with it.
+    Limits: the breakdown knee (~118 V) does not converge with any drive, as the solvers lag the
+    avalanche generation (a voltage step past it lands on the space-charge-limited branch); default
+    lifetimes; no contacts or package.
+    Sources: Sze and Ng 2007 (ch. 2); 1N4148 data sheet."""
+    # Design notes (the description before 0.3.0):
+    # Si small-signal switching diode, 100 V class (1N4148-like).
+    # Vertical p+/n/n+ mesa. Drift: Nd=4.3e15 cm^-3, 6 um -> BV_ideal ~ 100 V.
     Lx,Ly,Lz = 1000., 8000., 1000.; Nx,Ny,Nz = 8, 150, 6
     # 0.3.0: drift 3e15 x 7 um (was 4.3e15 x 6 um: the ionisation integral put its BV at 90.5 V, below the
     # 100 V rating) and impact ionisation on; the sweep from +1 V to -113 V (2 V steps) ends before the
@@ -1627,10 +1925,26 @@ def T_rw_diode_1n4148():
                 desc="Si switching diode, 100 V class (1N4148-like) - p+/n/n+, sweep into avalanche breakdown")
 
 def T_rw_schottky_1n5819():
-    """Si Schottky power rectifier, 40 V / 1 A class (1N5819-like).
-    Molybdenum barrier: phi_B 0.68 eV on n-Si (measured), the range of
-    40 V rectifier barriers.  Epi: Nd=1.2e16 cm^-3, 3 um -> BV_ideal ~ 46 V.
-    The cell is 1 um x 1 um; a 1N5819 die is ~1.5 mm x 1.5 mm (x 2.25e6)."""
+    """RW: Si Schottky 40V (1N5819) - a 40 V / 1 A Schottky rectifier, swept from -50 to +0.6 V.
+
+    Device: molybdenum barrier (0.68 eV on n-Si) on an n epi layer (1.2e16 cm-3, 3 um) over an n+
+    substrate; a 1 x 1 um cell (a 1N5819 die is ~1.5 x 1.5 mm: x 2.25e6).
+    Run: Run solves 0 V; Sweep runs the anode from -50 to +0.6 V in 41 points.
+    Look at: I-V, Field & Mobility (the epi layer depleted in reverse).
+    Expect: 1150 A/cm2 at 0.6 V, the sweep's one forward point (a forward sweep puts 1 A for the die
+    at 0.35 V and 3 A at 0.40 V; data sheet: at most 0.6 and 0.9 V, with substrate, contacts and
+    leads); -1.9e-3 A/cm2 at -40 V, 42 uA for the die (data sheet: at most 1 mA), rising with the
+    voltage as the image-force lowering grows.
+    Try: Sweep 0 to 0.6 V for the forward curve; T = 373 K: the reverse current at 40 V rises 110 x;
+    impact ionisation on (1-D estimate of the breakdown: ~46 V).
+    Limits: impact ionisation off, so the sweep passes 46 V without breaking down; no guard ring;
+    isothermal.
+    Sources: Crowell and Sze 1966; 1N5819 data sheet."""
+    # Design notes (the description before 0.3.0):
+    # Si Schottky power rectifier, 40 V / 1 A class (1N5819-like).
+    # Molybdenum barrier: phi_B 0.68 eV on n-Si (measured), the range of
+    # 40 V rectifier barriers.  Epi: Nd=1.2e16 cm^-3, 3 um -> BV_ideal ~ 46 V.
+    # The cell is 1 um x 1 um; a 1N5819 die is ~1.5 mm x 1.5 mm (x 2.25e6).
     Lx,Ly,Lz = 1000., 4500., 1000.; Nx,Ny,Nz = 8, 120, 6
     regs=[
         Reg("Si",0,0,0,Lx,Ly,Lz,        "n",1.2e16,"n epi (40V)"),
@@ -1643,21 +1957,37 @@ def T_rw_schottky_1n5819():
                 desc="Si Schottky rectifier 40V/1A (1N5819-like) - Mo barrier, phi_B 0.68 eV")
 
 def T_rw_zener_5v1():
-    """Si Zener voltage reference, 5.1 V (1N4733A class: 5.1 V at I_ZT = 49 mA,
-    Z_ZT <= 7 ohm, Z_ZK <= 550 ohm at 1 mA, I_R <= 10 uA at 1 V, temperature
-    coefficient -0.01 ... +0.04 %/K).
-    One-sided p+ (1e20) / n (1.6e18) junction on an n+ substrate, die 0.25 mm2:
-    at 5 V its depletion layer is ~70 nm thin and the peak field ~1.6 MV/cm,
-    where both breakdown mechanisms work - band-to-band tunnelling (its
-    voltage falls with temperature) and avalanche (rises).  Both models on:
-    5.12 V at 49 mA, +0.022 %/K (300 -> 350 K), Z_ZT 4.7 ohm, Z_ZK 370 ohm -
-    a 5 V Zener is where the two temperature coefficients nearly cancel,
-    which is why references are built near 5-6 V.  The BV knee is set to the
-    I_ZT density (49 mA / 0.25 mm2 = 19.6 A/cm2): the I-V tab's BV is V_Z.
-    Switch either model off (Solver page) to see the other alone.  The
-    leakage at 1 V is the ideal junction's (3.6 nA), far below the data
-    sheet's 10 uA limit; no package or spreading resistance, so past the knee
-    the current climbs steeply - the sweep stops at -5.5 V."""
+    """RW: Si Zener 5.1V (1N4733A) - a 5.1 V Zener reference, tunnelling and avalanche together.
+
+    Device: one-sided p+ (1e20 cm-3, 150 nm) / n (1.6e18, 650 nm) junction on an n+ substrate; die
+    0.25 mm2. At 5 V the depletion layer is ~70 nm and the peak field ~1.6 MV/cm.
+    Run: Run solves 0 V; Sweep runs the anode from -5.5 to +0.9 V in 65 points, band-to-band tunnelling
+    and impact ionisation on.
+    Look at: I-V (the BV knee is set to the I_ZT density, 49 mA / 0.25 mm2: the I-V tab's BV is V_Z),
+    3D Slicer log10 G avalanche (both mechanisms in one thin layer).
+    Expect: 5.12 V at 49 mA; Z_ZT 4.7 ohm, Z_ZK 370 ohm (data sheet: <= 7 and <= 550 ohm); +0.022 %/K
+    (300 -> 350 K; data sheet -0.01 ... +0.04): tunnelling's voltage falls with temperature,
+    avalanche's rises, and near 5 V they nearly cancel - why references are built at 5-6 V.
+    Try: switch either model off (Solver page) to see the other alone; T = 350 K and compare V_Z.
+    Limits: no package or spreading resistance (past the knee the current climbs steeply); the
+    leakage at 1 V is the ideal junction's 3.6 nA (data sheet: <= 10 uA).
+    Sources: Hurkx et al. 1992; Sze and Ng 2007 (ch. 2); 1N4733A data sheet."""
+    # Design notes (the description before 0.3.0):
+    # Si Zener voltage reference, 5.1 V (1N4733A class: 5.1 V at I_ZT = 49 mA,
+    # Z_ZT <= 7 ohm, Z_ZK <= 550 ohm at 1 mA, I_R <= 10 uA at 1 V, temperature
+    # coefficient -0.01 ... +0.04 %/K).
+    # One-sided p+ (1e20) / n (1.6e18) junction on an n+ substrate, die 0.25 mm2:
+    # at 5 V its depletion layer is ~70 nm thin and the peak field ~1.6 MV/cm,
+    # where both breakdown mechanisms work - band-to-band tunnelling (its
+    # voltage falls with temperature) and avalanche (rises).  Both models on:
+    # 5.12 V at 49 mA, +0.022 %/K (300 -> 350 K), Z_ZT 4.7 ohm, Z_ZK 370 ohm -
+    # a 5 V Zener is where the two temperature coefficients nearly cancel,
+    # which is why references are built near 5-6 V.  The BV knee is set to the
+    # I_ZT density (49 mA / 0.25 mm2 = 19.6 A/cm2): the I-V tab's BV is V_Z.
+    # Switch either model off (Solver page) to see the other alone.  The
+    # leakage at 1 V is the ideal junction's (3.6 nA), far below the data
+    # sheet's 10 uA limit; no package or spreading resistance, so past the knee
+    # the current climbs steeply - the sweep stops at -5.5 V.
     Lx,Ly,Lz = 1000., 1000., 1000.; Nx,Ny,Nz = 3, 400, 3
     regs=[
         Reg("Si",0,0,0,Lx,Ly,Lz,      "n",1e19,"n+ substrate (cathode)"),
@@ -1672,11 +2002,27 @@ def T_rw_zener_5v1():
                 desc="Si 5.1 V Zener (1N4733A class) - tunnelling + avalanche, 0.25 mm2")
 
 def T_rw_pin_photodiode():
-    """Si PIN photodiode, visible/NIR (BPW34-like).
-    Thick 30 um near-intrinsic absorber gives a wide depletion at low reverse
-    bias -> low capacitance, fast response. Run at -5 V (fully depleted).
-    Light on: 850 nm, 1 mW/cm2 (10 W/m2) through the top, the anode taken as
-    transparent (a real one is a ring around the window).  Die 7.5 mm2."""
+    """RW: BPW34 class - a silicon PIN photodiode for visible and near-IR light, reverse biased.
+
+    Device: a 30 um near-intrinsic absorber (5e12) between a p+ window (300 nm) on top and an n+
+    cathode; die 7.5 mm2 (Device page). Light: 850 nm, 1 mW/cm2 through the top, the anode taken
+    as transparent (a real one is a ring around the window). A 2 x 32 um slice, 2 um deep.
+    Run: Run solves -5 V under light (fully depleted); Sweep is the anode from -20 to +0.5 V.
+    Look at: I-V, 3D Slicer log10 G light (absorption along the 30 um), Field & Mobility (the field
+    across the absorber).
+    Expect: 0.55 A/W at 850 nm (EQE 80 %), flat from -20 to -0.5 V: 98 % of the generated carriers
+    are collected, and 30 um of silicon absorbs ~80 % of 850 nm light.
+    Try: Solver page: light at 950 nm (weaker absorption, lower responsivity); Sweep page: a
+    light pulse in time (the photodiode's speed).
+    Limits: the dark current is below the resolution floor of this slice; no reflection at the top
+    surface; isothermal.
+    Sources: Sze and Ng 2007; Green 2008; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Si PIN photodiode, visible/NIR (BPW34-like).
+    # Thick 30 um near-intrinsic absorber gives a wide depletion at low reverse
+    # bias -> low capacitance, fast response. Run at -5 V (fully depleted).
+    # Light on: 850 nm, 1 mW/cm2 (10 W/m2) through the top, the anode taken as
+    # transparent (a real one is a ring around the window).  Die 7.5 mm2.
     Lx,Ly,Lz = 2000., 32000., 2000.; Nx,Ny,Nz = 8, 180, 6
     regs=[
         Reg("Si",0,0,0,Lx,Ly,Lz,        "n",5e12, "i (nu) absorber"),
@@ -1691,11 +2037,26 @@ def T_rw_pin_photodiode():
                 desc="Si PIN photodiode (BPW34-like) - 30um depleted absorber, 850 nm light")
 
 def T_rw_ge_photodiode():
-    """Ge PIN photodiode for 1310/1550 nm fibre optics.
-    Ge Eg=0.66 eV -> cutoff ~1.88 um, so it covers both telecom windows.
-    Thin 5 um absorber because Ge absorbs strongly.
-    Light on: 1550 nm, 1 mW/cm2 (10 W/m2) through the top (the anode taken
-    as transparent)."""
+    """RW: a germanium PIN photodiode for the 1310 and 1550 nm fibre windows.
+
+    Device: a 5 um near-intrinsic Ge absorber (1e13) between a p+ (1e19, 200 nm) top contact and an
+    n+ (1e19) bottom contact. Ge's 0.66 eV gap cuts off near 1.88 um, so it covers both telecom
+    windows; the absorber is thin because Ge absorbs strongly. Light: 1550 nm, 1 mW/cm2 through the
+    top, the anode taken as transparent. A 1 x 6.2 um slice, 1 um deep.
+    Run: Run solves -2 V under light; Sweep is the anode from -10 to +0.4 V.
+    Look at: I-V, 3D Slicer log10 G light.
+    Expect: 0.84 A/W at 1550 nm (EQE 67 %), flat from -10 V to just below 0 V; 94 % of the generated
+    carriers are collected.
+    Try: Solver page: light at 1310 nm; Sweep page: a light pulse in time (the speed).
+    Limits: no reflection at the top surface; the dark current (large in Ge) depends on lifetimes
+    not tuned to a real part; isothermal.
+    Sources: Sze and Ng 2007; Nunley et al. 2016."""
+    # Design notes (the description before 0.3.0):
+    # Ge PIN photodiode for 1310/1550 nm fibre optics.
+    # Ge Eg=0.66 eV -> cutoff ~1.88 um, so it covers both telecom windows.
+    # Thin 5 um absorber because Ge absorbs strongly.
+    # Light on: 1550 nm, 1 mW/cm2 (10 W/m2) through the top (the anode taken
+    # as transparent).
     Lx,Ly,Lz = 1000., 6200., 1000.; Nx,Ny,Nz = 8, 130, 6
     regs=[
         Reg("Ge",0,0,0,Lx,Ly,Lz,        "n",1e13, "i-Ge absorber"),
@@ -1710,39 +2071,56 @@ def T_rw_ge_photodiode():
                 desc="Ge PIN photodiode 1310/1550nm telecom - Eg=0.66 eV, 1550 nm light")
 
 def T_metal_contacts():
-    """Metal contacts: ohmic or rectifying - aluminium on silicon.
-    Two aluminium contacts on an n-type layer (2e16 cm^-3, 1.5 um): the left
-    one on a shallow n+ implant (1e20, 120 nm), the right one directly on the
-    n- layer.  Both are plain 'Ohmic' contacts with Metal = Al: the metal puts
-    the measured Al/n-Si Schottky barrier (0.72 eV) at BOTH interfaces, and
-    the physics of the interface decides what each contact does (Solver page:
-    metal contacts = thermionic emission over the image-force-lowered barrier
-    + tunnelling through it):
+    """Metal contacts: ohmic or rectifying - the same aluminium on n+ and on n- silicon.
 
-    - on 1e20 the depletion barrier is only ~3 nm thick: electrons tunnel
-      straight through it (field emission) - specific contact resistivity
-      ~1e-6 Ohm cm2, an ohmic contact;
-    - on 2e16 it is ~0.2 um thick, tunnelling is negligible and only
-      thermionic emission over the barrier remains - a Schottky diode.
-
-    Sweep: the right contact from -2 V to +0.5 V, the left one grounded.
-    Simulated: forward 4 nA at 0.3 V with an ideality of 1.04 (the
-    image-force lowering shrinks with forward bias) until the n- path's
-    resistance bends the curve above 0.4 V; reverse -0.06 pA at -0.3 V
-    rising to -0.13 pA at -2 V - the 'soft' reverse characteristic of real
-    Schottky diodes (image-force lowering and thermionic-field emission grow
-    with the field; the ideal-diode model saturates flat).  Rectification
-    6e4 at 0.3 V.
-
-    Try:
-    - lower the n+ doping to 1e18 (Regions page): the left contact turns
-      into a second barrier (back-to-back diodes) and I(+0.3 V) falls ~2000x;
-    - Metal = ErSi2 (0.28 eV) for both: a leaky, almost ohmic contact even on
-      the n- layer (uA in reverse instead of pA);
-    - Metal = Pt (0.90 eV) on the n- contact: 1000x less reverse current;
-    - untick the metal-contact physics (Solver page): both contacts become
-      ideal ohmic and the device a resistor.
-    Currents are for a 200 nm deep slice (Lz)."""
+    Device: two Al contacts (barrier 0.72 eV) on an n layer (2e16 cm-3, 1.5 um): the left one on a
+    shallow n+ implant (1e20, 120 nm), the right one directly on the n- layer. Both are 'Ohmic'
+    contacts with Metal = Al, so the interface physics decides what each one does.
+    Run: Run solves both at 0 V; Sweep takes the right contact from -2 to +0.5 V.
+    Look at: I-V (log scale), Bands along a cut under each contact.
+    Expect: on 1e20 the barrier is ~3 nm thick and electrons tunnel through it (ohmic, ~1e-6 Ohm cm2);
+    on 2e16 it is ~0.2 um thick, so only thermionic emission is left: a Schottky diode. 4 nA at
+    +0.3 V with an ideality of 1.04, -0.06 pA at -0.3 V rising to -0.13 pA at -2 V (the soft reverse
+    of real Schottky diodes); rectification 6e4 at 0.3 V.
+    Try: n+ implant 1e18 (back-to-back barriers, I(+0.3 V) ~2000x lower); Metal = ErSi2 (0.28 eV) or
+    Pt (0.90 eV); Solver page: metal-contact physics off (both ideal, a resistor).
+    Limits: check warns that 'Al on n-' is rectifying - that is the point here. Currents per 200 nm
+    deep slice.
+    Sources: Sze and Ng 2007 (ch. 3); Crowell and Sze 1966."""
+    # Design notes (the description before 0.3.0):
+    # Metal contacts: ohmic or rectifying - aluminium on silicon.
+    # Two aluminium contacts on an n-type layer (2e16 cm^-3, 1.5 um): the left
+    # one on a shallow n+ implant (1e20, 120 nm), the right one directly on the
+    # n- layer.  Both are plain 'Ohmic' contacts with Metal = Al: the metal puts
+    # the measured Al/n-Si Schottky barrier (0.72 eV) at BOTH interfaces, and
+    # the physics of the interface decides what each contact does (Solver page:
+    # metal contacts = thermionic emission over the image-force-lowered barrier
+    # + tunnelling through it):
+    #
+    # - on 1e20 the depletion barrier is only ~3 nm thick: electrons tunnel
+    #   straight through it (field emission) - specific contact resistivity
+    #   ~1e-6 Ohm cm2, an ohmic contact;
+    # - on 2e16 it is ~0.2 um thick, tunnelling is negligible and only
+    #   thermionic emission over the barrier remains - a Schottky diode.
+    #
+    # Sweep: the right contact from -2 V to +0.5 V, the left one grounded.
+    # Simulated: forward 4 nA at 0.3 V with an ideality of 1.04 (the
+    # image-force lowering shrinks with forward bias) until the n- path's
+    # resistance bends the curve above 0.4 V; reverse -0.06 pA at -0.3 V
+    # rising to -0.13 pA at -2 V - the 'soft' reverse characteristic of real
+    # Schottky diodes (image-force lowering and thermionic-field emission grow
+    # with the field; the ideal-diode model saturates flat).  Rectification
+    # 6e4 at 0.3 V.
+    #
+    # Try:
+    # - lower the n+ doping to 1e18 (Regions page): the left contact turns
+    #   into a second barrier (back-to-back diodes) and I(+0.3 V) falls ~2000x;
+    # - Metal = ErSi2 (0.28 eV) for both: a leaky, almost ohmic contact even on
+    #   the n- layer (uA in reverse instead of pA);
+    # - Metal = Pt (0.90 eV) on the n- contact: 1000x less reverse current;
+    # - untick the metal-contact physics (Solver page): both contacts become
+    #   ideal ohmic and the device a resistor.
+    # Currents are for a 200 nm deep slice (Lz).
     Lx,Ly,Lz=3000.,1500.,200.; Nx,Ny,Nz=60,36,3
     regs=[Reg("Si",0,0,0,Lx,Ly,Lz,      "n",2e16,"n- Si layer"),
           Reg("Si",0,0,0,900,120,Lz,    "n",1e20,"n+ contact implant")]
@@ -1754,38 +2132,55 @@ def T_metal_contacts():
                 desc="Al contacts on n+ (ohmic, tunnelling) and n- Si (Schottky) - same metal")
 
 def T_defect_diode():
-    """Defects: leaky p-n junction - a silicide particle, a void and a dislocation.
-    A small 3-D silicon p+/n diode (2 x 2 x 1 um: p+ 1e19 on top, n- 1e16,
-    n+ substrate; anode on top, cathode underneath) made from float-zone
-    quality silicon (Solver page: background SRH lifetime 1 ms) with three
-    common process defects in the plane z = 500 nm (Defects page):
+    """Defects: a leaky p-n junction - a silicide particle, a void and a dislocation in one small diode.
 
-    - a NiSi precipitate (80 nm) in the depletion region - nickel
-      contamination; its surface states pin the Fermi level at the NiSi/Si
-      barrier (0.65 eV) and recombine like a floating Schottky contact;
-    - a void (150 nm) with an unpassivated inner surface (D_it 1e12);
-    - a decorated dislocation running through the whole device along y
-      (1e6 deep states per cm, Ec - 0.45 eV).
-
-    Sweep: anode -2 V to +0.6 V.  The precipitate dominates everything:
-    reverse leakage about -1.4e-14 A, nearly flat with bias (its surface
-    generates carriers wherever the depletion region surrounds it), and the
-    recombination current at low forward bias: I(0.3 V) 1.4e-11 A against
-    8e-15 A for the clean diode, an ideality of ~1.7 instead of 1.0.
-    Separately (delete the other rows on the Defects page): at +0.3 V the
-    dislocation raises the current 7x, the void 12x, the particle 1900x; at
-    +0.5 V 2x, 5x and 94x.  Without the particle the reverse current of this
-    small diode is below the solver's resolution (~3e-16 A here; the Results
-    table flags it).
-
-    Try:
-    - Slicer: quantity 'trap density' (where the states sit) or 'log10|R|'
-      (recombination at +0.4 V, generation at -2 V);
-    - move the particle into the neutral n-region (y = 1500): its reverse
-      leakage disappears (no depletion region around it), while it still
-      recombines injected holes in forward bias (3.8e-13 A at 0.3 V);
-    - Defects page, Random scatter: copper precipitates (Cu3Si) with a density
-      of 1e12 cm^-3 in the n- layer - a contaminated wafer."""
+    Device: a 3-D Si p+/n diode (2 x 2 x 1 um: p+ 1e19, n- 1e16, n+ substrate), float-zone quality
+    (lifetime 1 ms), with three defects in the plane z = 500 nm (Defects page): an 80 nm NiSi
+    particle in the depletion region (barrier 0.65 eV), a 150 nm void (D_it 1e12) and a decorated
+    dislocation along y (1e6 states/cm at Ec - 0.45 eV).
+    Run: Run solves 0 V; Sweep is the anode from -2 to +0.6 V.
+    Look at: I-V; 3D Slicer trap density and log10|R| (recombination at +0.4 V, generation at -2 V).
+    Expect: the particle dominates: -1.4e-14 A reverse, almost flat, and 1.4e-11 A at +0.3 V
+    against 8e-15 A for the clean diode (ideality ~1.7). Alone at +0.3 V the dislocation raises the
+    current 7x, the void 12x, the particle 1900x.
+    Try: move the particle into the neutral n region (y = 1500 nm): its reverse leakage goes, its
+    forward recombination stays; Defects page: random Cu3Si precipitates.
+    Limits: without the particle the reverse current is below the resolution floor (~3e-16 A);
+    the defects are trap and surface models.
+    Sources: Shockley and Read 1952; Seibt et al. 1998; Sze and Ng 2007 (ch. 2)."""
+    # Design notes (the description before 0.3.0):
+    # Defects: leaky p-n junction - a silicide particle, a void and a dislocation.
+    # A small 3-D silicon p+/n diode (2 x 2 x 1 um: p+ 1e19 on top, n- 1e16,
+    # n+ substrate; anode on top, cathode underneath) made from float-zone
+    # quality silicon (Solver page: background SRH lifetime 1 ms) with three
+    # common process defects in the plane z = 500 nm (Defects page):
+    #
+    # - a NiSi precipitate (80 nm) in the depletion region - nickel
+    #   contamination; its surface states pin the Fermi level at the NiSi/Si
+    #   barrier (0.65 eV) and recombine like a floating Schottky contact;
+    # - a void (150 nm) with an unpassivated inner surface (D_it 1e12);
+    # - a decorated dislocation running through the whole device along y
+    #   (1e6 deep states per cm, Ec - 0.45 eV).
+    #
+    # Sweep: anode -2 V to +0.6 V.  The precipitate dominates everything:
+    # reverse leakage about -1.4e-14 A, nearly flat with bias (its surface
+    # generates carriers wherever the depletion region surrounds it), and the
+    # recombination current at low forward bias: I(0.3 V) 1.4e-11 A against
+    # 8e-15 A for the clean diode, an ideality of ~1.7 instead of 1.0.
+    # Separately (delete the other rows on the Defects page): at +0.3 V the
+    # dislocation raises the current 7x, the void 12x, the particle 1900x; at
+    # +0.5 V 2x, 5x and 94x.  Without the particle the reverse current of this
+    # small diode is below the solver's resolution (~3e-16 A here; the Results
+    # table flags it).
+    #
+    # Try:
+    # - Slicer: quantity 'trap density' (where the states sit) or 'log10|R|'
+    #   (recombination at +0.4 V, generation at -2 V);
+    # - move the particle into the neutral n-region (y = 1500): its reverse
+    #   leakage disappears (no depletion region around it), while it still
+    #   recombines injected holes in forward bias (3.8e-13 A at 0.3 V);
+    # - Defects page, Random scatter: copper precipitates (Cu3Si) with a density
+    #   of 1e12 cm^-3 in the n- layer - a contaminated wafer.
     Lx,Ly,Lz=2000.,2000.,1000.; Nx,Ny,Nz=34,46,16
     regs=[Reg("Si",0,0,0,Lx,Ly,Lz,"n",1e16,"n- Si (1e16)"),
           Reg("Si",0,0,0,Lx,300,Lz,"p",1e19,"p+ anode (1e19)"),
@@ -1800,26 +2195,42 @@ def T_defect_diode():
                 desc="Si p+/n diode (FZ quality) with a NiSi precipitate, a void and a dislocation - leakage and recombination")
 
 def T_defect_tid():
-    """Defects: NMOS after irradiation - total ionizing dose (oxide charge + D_it).
-    The NMOS template after a dose of ionizing radiation (Defects page,
-    'Ionizing dose'): holes trapped in the gate oxide near the interface
-    (+5e11 q/cm2) and radiation-generated interface traps (D_it 5e11
-    cm^-2 eV^-1, acceptor-like above midgap, donor-like below).
+    """Defects: the NMOS after a total ionizing dose - trapped oxide charge plus interface traps.
 
-    Sweep: gate 0 to 1.5 V at V_D = 50 mV (transfer curve; Drain current).
-    Pristine (delete the defect): V_th 0.574 V at constant current
-    (1e-7 A x W/L; the I-V tab also gives the max-g_m extrapolation, 0.618 V),
-    swing 83.9 mV/dec, I_off 1.9e-14 A.  Irradiated: V_th 0.501 V (0.547 V),
-    swing 92.9 mV/dec, I_off 3.4e-13 A (18x).  The swing grows by
-    kT/q ln10 C_it/C_ox = 9.7 mV/dec, and the threshold shift is a
-    difference: the oxide charge alone moves it by -qQ/C_ox = -162 mV, but at
-    threshold the acceptor-like traps between midgap and the Fermi level are
-    filled (negative) and give back about +90 mV - the classic 'rebound' of
-    irradiated NMOS (in a PMOS both act in the same direction).
-
-    Try: twice the dose (D_it 1e12, charge 1e12): V_th 0.430 V, 99.5 mV/dec,
-    I_off 220x; only the interface traps (charge 0): V_th 0.664 V (+90 mV),
-    the same 92.9 mV/dec; only the oxide charge (D_it 0): -163 mV."""
+    Device: the NMOS template with the Defects page's 'Ionizing dose' row: +5e11 q/cm2 trapped near
+    the interface and D_it 5e11 cm-2 eV-1 (acceptor-like above midgap, donor-like below).
+    Run: Run solves V_G = 1.5 V, V_D = 50 mV; Sweep is the transfer curve, V_G 0 to 1.5 V.
+    Look at: I-V (log scale; Drain current), Bands across the channel.
+    Expect: V_th 0.501 V (constant current; 0.547 V max g_m), SS 92.9 mV/dec, I_off 3.4e-13 A.
+    Pristine (delete the row): 0.574 V, 83.9 mV/dec, 1.9e-14 A. The swing grows by
+    ln10 kT/q C_it/C_ox = 9.7 mV/dec; the oxide charge alone shifts V_th by -162 mV, but filled
+    acceptor-like traps give back ~+90 mV (the 'rebound' of irradiated NMOS).
+    Try: twice the dose (V_th 0.430 V, 99.5 mV/dec); charge 0 (V_th +90 mV, same swing); D_it 0
+    (-163 mV).
+    Limits: a fixed charge and a static D_it (no annealing, no time dependence); currents per 200 nm
+    deep cell.
+    Sources: Oldham and McLean 2003; Nicollian and Brews 1982."""
+    # Design notes (the description before 0.3.0):
+    # Defects: NMOS after irradiation - total ionizing dose (oxide charge + D_it).
+    # The NMOS template after a dose of ionizing radiation (Defects page,
+    # 'Ionizing dose'): holes trapped in the gate oxide near the interface
+    # (+5e11 q/cm2) and radiation-generated interface traps (D_it 5e11
+    # cm^-2 eV^-1, acceptor-like above midgap, donor-like below).
+    #
+    # Sweep: gate 0 to 1.5 V at V_D = 50 mV (transfer curve; Drain current).
+    # Pristine (delete the defect): V_th 0.574 V at constant current
+    # (1e-7 A x W/L; the I-V tab also gives the max-g_m extrapolation, 0.618 V),
+    # swing 83.9 mV/dec, I_off 1.9e-14 A.  Irradiated: V_th 0.501 V (0.547 V),
+    # swing 92.9 mV/dec, I_off 3.4e-13 A (18x).  The swing grows by
+    # kT/q ln10 C_it/C_ox = 9.7 mV/dec, and the threshold shift is a
+    # difference: the oxide charge alone moves it by -qQ/C_ox = -162 mV, but at
+    # threshold the acceptor-like traps between midgap and the Fermi level are
+    # filled (negative) and give back about +90 mV - the classic 'rebound' of
+    # irradiated NMOS (in a PMOS both act in the same direction).
+    #
+    # Try: twice the dose (D_it 1e12, charge 1e12): V_th 0.430 V, 99.5 mV/dec,
+    # I_off 220x; only the interface traps (charge 0): V_th 0.664 V (+90 mV),
+    # the same 92.9 mV/dec; only the oxide charge (D_it 0): -163 mV.
     t=T_nmos()
     t["cons"][1].V=0.05                  # Drain: linear region
     t["defects"]=[SD.Defect("Ionizing dose (MOS: oxide charge + D_it)",label="ionizing dose")]
@@ -1828,28 +2239,43 @@ def T_defect_tid():
     return t
 
 def T_lateral_pnp():
-    """Lateral PNP of a junction-isolated bipolar IC (the classic
-    uA741 / LM-series level-shifter device), 2-D cross-section.
+    """Lateral PNP - the PNP of a junction-isolated bipolar IC process (uA741 class), 2-D section.
 
-    The base is the n-epitaxial layer (5e15, 8 um) of the NPN process; the
-    emitter and a collector RING are two p+ base-diffusions (1e19, 2 um deep)
-    side by side at the surface, 2 um apart - that gap is the LATERAL base
-    width.  The section cuts the ring on both sides of the emitter (contacts
-    'Collector L/R' on the net 'Collector').  An n+ buried layer (NBL, 1e19)
-    under the device reflects holes injected downwards from the emitter
-    bottom (retarding field) back towards the collector and suppresses the
-    parasitic VERTICAL PNP emitter -> epi -> p-substrate; p+ isolation walls
-    tie to the substrate, which sits at the lowest potential (-5 V).
-    n+ base contact (emitter diffusion) outside the ring.
-
-    Bias: base 0 V, collector -2 V, substrate -5 V; the sweep is the emitter
-    (V_EB 0.3 -> 0.8 V): a Gummel plot of all terminals.  Simulated, as for
-    the textbook device: beta 40-50 at low current, falling to ~30 by
-    40 uA (the lightly doped base goes into high injection early), and a
-    substrate current of ~2 % of I_C.  Delete the NBL region to watch the
-    vertical PNP: the substrate current rises to ~14 % of I_C (beta goes
-    UP to 60-75, because holes that recombined in the NBL now escape to the
-    substrate instead).  Currents are per 1 um of ring perimeter (Lz)."""
+    Device: the base is the NPN's n epi (5e15, 8 um); the emitter and a collector ring are two p+
+    base diffusions (1e19, 2 um deep) 2 um apart, the lateral base width; an n+ buried layer under
+    the device and p+ isolation to the p substrate (-5 V). Currents per 1 um of ring perimeter.
+    Run: Run solves V_EB = 0.7 V, V_CB = -2 V; Sweep is V_EB from 0.3 to 0.8 V (Gummel plot).
+    Look at: I-V (Gummel plot, all terminals), Current (holes crossing the lateral base).
+    Expect: beta 40-50 at low current, ~30 by 40 uA (the light base enters high injection early);
+    the substrate (vertical PNP) takes ~2 % of I_C.
+    Try: delete the n+ buried layer: the substrate current rises to ~14 % of I_C and beta goes up to
+    60-75 (holes that recombined in the buried layer now reach the substrate).
+    Limits: check warns that two junctions have one mesh line across their zero-bias depletion layers
+    along x: confirm numbers on a finer mesh. No avalanche, no self-heating.
+    Sources: Sze and Ng 2007; Gray et al. 2009."""
+    # Design notes (the description before 0.3.0):
+    # Lateral PNP of a junction-isolated bipolar IC (the classic
+    # uA741 / LM-series level-shifter device), 2-D cross-section.
+    #
+    # The base is the n-epitaxial layer (5e15, 8 um) of the NPN process; the
+    # emitter and a collector RING are two p+ base-diffusions (1e19, 2 um deep)
+    # side by side at the surface, 2 um apart - that gap is the LATERAL base
+    # width.  The section cuts the ring on both sides of the emitter (contacts
+    # 'Collector L/R' on the net 'Collector').  An n+ buried layer (NBL, 1e19)
+    # under the device reflects holes injected downwards from the emitter
+    # bottom (retarding field) back towards the collector and suppresses the
+    # parasitic VERTICAL PNP emitter -> epi -> p-substrate; p+ isolation walls
+    # tie to the substrate, which sits at the lowest potential (-5 V).
+    # n+ base contact (emitter diffusion) outside the ring.
+    #
+    # Bias: base 0 V, collector -2 V, substrate -5 V; the sweep is the emitter
+    # (V_EB 0.3 -> 0.8 V): a Gummel plot of all terminals.  Simulated, as for
+    # the textbook device: beta 40-50 at low current, falling to ~30 by
+    # 40 uA (the lightly doped base goes into high injection early), and a
+    # substrate current of ~2 % of I_C.  Delete the NBL region to watch the
+    # vertical PNP: the substrate current rises to ~14 % of I_C (beta goes
+    # UP to 60-75, because holes that recombined in the NBL now escape to the
+    # substrate instead).  Currents are per 1 um of ring perimeter (Lz).
     Lx,Ly,Lz = 24000., 12000., 1000.; Nx,Ny,Nz = 64, 52, 3
     epi, nbl0, nbl1 = 8000., 6500., 9000.
     regs=[
@@ -1877,27 +2303,43 @@ def T_lateral_pnp():
                 desc="Lateral PNP (junction-isolated bipolar IC) - p+ emitter + collector ring in n-epi, NBL; Gummel plot")
 
 def T_soi_lateral_npn():
-    """SOI lateral NPN - the symmetric lateral bipolar transistor on thin SOI
-    (T. H. Ning et al., IBM: CMOS-compatible bipolar in a 60-100 nm film).
+    """SOI lateral NPN - a symmetric lateral bipolar transistor in a 60 nm silicon film on oxide.
 
-    Emitter, base and collector lie side by side in a 60 nm Si film on
-    150 nm buried oxide: n+ emitter (1e20) | p base (2e18, W_B = 100 nm) |
-    n+ collector (1e20) - symmetric, no buried layer, no vertical parasitic.
-    The base is contacted from the top through a p+ polysilicon extrinsic
-    base (30 nm thick, 40 nm wide, 1e20, oxide spacers on both sides): its
-    p+/p high-low junction keeps the electrons crossing the base away from
-    the base metal - an ohmic contact straight on a 100 nm base would
-    swallow them (beta < 1).  Emitter and collector contacts on the film
-    ends; the p handle wafer under the BOX is grounded.  V_CE = 1 V; the
-    sweep is V_BE 0.5 -> 1.0 V (Gummel plot).
-
-    Simulated: an ideal collector current (60 mV/dec) over six decades and
-    beta = 16-17 up to ~1 uA, falling at high injection.  About 60 % of
-    the base current is electrons that still reach the extrinsic base, the
-    rest is hole back-injection into the emitter (band-gap narrowing on):
-    the width of the p+ link trades base resistance against gain
-    (60 nm -> beta 11, 20 nm -> beta 23 - edit the region to try).
-    Currents are per 100 nm of device width (Lz)."""
+    Device: n+ emitter (1e20) | p base (2e18, W_B = 100 nm) | n+ collector (1e20) side by side in a
+    60 nm film on 150 nm buried oxide, a grounded p handle below. The base is contacted from the top
+    through a 40 nm wide p+ polysilicon link: its p+/p junction keeps base electrons away from the
+    metal. Currents per 100 nm of width.
+    Run: Run solves V_BE = 0.8 V, V_CE = 1 V; Sweep is V_BE from 0.5 to 1.0 V (Gummel plot).
+    Look at: I-V (Gummel plot), 3D Slicer log10(n) in the base, Current.
+    Expect: an ideal collector current (60 mV/dec) over six decades; beta 16-17 up to ~1 uA, then
+    falling at high injection. ~60 % of the base current is electrons reaching the p+ link, the rest
+    hole back-injection into the emitter.
+    Try: the p+ link 60 nm wide (beta 11) or 20 nm (beta 23): base resistance against gain.
+    Limits: drift-diffusion (no quasi-ballistic transport across 100 nm); no self-heating in the thin
+    film.
+    Sources: Ning 2016; Taur and Ning 2009."""
+    # Design notes (the description before 0.3.0):
+    # SOI lateral NPN - the symmetric lateral bipolar transistor on thin SOI
+    # (T. H. Ning et al., IBM: CMOS-compatible bipolar in a 60-100 nm film).
+    #
+    # Emitter, base and collector lie side by side in a 60 nm Si film on
+    # 150 nm buried oxide: n+ emitter (1e20) | p base (2e18, W_B = 100 nm) |
+    # n+ collector (1e20) - symmetric, no buried layer, no vertical parasitic.
+    # The base is contacted from the top through a p+ polysilicon extrinsic
+    # base (30 nm thick, 40 nm wide, 1e20, oxide spacers on both sides): its
+    # p+/p high-low junction keeps the electrons crossing the base away from
+    # the base metal - an ohmic contact straight on a 100 nm base would
+    # swallow them (beta < 1).  Emitter and collector contacts on the film
+    # ends; the p handle wafer under the BOX is grounded.  V_CE = 1 V; the
+    # sweep is V_BE 0.5 -> 1.0 V (Gummel plot).
+    #
+    # Simulated: an ideal collector current (60 mV/dec) over six decades and
+    # beta = 16-17 up to ~1 uA, falling at high injection.  About 60 % of
+    # the base current is electrons that still reach the extrinsic base, the
+    # rest is hole back-injection into the emitter (band-gap narrowing on):
+    # the width of the p+ link trades base resistance against gain
+    # (60 nm -> beta 11, 20 nm -> beta 23 - edit the region to try).
+    # Currents are per 100 nm of device width (Lz).
     Lx,Ly,Lz = 600., 340., 100.; Nx,Ny,Nz = 64, 44, 3
     tpoly, tsi, tbox = 30., 60., 150.
     ys, yb = tpoly, tpoly+tsi                 # film top / bottom
@@ -1922,9 +2364,25 @@ def T_soi_lateral_npn():
                 desc="SOI lateral NPN (IBM-type symmetric lateral bipolar) - 60nm film, 100nm base, p+ poly extrinsic base; Gummel plot")
 
 def T_rw_bjt_bc547():
-    """Si NPN small-signal BJT, 45 V / beta 200-450 (BC547-like).
-    Vertical npn with a laterally-offset p+ base contact, as in a real planar
-    process. Base width 0.6 um sets the gain; collector 1e16/4 um sets BV_CEO."""
+    """RW: BC547 class - a 45 V small-signal silicon NPN (vertical, planar process).
+
+    Device: n+ emitter (1e20, 300 nm), p base (2e17; 0.6 um under the emitter), n collector (1e16,
+    4 um, which sets BV_CEO) on an n+ sub-collector; the base contact on a p+ region 2 um beside the
+    emitter. An 8 x 6.4 um section, 1 um deep.
+    Run: Run solves V_BE = 0.7 V, V_CE = 3 V; Sweep is V_BE from 0 to 0.85 V (Gummel plot).
+    Look at: I-V (Gummel plot and BJT panel), Current.
+    Expect: I_C 0.71 uA per um at the bias point; beta peaks at 51 (12 uA) and f_T at 1.2 GHz
+    (93 uA); the collector current's ideality is 1.00.
+    Try: Regions page: base 1e17 (more gain); Solver page: avalanche on, then Sweep = Collector,
+    0 to 60 V.
+    Limits: the BC547's hFE of 110-800 needs a thinner, lighter base than the 0.6 um at 2e17 here;
+    no avalanche by default, no self-heating; f_T is the quasi-static estimate; currents per 1 um
+    deep cell.
+    Sources: Sze and Ng 2007; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Si NPN small-signal BJT, 45 V / beta 200-450 (BC547-like).
+    # Vertical npn with a laterally-offset p+ base contact, as in a real planar
+    # process. Base width 0.6 um sets the gain; collector 1e16/4 um sets BV_CEO.
     Lx,Ly,Lz = 8000., 6400., 1000.; Nx,Ny,Nz = 44, 120, 4
     regs=[
         Reg("Si",0,0,0,Lx,Ly,Lz,          "n",1e16, "n collector"),
@@ -1992,108 +2450,155 @@ def _comb_bjt(pol):
                 desc=f"Si {pol.upper()} power BJT 250V/16A (MJ2119{3 if pol=='pnp' else 4}-like) - comb (interdigitated) emitter, 3-D section; Gummel plot (heavy: ~30 s per point)")
 
 def T_rw_bjt_mj21193():
-    """Si PNP power BJT, 250 V / 16 A / 250 W (MJ21193-like), comb structure.
+    """RW: MJ21193 class - a 250 V, 16 A PNP power transistor with a comb emitter, full 3-D.
 
-    An audio-amplifier output transistor: a vertical PNP whose emitter is a
-    comb.  The section (0.28 x 0.20 mm, full 3-D) holds one whole p+ emitter
-    finger (80 um wide) and two halves, joined by an emitter bus at the far
-    end, interleaved with two n+ base-contact fingers (30 um, 15 um gaps)
-    that hang from a base bus at the near end.  Every part of the emitter is
-    within 55 um of a base contact: the base current flows sideways under the
-    emitter, and its voltage drop would otherwise turn off the middle of a
-    wide emitter (current crowding at the edges).  onsemi builds the real
-    part with a 'Perforated Emitter' instead - one large emitter with an array
-    of holes for the base contact - which serves the same purpose.
-
-    Vertical structure: p+ emitter (1e19, 5 um), n base (2e16 to 8 um, 1e16 to
-    12 um: ~7 um of base under the emitter, for an f_T of a few MHz), p-
-    collector drift 5e14 x 30 um (a punch-through design: the depletion
-    reaches the substrate near 370 V, and at V_CB = 400 V the peak field is
-    2.4e5 V/cm, just under the avalanche field of such silicon - an ideal
-    BV_CBO a little above the 400 V rating), p+ substrate = collector
-    contact at the bottom.  Open the Structure tab: the section
-    plane starts as a top view (XZ, 1 um deep) that shows the two combs.
-
-    Bias: V_CE = -5 V, V_BE = -0.75 V; the sweep is the base, -0.45 to
-    -0.85 V (Gummel plot).  Simulated: hFE 44 and flat from nanoamps to
-    about a milliamp per section, 42 at 3.8 mA, 35 at 17 mA and 17 at 39 mA,
-    where the lightly doped collector goes into quasi-saturation (its ohmic
-    drop forward-biases the collector junction: see the hole density in the
-    drift region in the 3D Slicer).  Currents are per section: a 5 x 5 mm
-    die - the area the datasheet's C_ob <= 500 pF at V_CB = 10 V allows - is
-    ~450 sections, so 17 mA here is ~8 A and 39 mA ~17 A; the datasheet asks
-    hFE 25-75 at 8 A (V_CE = 5 V) and >= 8 at 16 A.  Not modelled:
-    second breakdown and self-heating (the SOA), AC; impact ionisation
-    (V_CEO(sus)) is off - the Solver page switches it on - and f_T is the
-    I-V tab's quasi-static estimate.  Heavy: ~20-30 s per bias point on two
-    cores (a mesh 3x finer moves the currents by ~6 %, hFE by ~2 %)."""
+    Device: a 0.28 x 0.2 mm section with one p+ emitter finger (80 um) and two halves on an emitter
+    bus, interleaved with two n+ base fingers; n base (~7 um under the emitter), p- drift 5e14 x
+    30 um, p+ substrate (collector). The section plane starts as a top view of the two combs.
+    Run: Run solves V_BE = -0.75 V, V_CE = -5 V; Sweep is V_BE from -0.45 to -0.85 V.
+    Look at: Structure (top view), I-V (Gummel plot, hFE), 3D Slicer log10(p) in the drift region.
+    Expect: hFE 44, flat up to ~1 mA per section; 35 at 17 mA (~8 A for a 5 x 5 mm die, ~450
+    sections) and 17 at 39 mA (~17 A), where the light collector enters quasi-saturation. Data sheet:
+    hFE 25-75 at 8 A.
+    Try: Sweep = Collector, 0 to -10 V (the output curve, quasi-saturation at low V_CE).
+    Limits: check warns that the emitter junction has one mesh line across its depletion layer (a 3x
+    finer mesh moved currents ~6 %, hFE ~2 %). No second breakdown, no self-heating; ~25 s per point.
+    Sources: Hauser 1964; Webster 1954; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Si PNP power BJT, 250 V / 16 A / 250 W (MJ21193-like), comb structure.
+    #
+    # An audio-amplifier output transistor: a vertical PNP whose emitter is a
+    # comb.  The section (0.28 x 0.20 mm, full 3-D) holds one whole p+ emitter
+    # finger (80 um wide) and two halves, joined by an emitter bus at the far
+    # end, interleaved with two n+ base-contact fingers (30 um, 15 um gaps)
+    # that hang from a base bus at the near end.  Every part of the emitter is
+    # within 55 um of a base contact: the base current flows sideways under the
+    # emitter, and its voltage drop would otherwise turn off the middle of a
+    # wide emitter (current crowding at the edges).  onsemi builds the real
+    # part with a 'Perforated Emitter' instead - one large emitter with an array
+    # of holes for the base contact - which serves the same purpose.
+    #
+    # Vertical structure: p+ emitter (1e19, 5 um), n base (2e16 to 8 um, 1e16 to
+    # 12 um: ~7 um of base under the emitter, for an f_T of a few MHz), p-
+    # collector drift 5e14 x 30 um (a punch-through design: the depletion
+    # reaches the substrate near 370 V, and at V_CB = 400 V the peak field is
+    # 2.4e5 V/cm, just under the avalanche field of such silicon - an ideal
+    # BV_CBO a little above the 400 V rating), p+ substrate = collector
+    # contact at the bottom.  Open the Structure tab: the section
+    # plane starts as a top view (XZ, 1 um deep) that shows the two combs.
+    #
+    # Bias: V_CE = -5 V, V_BE = -0.75 V; the sweep is the base, -0.45 to
+    # -0.85 V (Gummel plot).  Simulated: hFE 44 and flat from nanoamps to
+    # about a milliamp per section, 42 at 3.8 mA, 35 at 17 mA and 17 at 39 mA,
+    # where the lightly doped collector goes into quasi-saturation (its ohmic
+    # drop forward-biases the collector junction: see the hole density in the
+    # drift region in the 3D Slicer).  Currents are per section: a 5 x 5 mm
+    # die - the area the datasheet's C_ob <= 500 pF at V_CB = 10 V allows - is
+    # ~450 sections, so 17 mA here is ~8 A and 39 mA ~17 A; the datasheet asks
+    # hFE 25-75 at 8 A (V_CE = 5 V) and >= 8 at 16 A.  Not modelled:
+    # second breakdown and self-heating (the SOA), AC; impact ionisation
+    # (V_CEO(sus)) is off - the Solver page switches it on - and f_T is the
+    # I-V tab's quasi-static estimate.  Heavy: ~20-30 s per bias point on two
+    # cores (a mesh 3x finer moves the currents by ~6 %, hFE by ~2 %).
     return _comb_bjt("pnp")
 
 def T_rw_bjt_mj21194():
-    """Si NPN power BJT, 250 V / 16 A / 250 W (MJ21194-like), comb structure.
+    """RW: MJ21194 class - the NPN complement of the MJ21193 template, the same comb in 3-D.
 
-    The complement of the MJ21193 template - the same comb section, layers
-    and contacts with every doping type swapped: n+ emitter comb, p base,
-    n- collector drift (5e14 x 30 um), n+ substrate.  The active base is
-    doped higher (6e16 instead of 2e16): electrons cross a p base about
-    2.5x faster than holes cross an n base, so the same base would give the
-    NPN twice the gain - complementary pairs are matched by design like this.
-
-    Bias: V_CE = 5 V, V_BE = 0.75 V; the sweep is the base, 0.45 to 0.80 V
-    (Gummel plot).  Simulated: hFE 56 and flat up to ~20 mA per section
-    (~10 A for the 5 x 5 mm die, ~450 sections), still 46 at 74 mA (~33 A):
-    the n- drift conducts electrons ~3x better than the PNP's p- drift
-    conducts holes, so quasi-saturation sets in at higher currents than in
-    the PNP.
-    Datasheet: hFE 25-75 at 8 A, V_CE = 5 V.  Not modelled: second
-    breakdown, self-heating, AC (impact ionisation is off: Solver page).
-    Heavy: ~30 s per bias point."""
+    Device: the MJ21193's comb section with every doping type swapped: n+ emitter comb, p base, n-
+    drift 5e14 x 30 um, n+ substrate. The active base is 6e16 instead of 2e16: electrons cross a
+    p base about 2.5x faster than holes an n base, so the pair is matched by design.
+    Run: Run solves V_BE = 0.75 V, V_CE = 5 V; Sweep is V_BE from 0.45 to 0.80 V (Gummel plot).
+    Look at: I-V (Gummel plot, hFE), Current (top view and a cut through a finger).
+    Expect: hFE 56, flat up to ~20 mA per section (~10 A for the 5 x 5 mm die), still 46 at 74 mA
+    (~33 A): the n- drift carries electrons ~3x better than the PNP's p- drift carries holes, so
+    quasi-saturation comes later. Data sheet: hFE 25-75 at 8 A.
+    Try: Sweep = Collector, 0 to 10 V (the output curve).
+    Limits: check warns that the emitter junction's depletion layer has no mesh line across it
+    (138 nm); no second breakdown, no self-heating; ~30 s per point.
+    Sources: Hauser 1964; Webster 1954; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Si NPN power BJT, 250 V / 16 A / 250 W (MJ21194-like), comb structure.
+    #
+    # The complement of the MJ21193 template - the same comb section, layers
+    # and contacts with every doping type swapped: n+ emitter comb, p base,
+    # n- collector drift (5e14 x 30 um), n+ substrate.  The active base is
+    # doped higher (6e16 instead of 2e16): electrons cross a p base about
+    # 2.5x faster than holes cross an n base, so the same base would give the
+    # NPN twice the gain - complementary pairs are matched by design like this.
+    #
+    # Bias: V_CE = 5 V, V_BE = 0.75 V; the sweep is the base, 0.45 to 0.80 V
+    # (Gummel plot).  Simulated: hFE 56 and flat up to ~20 mA per section
+    # (~10 A for the 5 x 5 mm die, ~450 sections), still 46 at 74 mA (~33 A):
+    # the n- drift conducts electrons ~3x better than the PNP's p- drift
+    # conducts holes, so quasi-saturation sets in at higher currents than in
+    # the PNP.
+    # Datasheet: hFE 25-75 at 8 A, V_CE = 5 V.  Not modelled: second
+    # breakdown, self-heating, AC (impact ionisation is off: Solver page).
+    # Heavy: ~30 s per bias point.
     return _comb_bjt("npn")
 
 def T_rw_ldo_lateral_pnp():
-    """Lateral PNP pass transistor of a 1 A bipolar LDO regulator (LM2940-class), one emitter cell.
+    """RW: LM2940 class - one emitter cell of the lateral PNP pass transistor of a 1 A bipolar LDO.
 
-    Bipolar low-dropout regulators of the LM2940 class pass the load current
-    through a PNP transistor, and in a junction-isolated bipolar process
-    that is a large LATERAL PNP: many small round p emitters (0.5 mil =
-    12.7 um across), each ringed by a p collector a few um away, in the
-    n-epi, with an n+ buried layer under the array.  National
-    Semiconductor's patents for such regulators describe 350 emitters, ~3 mA
-    each, for 1 A with 0.5 V dropout - the LM2940's ratings.  The template
-    is one emitter cell, simulated as its quarter (mirror planes x = 0 and
-    z = 0 through the emitter centre), on the triangular-prism mesh - the
-    outlines are true circles.  The section plane starts as a top view (XZ,
-    1 um deep).
-
-    Layers: p substrate (1e15); n-epi 3e15 x 10 um = the base; n+ buried layer
-    (1e19, 8-11 um) - it lowers the base resistance and turns back the holes
-    the emitter injects downwards, so few reach the substrate; p emitter
-    (radius 6.35 um) and p collector ring (radius 11.35-21 um), 6e18 x 3 um
-    (the NPN base diffusion), i.e. a 5 um lateral base; the base is
-    contacted at the cell corner through an n+ sinker that reaches the
-    buried layer (the NPN's collector reach-through) - with a shallow n+
-    contact instead, the lightly doped epi between contact and buried layer
-    debiases the emitter by tens of mV.
-
-    Bias - an LDO at full load: base 0 V, emitter +0.85 V (V_in), collector
-    2 V below the emitter (V_out), substrate (ground) at -5 V.  Run gives
-    0.69 mA per quarter cell = 2.8 mA per emitter at beta 25: 1 A from 350
-    emitters takes ~40 mA of base drive, the range of the LM2940's ground
-    current at 1 A (30 mA typical, 45 mA maximum).  Beta falls steeply with
-    current - 200 at 0.15 mA, 56 at 1.25 mA, 17 at 4.1 mA per emitter: high
-    injection in the 3e15 base - which is why these regulators draw tens of
-    mA at full load.  The sweep is the dropout: the collector from 2 V to
-    0.05 V below the emitter at fixed base drive.  The current holds to
-    within 6 % down to V_EC = 0.2 V, then the transistor saturates: the
-    collector junction forward-biases, I_C falls by 23 % at 0.1 V and 60 %
-    at 0.05 V, while the base current rises x4 and the substrate current
-    x10 - the extra ground current every PNP LDO draws in dropout.  The
-    datasheet's 0.5 V dropout at 1 A adds the metal, bond-wire and pin
-    resistances to the ~0.15 V of the transistor itself.  Currents are per
-    quarter cell (x4 per emitter, x1400 for 350 emitters).  The in-plane
-    mesh is what matters here (currents within ~1 % and beta within ~4 % of
-    a mesh with 2.6x the nodes); Run takes ~40 s on two cores, the sweep
-    ~2 min."""
+    Device: a quarter of one cell (mirror planes through the emitter centre) on the prism mesh: a
+    round p emitter (12.7 um) ringed by a p collector 5 um away, both 6e18 x 3 um in a 3e15 n epi
+    (the base) over an n+ buried layer, base contacted through an n+ sinker; p substrate at -5 V.
+    Run: Run solves the LDO at full load: V_EB = 0.85 V, V_EC = 2 V; Sweep is the dropout, the
+    collector from 2 V to 0.05 V below the emitter at a fixed base.
+    Look at: Structure (top view: true circles), I-V, Current.
+    Expect: 0.69 mA per quarter cell (2.8 mA per emitter) at beta 25: 1 A from 350 emitters takes
+    ~40 mA of base drive (data sheet: 30 mA ground current at 1 A). The current holds within 6 %
+    down to V_EC = 0.2 V, then falls 23 % at 0.1 V while the base current rises 4x.
+    Try: replace the n+ sinker by a shallow n+ base contact: the epi under it debiases the emitter
+    by tens of mV.
+    Limits: check warns of one mesh line across three depletion layers (a 2.6x finer mesh moved
+    currents ~1 %, beta ~4 %); no self-heating; Run takes ~40 s.
+    Sources: Murkland and Congdon 1983; Skovmand 1986; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Lateral PNP pass transistor of a 1 A bipolar LDO regulator (LM2940-class), one emitter cell.
+    #
+    # Bipolar low-dropout regulators of the LM2940 class pass the load current
+    # through a PNP transistor, and in a junction-isolated bipolar process
+    # that is a large LATERAL PNP: many small round p emitters (0.5 mil =
+    # 12.7 um across), each ringed by a p collector a few um away, in the
+    # n-epi, with an n+ buried layer under the array.  National
+    # Semiconductor's patents for such regulators describe 350 emitters, ~3 mA
+    # each, for 1 A with 0.5 V dropout - the LM2940's ratings.  The template
+    # is one emitter cell, simulated as its quarter (mirror planes x = 0 and
+    # z = 0 through the emitter centre), on the triangular-prism mesh - the
+    # outlines are true circles.  The section plane starts as a top view (XZ,
+    # 1 um deep).
+    #
+    # Layers: p substrate (1e15); n-epi 3e15 x 10 um = the base; n+ buried layer
+    # (1e19, 8-11 um) - it lowers the base resistance and turns back the holes
+    # the emitter injects downwards, so few reach the substrate; p emitter
+    # (radius 6.35 um) and p collector ring (radius 11.35-21 um), 6e18 x 3 um
+    # (the NPN base diffusion), i.e. a 5 um lateral base; the base is
+    # contacted at the cell corner through an n+ sinker that reaches the
+    # buried layer (the NPN's collector reach-through) - with a shallow n+
+    # contact instead, the lightly doped epi between contact and buried layer
+    # debiases the emitter by tens of mV.
+    #
+    # Bias - an LDO at full load: base 0 V, emitter +0.85 V (V_in), collector
+    # 2 V below the emitter (V_out), substrate (ground) at -5 V.  Run gives
+    # 0.69 mA per quarter cell = 2.8 mA per emitter at beta 25: 1 A from 350
+    # emitters takes ~40 mA of base drive, the range of the LM2940's ground
+    # current at 1 A (30 mA typical, 45 mA maximum).  Beta falls steeply with
+    # current - 200 at 0.15 mA, 56 at 1.25 mA, 17 at 4.1 mA per emitter: high
+    # injection in the 3e15 base - which is why these regulators draw tens of
+    # mA at full load.  The sweep is the dropout: the collector from 2 V to
+    # 0.05 V below the emitter at fixed base drive.  The current holds to
+    # within 6 % down to V_EC = 0.2 V, then the transistor saturates: the
+    # collector junction forward-biases, I_C falls by 23 % at 0.1 V and 60 %
+    # at 0.05 V, while the base current rises x4 and the substrate current
+    # x10 - the extra ground current every PNP LDO draws in dropout.  The
+    # datasheet's 0.5 V dropout at 1 A adds the metal, bond-wire and pin
+    # resistances to the ~0.15 V of the transistor itself.  Currents are per
+    # quarter cell (x4 per emitter, x1400 for 350 emitters).  The in-plane
+    # mesh is what matters here (currents within ~1 % and beta within ~4 % of
+    # a mesh with 2.6x the nodes); Run takes ~40 s on two cores, the sweep
+    # ~2 min.
     Lx,Ly,Lz = 30000., 20000., 30000.; Nx,Ny,Nz = 80, 24, 80   # in-plane resolution matters, depth hardly
     Re,WB,Rc2,Rbc = 6350., 5000., 21000., 5000.
     yP,yEpi,yB0,yB1 = 3000., 10000., 8000., 11000.
@@ -2157,28 +2662,45 @@ def _kirk_bjt(NC):
              desc=f"Kirk effect: NPN Gummel plot, collector {NC:.0e} cm^-3 - f_T and beta vs I_C (I-V tab, BJT panel)")
     return t
 def T_fx_kirk():
-    """BJT effects: Kirk effect - f_T and gain against collector current.
+    """BJT effects: Kirk effect - f_T and gain against collector current, light collector.
 
-    The planar NPN of the 'NPN BJT' template with a 0.85 um n collector
-    (1e16 cm^-3) on its n+ buried layer; V_CE = 2 V, the sweep is the base
-    from 0.6 to 1.1 V (a Gummel plot).  The I-V tab's third panel shows the
-    current gain beta = I_C/I_B and the quasi-static transit frequency
-    f_T = g_m / (2 pi C_in) against I_C (C_in = dQ/dV_BE: the change of the
-    holes stored in the device).  At low current f_T rises with I_C (the
-    junction capacitances charge faster); it peaks at 6.3 GHz near I_C =
-    1.2e-5 A per cell (~6.7e3 A/cm2 over the emitter contact) and then falls:
-    the injected electrons outnumber the collector doping, the field at the
-    base-collector junction collapses and the base widens into the collector
-    (Kirk effect: base push-out at J_K ~ q v_sat N_C = 1.6e4 A/cm2 for 1e16),
-    together with high injection in the base.  Beta falls from 36 to 2 over
-    the same range.  See the holes spread into the collector in the 3D
-    Slicer (log10(p)) at the last sweep point.
-
-    Variants (A/B compare): the same transistor with a 1e17 collector - its
-    f_T peaks at 11.5 GHz near 1.6e-5 A (9e3 A/cm2): a heavier collector
-    pushes the Kirk effect to higher current (at the price of a lower
-    breakdown voltage and a larger collector capacitance).  Capture the two
-    with 'Variants → A / → B', then Run A and B.  ~25-40 s per sweep."""
+    Device: the planar NPN of the 'NPN BJT' template with a 0.85 um n collector (1e16) on its n+
+    buried layer; V_CE = 2 V. A 2 x 1.6 um section, 200 nm deep.
+    Run: Run solves V_BE = 0.6 V; Sweep is V_BE from 0.6 to 1.1 V (a Gummel plot).
+    Look at: I-V (third panel: beta and the quasi-static f_T = g_m / 2 pi C_in against I_C),
+    3D Slicer log10(p) at the last point (holes pushed into the collector).
+    Expect: f_T peaks at 6.3 GHz near 1.2e-5 A per cell (~6.7e3 A/cm2 over the emitter), then
+    falls: the injected electrons outnumber the collector doping, the field at the base-collector
+    junction collapses and the base widens into the collector (J_K ~ q v_sat N_C = 1.6e4 A/cm2).
+    Beta falls from 36 to 2 over the same range.
+    Variants: B is the same transistor with a 1e17 collector: f_T peaks at 11.5 GHz near 1.6e-5 A,
+    at the price of a lower BV and a larger collector capacitance (I-V tab, A/B compare).
+    Try: V_CE = 5 V (a wider depletion delays the push-out).
+    Limits: f_T is quasi-static; isothermal; ~25-40 s per sweep.
+    Sources: Kirk 1962; Taur and Ning 2009."""
+    # Design notes (the description before 0.3.0):
+    # BJT effects: Kirk effect - f_T and gain against collector current.
+    #
+    # The planar NPN of the 'NPN BJT' template with a 0.85 um n collector
+    # (1e16 cm^-3) on its n+ buried layer; V_CE = 2 V, the sweep is the base
+    # from 0.6 to 1.1 V (a Gummel plot).  The I-V tab's third panel shows the
+    # current gain beta = I_C/I_B and the quasi-static transit frequency
+    # f_T = g_m / (2 pi C_in) against I_C (C_in = dQ/dV_BE: the change of the
+    # holes stored in the device).  At low current f_T rises with I_C (the
+    # junction capacitances charge faster); it peaks at 6.3 GHz near I_C =
+    # 1.2e-5 A per cell (~6.7e3 A/cm2 over the emitter contact) and then falls:
+    # the injected electrons outnumber the collector doping, the field at the
+    # base-collector junction collapses and the base widens into the collector
+    # (Kirk effect: base push-out at J_K ~ q v_sat N_C = 1.6e4 A/cm2 for 1e16),
+    # together with high injection in the base.  Beta falls from 36 to 2 over
+    # the same range.  See the holes spread into the collector in the 3D
+    # Slicer (log10(p)) at the last sweep point.
+    #
+    # Variants (A/B compare): the same transistor with a 1e17 collector - its
+    # f_T peaks at 11.5 GHz near 1.6e-5 A (9e3 A/cm2): a heavier collector
+    # pushes the Kirk effect to higher current (at the price of a lower
+    # breakdown voltage and a larger collector capacitance).  Capture the two
+    # with 'Variants → A / → B', then Run A and B.  ~25-40 s per sweep.
     return _kirk_bjt(1e16)
 
 def _crowd_bjt(nf):
@@ -2212,30 +2734,47 @@ def _crowd_bjt(nf):
                       f"Emitter current crowding: {nf} x {20/nf:g} um emitter fingers")+
                      " - Gummel plot; Current tab ▸ Contact = Emitter")
 def T_fx_crowding():
-    """BJT effects: emitter current crowding - one wide emitter vs narrow fingers.
+    """BJT effects: emitter current crowding - one wide 20 um emitter against four narrow fingers.
 
-    A 2-D NPN section 43 um wide with 20 um of emitter, as ONE stripe with a
-    p+ base contact on each side.  The base current reaches the middle of
-    the emitter sideways through the thin p base under it (0.2 um, 1e17:
-    ~10 kOhm/sq, a 'pinched' base); its voltage drop lowers V_BE in the
-    middle, so at high current the emitter injects mainly at its edges -
-    emitter current crowding.  The sweep is the base (0.6 to 0.98 V,
-    V_CE = 2 V).  Open the Current tab with 'Contact' = Emitter (set by the
-    template): the 'Current under a contact' panel shows the current
-    density across the emitter - flat at low current, rising towards the
-    edges once the lateral base drop reaches a few kT/q (J_B ~ 5 A/cm2).
-    At the last point (0.98 V) the middle of the stripe carries 1.4 % of the
-    current density at its edges (J max / mean 12).
-
-    Variants (A/B compare): the same 20 um of emitter as four 5 um fingers
-    with a base contact between every two (the base drop falls with the
-    square of the width).  Run both: the Gummel plots part at high current -
-    at 0.98 V the fingers deliver 3.5x the collector current of the single
-    stripe (1.3x at 0.70 V, the same at 0.6 V), because the middle of the
-    wide emitter is turned off; each finger crowds far less (centre / edge
-    0.17 at 0.98 V, J max / mean 3.5).  This is why power and RF transistors
-    use comb (interdigitated) or perforated emitters (see the MJ21193 /
-    MJ21194 templates).  ~1 min per sweep."""
+    Device: a 2-D NPN section 43 um wide with 20 um of emitter as one stripe, a p+ base contact on
+    each side; the thin p base under it (0.2 um, 1e17: ~10 kOhm/sq) carries the base current
+    sideways, and its drop lowers V_BE in the middle. V_CE = 2 V; 1 um deep.
+    Run: Run solves V_BE = 0.6 V; Sweep is V_BE from 0.6 to 0.98 V.
+    Look at: Current with Contact = Emitter (set by the template): 'Current under a contact' shows
+    the density across the emitter; I-V.
+    Expect: flat at low current, rising towards the edges once the lateral base drop reaches a few
+    kT/q; at 0.98 V the middle carries 1.4 % of the edges' current density (J max / mean 12).
+    Variants: B is the same 20 um as four 5 um fingers with a base contact between every two (the
+    drop falls with the square of the width): 3.5x the collector current at 0.98 V, centre / edge
+    0.17 (I-V tab, A/B compare). Why power and RF transistors use comb emitters.
+    Try: the MJ21193 / MJ21194 templates (a comb emitter in 3-D).
+    Limits: isothermal (no thermal crowding); ~1 min per sweep.
+    Sources: Hauser 1964; Taur and Ning 2009."""
+    # Design notes (the description before 0.3.0):
+    # BJT effects: emitter current crowding - one wide emitter vs narrow fingers.
+    #
+    # A 2-D NPN section 43 um wide with 20 um of emitter, as ONE stripe with a
+    # p+ base contact on each side.  The base current reaches the middle of
+    # the emitter sideways through the thin p base under it (0.2 um, 1e17:
+    # ~10 kOhm/sq, a 'pinched' base); its voltage drop lowers V_BE in the
+    # middle, so at high current the emitter injects mainly at its edges -
+    # emitter current crowding.  The sweep is the base (0.6 to 0.98 V,
+    # V_CE = 2 V).  Open the Current tab with 'Contact' = Emitter (set by the
+    # template): the 'Current under a contact' panel shows the current
+    # density across the emitter - flat at low current, rising towards the
+    # edges once the lateral base drop reaches a few kT/q (J_B ~ 5 A/cm2).
+    # At the last point (0.98 V) the middle of the stripe carries 1.4 % of the
+    # current density at its edges (J max / mean 12).
+    #
+    # Variants (A/B compare): the same 20 um of emitter as four 5 um fingers
+    # with a base contact between every two (the base drop falls with the
+    # square of the width).  Run both: the Gummel plots part at high current -
+    # at 0.98 V the fingers deliver 3.5x the collector current of the single
+    # stripe (1.3x at 0.70 V, the same at 0.6 V), because the middle of the
+    # wide emitter is turned off; each finger crowds far less (centre / edge
+    # 0.17 at 0.98 V, J max / mean 3.5).  This is why power and RF transistors
+    # use comb (interdigitated) or perforated emitters (see the MJ21193 /
+    # MJ21194 templates).  ~1 min per sweep.
     return _crowd_bjt(1)
 
 def _early_bjt(NB):
@@ -2244,23 +2783,38 @@ def _early_bjt(NB):
              desc=f"Early effect: NPN output curve I_C(V_CE) at V_BE = 0.75 V, base {NB:.0e} cm^-3")
     return t
 def T_fx_early():
-    """BJT effects: Early effect - output curve and Early voltage.
+    """BJT effects: Early effect - the output curve and the Early voltage of a light-base NPN.
 
-    The planar NPN with a light p base (5e16 cm^-3, 0.25 um below the
-    emitter) at a fixed V_BE = 0.75 V; the sweep is the collector, 0 to 5 V
-    (output characteristic).  Past saturation (V_CE < ~0.3 V) the collector
-    current keeps rising: the base-collector depletion region widens with
-    V_CB and eats into the neutral base, so the electrons cross a thinner
-    base (base-width modulation).  The I-V tab fits the flat part of the
-    curve and reports the Early voltage V_A = I_C / g_o - V_CE (the dotted
-    line meets I = 0 at V = -V_A): about 6 V here, with beta ~ 90 at
-    V_CE = 2 V - I_C grows by 85 % from 0.2 to 5 V.
-
-    Variants (A/B compare): base 5e16 vs 2e17 cm^-3 - the heavier base is
-    barely depleted, so its V_A is ~42 V (I_C +13 % over the same range), but
-    its beta falls to ~17 and its I_C to a sixth: fewer electrons get across
-    the heavier base.  Every BJT design trades gain against Early voltage
-    this way; the HBT template shows the way out.  ~25 s per sweep."""
+    Device: the planar NPN with a light p base (5e16, 0.25 um below the emitter) at a fixed
+    V_BE = 0.75 V. A 2 x 1.6 um section, 200 nm deep.
+    Run: Run solves V_BE = 0.75 V, V_CE = 0; Sweep is the collector from 0 to 5 V.
+    Look at: I-V (the fit of the flat part: V_A = I_C / g_o - V_CE, where the dotted line meets
+    I = 0), 3D Slicer log10(n) in the base.
+    Expect: V_A ~6 V and beta ~90 at V_CE = 2 V; I_C grows by 85 % from 0.2 to 5 V as the
+    collector depletion eats into the neutral base (base-width modulation).
+    Variants: B has a 2e17 base: barely depleted, V_A ~42 V (I_C +13 %), but beta ~17 and a sixth
+    of the current (I-V tab, A/B compare). Every BJT design trades gain against V_A this way.
+    Try: the GaAs HBT template (a heavy base with high gain).
+    Limits: isothermal; currents per 200 nm-deep cell; ~25 s per sweep.
+    Sources: Early 1952; Taur and Ning 2009."""
+    # Design notes (the description before 0.3.0):
+    # BJT effects: Early effect - output curve and Early voltage.
+    #
+    # The planar NPN with a light p base (5e16 cm^-3, 0.25 um below the
+    # emitter) at a fixed V_BE = 0.75 V; the sweep is the collector, 0 to 5 V
+    # (output characteristic).  Past saturation (V_CE < ~0.3 V) the collector
+    # current keeps rising: the base-collector depletion region widens with
+    # V_CB and eats into the neutral base, so the electrons cross a thinner
+    # base (base-width modulation).  The I-V tab fits the flat part of the
+    # curve and reports the Early voltage V_A = I_C / g_o - V_CE (the dotted
+    # line meets I = 0 at V = -V_A): about 6 V here, with beta ~ 90 at
+    # V_CE = 2 V - I_C grows by 85 % from 0.2 to 5 V.
+    #
+    # Variants (A/B compare): base 5e16 vs 2e17 cm^-3 - the heavier base is
+    # barely depleted, so its V_A is ~42 V (I_C +13 % over the same range), but
+    # its beta falls to ~17 and its I_C to a sixth: fewer electrons get across
+    # the heavier base.  Every BJT design trades gain against Early voltage
+    # this way; the HBT template shows the way out.  ~25 s per sweep.
     return _early_bjt(5e16)
 
 def _aval_diode(ii):
@@ -2275,26 +2829,41 @@ def _aval_diode(ii):
                 desc="Avalanche breakdown: Si p+/n (1e16) diode, reverse sweep to -56 V"+
                      ("" if ii else " - impact ionisation OFF"))
 def T_fx_avalanche_diode():
-    """Avalanche breakdown: Si p+/n junction (BV ~ 52 V).
+    """Avalanche: a silicon p+/n junction driven into avalanche breakdown (BV ~52 V).
 
-    An abrupt p+ (1e19) / n (1e16, 4 um) / n+ diode, 1-D, swept in reverse
-    to -56 V with impact ionisation on (Solver page: Chynoweth law with the
-    van Overstraeten - de Man coefficients).  The leakage current is flat
-    (below the current resolution, grey) until the multiplication takes off
-    a few volts below breakdown; there the solver stops converging, and the
-    I-V tab reports BV where 1/I, extrapolated from the last converged
-    points, reaches zero: ~52 V.  Past breakdown the current jumps to a
-    branch held back only by the series resistance and the space charge of
-    the avalanche carriers.  Theory: the
-    ionisation integral of the simulated field reaches 1 at 51.9 V, and
-    Baliga's closed form for silicon gives 5.34e13 N^-3/4 = 53.4 V.  The
-    3D Slicer quantity 'log10 G avalanche' shows where the pairs are made
-    (the high-field part of the depletion region).
-
-    Variants (A/B compare): the same diode with impact ionisation off - its
-    current never runs away (no breakdown at any voltage): the avalanche is
-    the model, not the field.  See validate.py section 17 for the checks
-    behind these numbers."""
+    Device: an abrupt p+ (1e19) / n (1e16, 4 um) / n+ diode, 1-D, 200 nm square; impact ionisation
+    on (Chynoweth law, van Overstraeten - de Man coefficients).
+    Run: Run solves 0 V; Sweep is the anode from 0 to -56 V (1 V steps).
+    Look at: I-V (BV in the parameter list), 3D Slicer log10 G avalanche (where the pairs are made).
+    Expect: the leakage stays flat (below the resolution floor, grey) until the multiplication
+    takes off a few volts below breakdown; the solver then stops converging and the I-V tab reads
+    BV where 1/I extrapolates to zero: ~52 V. Theory: the ionisation integral reaches 1 at 51.9 V;
+    Baliga's closed form 5.34e13 N^-3/4 gives 53.4 V.
+    Variants: B has impact ionisation off: the current never runs away (I-V tab, A/B compare).
+    Try: Sweep page: Drive = current (follows the curve through breakdown); n side 3e16.
+    Limits: the failed points at breakdown are expected; local ionisation model; isothermal.
+    Sources: Baliga 2019; Sze and Ng 2007 (ch. 2)."""
+    # Design notes (the description before 0.3.0):
+    # Avalanche breakdown: Si p+/n junction (BV ~ 52 V).
+    #
+    # An abrupt p+ (1e19) / n (1e16, 4 um) / n+ diode, 1-D, swept in reverse
+    # to -56 V with impact ionisation on (Solver page: Chynoweth law with the
+    # van Overstraeten - de Man coefficients).  The leakage current is flat
+    # (below the current resolution, grey) until the multiplication takes off
+    # a few volts below breakdown; there the solver stops converging, and the
+    # I-V tab reports BV where 1/I, extrapolated from the last converged
+    # points, reaches zero: ~52 V.  Past breakdown the current jumps to a
+    # branch held back only by the series resistance and the space charge of
+    # the avalanche carriers.  Theory: the
+    # ionisation integral of the simulated field reaches 1 at 51.9 V, and
+    # Baliga's closed form for silicon gives 5.34e13 N^-3/4 = 53.4 V.  The
+    # 3D Slicer quantity 'log10 G avalanche' shows where the pairs are made
+    # (the high-field part of the depletion region).
+    #
+    # Variants (A/B compare): the same diode with impact ionisation off - its
+    # current never runs away (no breakdown at any voltage): the avalanche is
+    # the model, not the field.  See validate.py section 17 for the checks
+    # behind these numbers.
     return _aval_diode(True)
 
 def _tr_pin(tau=1e-6):
@@ -2311,24 +2880,41 @@ def _tr_pin(tau=1e-6):
                 ivc=0,ivS=-100.,ivE=1.2,ivN=41,bv_thr=0.,cut="Y",
                 dense_x=[],dense_y=[5000.,65000.],dense_z=[],tau0=tau,power=dict(area=10.))
 def T_tr_pin_rectifier():
-    """Time domain: a Si PiN rectifier on a sine source - reverse recovery
-    against frequency.
+    """Transient: a silicon PiN rectifier on a sine source - reverse recovery against frequency.
 
-    A 600 V PiN diode (10 mm^2, lifetime 1 us) in series with 10 ohm across
-    a +-100 V sine (Sweep page: Transient).  While it conducts (~10 A) the
-    n- drift region fills with an electron-hole plasma - about tau x I_F of
-    stored charge.  When the source reverses, that charge must be swept out
-    (and recombine) before the junction can block: the current runs negative
-    - the reverse-recovery spike.  At 1 kHz it is invisible (a clean
-    half-wave), at 100 kHz a spike of a few amperes at every turn-off, at
-    1 MHz the half period (0.5 us) is shorter than the lifetime and the diode
-    conducts through most of the negative half-wave: it no longer rectifies
-    (eta, the Transient tab's rectification ratio, drops from 1 to ~0.3).
-    Try the frequency on the Sweep page, or the lifetime (Solver page,
-    background tau0: 1e-7 = a fast-recovery diode).  The time slider puts any
-    moment of the run into the other tabs: watch the plasma in Bands / 3D
-    Slicer (log n, log p) being extracted.  Compare devices → Examples ▾ →
-    'PiN rectifier: frequency × lifetime' has the 3 x 3 grid."""
+    Device: a 600 V PiN diode (10 mm2 die, lifetime 1 us), 1-D, in series with 10 Ohm across a
+    +-100 V sine at 100 kHz (Sweep page: Transient), 3 periods. While it conducts (~10 A) the n-
+    drift fills with plasma, about tau x I_F of stored charge, which must be swept out before the
+    junction can block.
+    Run: Run starts the transient (seconds: the diode is 1-D).
+    Look at: Transient (current and voltage against time; eta, the rectification ratio), then the
+    time slider with Bands or 3D Slicer log10(n), log10(p) (the plasma being extracted).
+    Expect: eta = 0.90 at 100 kHz: a reverse-recovery spike of a few amperes at every turn-off.
+    At 1 kHz the half-wave is clean (eta 1.000); at 1 MHz the half period is shorter than the
+    lifetime and the diode conducts through most of the negative half-wave (eta 0.27).
+    Try: the frequency on the Sweep page; Solver page: SRH lifetime 1e-7 s (a fast-recovery diode);
+    Analysis, Compare devices, Examples: 'PiN rectifier: frequency x lifetime' (a 3 x 3 grid).
+    Limits: isothermal; 1-D (no edge termination); an ideal source and resistor.
+    Sources: Lutz et al. 2018; Baliga 2019."""
+    # Design notes (the description before 0.3.0):
+    # Time domain: a Si PiN rectifier on a sine source - reverse recovery
+    # against frequency.
+    #
+    # A 600 V PiN diode (10 mm^2, lifetime 1 us) in series with 10 ohm across
+    # a +-100 V sine (Sweep page: Transient).  While it conducts (~10 A) the
+    # n- drift region fills with an electron-hole plasma - about tau x I_F of
+    # stored charge.  When the source reverses, that charge must be swept out
+    # (and recombine) before the junction can block: the current runs negative
+    # - the reverse-recovery spike.  At 1 kHz it is invisible (a clean
+    # half-wave), at 100 kHz a spike of a few amperes at every turn-off, at
+    # 1 MHz the half period (0.5 us) is shorter than the lifetime and the diode
+    # conducts through most of the negative half-wave: it no longer rectifies
+    # (eta, the Transient tab's rectification ratio, drops from 1 to ~0.3).
+    # Try the frequency on the Sweep page, or the lifetime (Solver page,
+    # background tau0: 1e-7 = a fast-recovery diode).  The time slider puts any
+    # moment of the run into the other tabs: watch the plasma in Bands / 3D
+    # Slicer (log n, log p) being extracted.  Compare devices → Examples ▾ →
+    # 'PiN rectifier: frequency × lifetime' has the 3 x 3 grid.
     t=_tr_pin(1e-6)
     t.update(run="transient",tran=dict(tgt="Anode",wave=dict(kind="sine",v0=-100.,v1=100.,f=1e5,td=0.),
                                        circ=dict(kind="RL",R=10.,L=0.),periods=3.,rtol=1e-3),
@@ -2336,21 +2922,37 @@ def T_tr_pin_rectifier():
                   "reverse recovery against frequency")
     return t
 def T_nl_dpt():
-    """Circuit: a double-pulse test with the PiN diode as the device under test.
+    """Circuit: a double-pulse test with the simulated PiN diode as the device under test.
 
-    The circuit netlist (Sweep page → Transient → circuit netlist): a 400 V
-    DC link, a 100 uH load inductor freewheeled by the simulated PiN diode
-    (600 V, 10 mm^2, tau = 1 us) and an ideal switch (a time-controlled
-    resistance, 10 mOhm on, ramps of 1 us) as the active device, 100 nH of
-    stray inductance and an RC snubber.  Pulse 1 builds ~10 A in the
-    inductor (di/dt = V/L = 4 A/us); the switch opens and the current
-    freewheels through the diode, filling its drift region with plasma;
-    pulse 2 turns the switch on into the conducting diode: the current
-    commutates at the switch's pace and the diode recovers - I_RM, t_rr,
-    Q_rr and the recovery energy in the Transient tab's title.  The device has two
-    terminals in the circuit: the anode on the switch node (a port: the core
-    solves the circuit's Norton equivalent with the device), the cathode on
-    the DC link (held at 400 V)."""
+    Device: a netlist (Sweep page, Transient, circuit netlist): a 400 V DC link, a 100 uH load
+    inductor freewheeled by the PiN diode (600 V, 10 mm2, lifetime 1 us), an ideal switch (10 mOhm
+    on, 1 us ramps), 100 nH of stray inductance and an RC snubber. The anode is a port on the switch
+    node, the cathode sits on the DC link.
+    Run: Run starts the transient: pulse 1 builds ~10 A in the inductor (di/dt = V/L = 4 A/us),
+    the current freewheels through the diode, and pulse 2 turns the switch on into it.
+    Look at: Transient (node voltages and currents; I_RM, t_rr and Q_rr in the title), the time
+    slider with 3D Slicer log10(p).
+    Expect: the diode's current commutates at the switch's pace: I_RM = -42.7 A at 184 A/us and
+    Q_rr = 4.3 uC, ~91 % of the plasma stored at the zero crossing.
+    Try: Solver page: SRH lifetime 1e-7 s; a slower switch ramp in the netlist (a softer recovery).
+    Limits: the switch is a time-controlled resistance; isothermal; 1-D diode.
+    Sources: Lutz et al. 2018; Nagel 1975."""
+    # Design notes (the description before 0.3.0):
+    # Circuit: a double-pulse test with the PiN diode as the device under test.
+    #
+    # The circuit netlist (Sweep page → Transient → circuit netlist): a 400 V
+    # DC link, a 100 uH load inductor freewheeled by the simulated PiN diode
+    # (600 V, 10 mm^2, tau = 1 us) and an ideal switch (a time-controlled
+    # resistance, 10 mOhm on, ramps of 1 us) as the active device, 100 nH of
+    # stray inductance and an RC snubber.  Pulse 1 builds ~10 A in the
+    # inductor (di/dt = V/L = 4 A/us); the switch opens and the current
+    # freewheels through the diode, filling its drift region with plasma;
+    # pulse 2 turns the switch on into the conducting diode: the current
+    # commutates at the switch's pace and the diode recovers - I_RM, t_rr,
+    # Q_rr and the recovery energy in the Transient tab's title.  The device has two
+    # terminals in the circuit: the anode on the switch node (a port: the core
+    # solves the circuit's Norton equivalent with the device), the cathode on
+    # the DC link (held at 400 V).
     t=_tr_pin(1e-6)
     t.update(run="transient",tran=dict(tgt="Anode",circ=dict(kind="net"),netlist=NL_DPT,t_end=8e-6,rtol=1e-3),
              desc="Circuit: double-pulse test - the Si PiN (600 V, 10 mm², τ = 1 µs) as the freewheeling diode, "
@@ -2418,81 +3020,160 @@ def _mos_switch_tpl(netlist,t_end,desc):
     t.update(run="transient",tran=dict(tgt="Drain",circ=dict(kind="net"),netlist=netlist,t_end=t_end,rtol=1e-3),desc=desc)
     return t
 def T_nl_dpt_mos():
-    """Circuit: double-pulse test of the Si power MOSFET (IRLZ44N-like cell, a 4.6 mm^2 die).
+    """Circuit: a double-pulse test of the simulated power MOSFET (IRLZ44N class cell, a 4.6 mm2 die).
 
-    28 V, 20 A, a 0/5 V gate driver through 10 Ohm, 5 nH of stray loop
-    inductance, a compact freewheeling diode.  External C_GS 1 nF and C_GD
-    150 pF make up gate charge the simulated cell lacks (it was sized for
-    R_DS(on), with less gate-drain overlap than the real die: C_iss 1700 pF,
-    C_rss 150 pF at 25 V), so it switches at a datasheet part's speed and
-    the overshoot L_s di/dt stays below the breakdown (~62 V).  RC snubbers
-    across the MOSFET (3.3 Ohm, 1 nF) and the diode (4.7 Ohm, 680 pF) damp
-    the ringing of L_s with the output capacitance and with the diode's
-    junction capacitance.  The run starts with the current in the MOSFET
-    (the end of the first pulse): turn-off at 20 ns (E_off ~7.7 uJ, t_d(off),
-    t_f, V_DS peak ~42 V), the current freewheels, turn-on at 100 ns (E_on
-    ~7.5 uJ, t_d(on), t_r, the current peak ~41 A of the diode's recovery).
-    The snubbers and C_GD take up to 4 A while V_DS rises, so I_D passes
-    90 % before the current moves over to the diode: t_f (90 -> 10 %)
-    ~23 ns, the commutation itself ~7 ns.  The Transient tab shades the
-    E_on/E_off windows.  About 6 minutes on 2 cores (without the snubbers
-    and C_GD: hours, the drain overshooting past the breakdown)."""
+    Device: 28 V, 20 A, a 0/5 V gate driver through 10 Ohm, 5 nH of stray loop inductance, a
+    compact freewheeling diode; external C_GS 1 nF and C_GD 150 pF make up the gate charge the
+    cell lacks, and RC snubbers damp the ringing. The MOSFET is a two-port (gate and drain).
+    Run: Run starts with the current in the MOSFET (the end of the first pulse): turn-off at 20 ns,
+    turn-on at 100 ns. About 6 minutes.
+    Look at: Transient (the E_on and E_off windows shaded; t_d, t_r, t_f in the title).
+    Expect: E_off ~7.7 uJ with a V_DS peak of ~42 V; E_on ~7.5 uJ with a current peak of ~41 A (the
+    diode's recovery); t_f (90 to 10 %) ~23 ns, the commutation itself ~7 ns.
+    Try: the snubbers out of the netlist (slower: the drain overshoots towards breakdown); a 3.3 Ohm
+    gate resistor.
+    Limits: check warns that the gates have no surface-mobility model (on-current ~30-50 % high);
+    isothermal; the freewheeling diode is a compact model.
+    Sources: Baliga 2019; Lutz et al. 2018; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Circuit: double-pulse test of the Si power MOSFET (IRLZ44N-like cell, a 4.6 mm^2 die).
+    #
+    # 28 V, 20 A, a 0/5 V gate driver through 10 Ohm, 5 nH of stray loop
+    # inductance, a compact freewheeling diode.  External C_GS 1 nF and C_GD
+    # 150 pF make up gate charge the simulated cell lacks (it was sized for
+    # R_DS(on), with less gate-drain overlap than the real die: C_iss 1700 pF,
+    # C_rss 150 pF at 25 V), so it switches at a datasheet part's speed and
+    # the overshoot L_s di/dt stays below the breakdown (~62 V).  RC snubbers
+    # across the MOSFET (3.3 Ohm, 1 nF) and the diode (4.7 Ohm, 680 pF) damp
+    # the ringing of L_s with the output capacitance and with the diode's
+    # junction capacitance.  The run starts with the current in the MOSFET
+    # (the end of the first pulse): turn-off at 20 ns (E_off ~7.7 uJ, t_d(off),
+    # t_f, V_DS peak ~42 V), the current freewheels, turn-on at 100 ns (E_on
+    # ~7.5 uJ, t_d(on), t_r, the current peak ~41 A of the diode's recovery).
+    # The snubbers and C_GD take up to 4 A while V_DS rises, so I_D passes
+    # 90 % before the current moves over to the diode: t_f (90 -> 10 %)
+    # ~23 ns, the commutation itself ~7 ns.  The Transient tab shades the
+    # E_on/E_off windows.  About 6 minutes on 2 cores (without the snubbers
+    # and C_GD: hours, the drain overshooting past the breakdown).
     return _mos_switch_tpl(NL_DPT_MOS,200e-9,"Circuit: double-pulse test - the Si power MOSFET (IRLZ44N-like, 4.6 mm²) "
                            "switching 20 A at 28 V through R_G = 10 Ω, RC snubbers: E_on, E_off, switching times "
                            "(~6 min)")
 def T_nl_res_mos():
-    """Circuit: switching times of the Si power MOSFET in the datasheet's
-    resistive-load test (IRLZ44N-like cell, a 4.6 mm^2 die).
+    """Circuit: switching times of the simulated power MOSFET in the data sheet's resistive-load test.
 
-    V_DD 28 V, R_D 1.12 Ohm (25 A), the gate 0 -> 5 -> 0 V through 3.4 Ohm
-    - the conditions of the IRLZ44N datasheet's switching times (t_d(on)
-    11 ns, t_r 84 ns, t_d(off) 26 ns, t_f 15 ns).  The simulated cell was
-    sized for R_DS(on); its gate-drain overlap is smaller than the real
-    die's (the cell's Q_gd is a few nC against the datasheet's 25), so it
-    switches faster - compare the gate-charge template.  About 4 minutes."""
+    Device: the IRLZ44N class cell (a 4.6 mm2 die) with V_DD 28 V, R_D 1.12 Ohm (25 A), its gate
+    driven 0 -> 5 -> 0 V through 3.4 Ohm: the conditions of the IRLZ44N data sheet's switching
+    times (t_d(on) 11 ns, t_r 84 ns, t_d(off) 26 ns, t_f 15 ns).
+    Run: Run starts the transient (600 ns, about 6 minutes).
+    Look at: Transient (V_GS, V_DS and I_D against time; the switching times in the title).
+    Expect: 24 A switched: t_d(on) 1.8 ns, t_r 0.75 ns, t_d(off) 2.2 ns, t_f 1.4 ns; E_on 0.11 uJ,
+    E_off 0.20 uJ. About ten times faster than the data sheet: the cell's gate-drain charge is 0.85 nC
+    against the real die's 25 nC (the gate-charge template).
+    Try: Rg 10 Ohm in the netlist (slower edges); compare with the gate-charge template.
+    Limits: check warns that the gates have no surface-mobility model (on-current ~30-50 % high);
+    the cell has less gate-drain overlap than the real die. Isothermal.
+    Sources: Baliga 2019; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Circuit: switching times of the Si power MOSFET in the datasheet's
+    # resistive-load test (IRLZ44N-like cell, a 4.6 mm^2 die).
+    #
+    # V_DD 28 V, R_D 1.12 Ohm (25 A), the gate 0 -> 5 -> 0 V through 3.4 Ohm
+    # - the conditions of the IRLZ44N datasheet's switching times (t_d(on)
+    # 11 ns, t_r 84 ns, t_d(off) 26 ns, t_f 15 ns).  The simulated cell was
+    # sized for R_DS(on); its gate-drain overlap is smaller than the real
+    # die's (the cell's Q_gd is a few nC against the datasheet's 25), so it
+    # switches faster - compare the gate-charge template.  About 4 minutes.
     return _mos_switch_tpl(NL_RES_MOS,600e-9,"Circuit: switching times - the Si power MOSFET (IRLZ44N-like, 4.6 mm²) "
                            "in the datasheet's resistive-load test: 28 V, 25 A, R_G 3.4 Ω, 0/5 V")
 def T_nl_qg_mos():
-    """Circuit: gate charge of the Si power MOSFET (IRLZ44N-like cell, a 4.6 mm^2 die).
+    """Circuit: the gate charge of the simulated power MOSFET (IRLZ44N class cell, a 4.6 mm2 die).
 
-    1 mA into the gate, the drain held at 20 A and clamped at 28 V: V_GS
-    against Q_G = I_G t - the threshold, the Miller plateau (Q_gd) and Q_g.
-    The Transient tab draws V_GS (and V_DS) against Q_G."""
+    Device: the IRLZ44N class cell as a two-port in the JESD24-2 test: 1 mA into the gate, the drain
+    carrying 20 A from a 10 mH inductor and clamped at 28 V; the gate clamped at 5 V plus a diode drop.
+    Run: Run starts the transient: 12 us, about 3.5 minutes.
+    Look at: Transient (V_GS and V_DS against Q_G = I_G t: the threshold, the Miller plateau and Q_g;
+    the charges in the title).
+    Expect: V_GS climbs to the threshold, stalls on the Miller plateau (3.07 V) while the drain falls
+    from 28 V, then rises to the clamp: Q_g 5.98 nC at 5.54 V, Q_gs 2.17 nC, Q_gd 0.85 nC.
+    Try: Vdd 44 V in the netlist (the data sheet's condition: a longer plateau); Ig 2 mA (the same
+    curve in half the time).
+    Limits: check warns that the gates have no surface-mobility model; the cell has less gate-drain
+    overlap than the real die: Q_gd 0.85 nC against the data sheet's 25 nC (Q_g up to 48 nC at 44 V,
+    25 A). Isothermal.
+    Sources: Baliga 2019; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Circuit: gate charge of the Si power MOSFET (IRLZ44N-like cell, a 4.6 mm^2 die).
+    #
+    # 1 mA into the gate, the drain held at 20 A and clamped at 28 V: V_GS
+    # against Q_G = I_G t - the threshold, the Miller plateau (Q_gd) and Q_g.
+    # The Transient tab draws V_GS (and V_DS) against Q_G.
     return _mos_switch_tpl(NL_QG_MOS,12e-6,"Circuit: gate charge - the Si power MOSFET (IRLZ44N-like, 4.6 mm²): "
                            "1 mA into the gate, 20 A clamped at 28 V: Q_gs, Q_gd, Miller plateau")
 def T_nl_motor():
-    """Circuit: PWM into a DC motor with the PiN diode freewheeling.
+    """Circuit: PWM into a DC motor, with the simulated PiN diode freewheeling the motor current.
 
-    A 48 V supply switched at 20 kHz, 50 % duty, into a DC motor's armature
-    (R_a 0.5 Ohm, L_a 200 uH, back-EMF 20 V); the simulated PiN diode
-    carries the motor current while the switch is open.  The motor current
-    ripples by (V_DC - E - R_a I) D / (f L_a) ~ 3 A around its mean
-    (D V_DC - (1 - D) V_F - E) / R_a ~ 7 A; the diode's reverse recovery
-    at every turn-on is part of the switch's loss.  The Transient tab plots
-    the circuit's node voltages and currents; its title gives the mean power
-    of every element over the last PWM period.  The netlist line M1 takes a
-    mechanical model instead of the constant EMF (k, J, B, load torque) -
-    Sweep page → Transient → Presets."""
+    Device: a netlist: 48 V switched at 20 kHz, 50 % duty, into a motor armature (R_a 0.5 Ohm,
+    L_a 200 uH, back-EMF 20 V); the PiN diode (600 V, 10 mm2, lifetime 1 us) carries the current
+    while the switch is open.
+    Run: Run starts the transient: 0.5 ms (10 PWM periods), the motor current starting at 7.1 A.
+    Look at: Transient (node voltages, the motor and diode currents; the diode's mean power over the
+    last period in the title).
+    Expect: over the last period the motor current averages 7.16 A with a 3.0 A ripple; the diode
+    takes 5.1 W, the switch 2.3 W (its turn-on into the diode's recovery). The current is still
+    settling (L_a/R_a = 0.4 ms) towards its periodic mean (D V_DC - (1 - D) V_F - E) / R_a = 6.6 A.
+    Try: Sweep page: 'Stabilized cycles' on (the periodic state in 11 periods, where plain cycling
+    needs 76: 6.57 A, the diode 4.7 W); Transient, Presets: the motor's mechanical model.
+    Limits: an ideal switch; isothermal; 1-D diode.
+    Sources: Erickson and Maksimovic 2001; Nagel 1975."""
+    # Design notes (the description before 0.3.0):
+    # Circuit: PWM into a DC motor with the PiN diode freewheeling.
+    #
+    # A 48 V supply switched at 20 kHz, 50 % duty, into a DC motor's armature
+    # (R_a 0.5 Ohm, L_a 200 uH, back-EMF 20 V); the simulated PiN diode
+    # carries the motor current while the switch is open.  The motor current
+    # ripples by (V_DC - E - R_a I) D / (f L_a) ~ 3 A around its mean
+    # (D V_DC - (1 - D) V_F - E) / R_a ~ 7 A; the diode's reverse recovery
+    # at every turn-on is part of the switch's loss.  The Transient tab plots
+    # the circuit's node voltages and currents; its title gives the mean power
+    # of every element over the last PWM period.  The netlist line M1 takes a
+    # mechanical model instead of the constant EMF (k, J, B, load torque) -
+    # Sweep page → Transient → Presets.
     t=_tr_pin(1e-6)
     t.update(run="transient",tran=dict(tgt="Anode",circ=dict(kind="net"),netlist=NL_MOTOR,t_end=0.5e-3,rtol=1e-3),
              desc="Circuit: PWM motor drive - 48 V, 20 kHz into R-L-EMF, the Si PiN as the freewheeling diode")
     return t
 def T_tr_pin_switching():
-    """Time domain: reverse recovery of a Si PiN diode - t_rr, Q_rr, I_RM.
+    """Transient: reverse recovery of a silicon PiN diode - t_rr, Q_rr, I_RM and the softness.
 
-    The same 600 V PiN diode (10 mm^2, lifetime 1 us) carries ~10 A forward
-    (20 V through 1.9 ohm), then the source ramps to -300 V in 3.2 us: the
-    current falls at di/dt ~ -50 A/us (dV/dt over R).  It falls linearly
-    through zero, the stored plasma keeps the diode conducting backwards
-    (t_a, to the peak reverse current I_RM), then the junction recovers and
-    the current decays (t_b) while the voltage swings to the supply.  The
-    Transient tab reports t_rr (IEC 60747-2: through 90 % and 25 % of I_RM),
-    Q_rr, I_RM and the softness t_b/t_a.  Shorter lifetime (Solver page,
-    tau0 1e-7): a faster and smaller recovery but a higher forward voltage -
-    the trade-off of every fast-recovery diode.  A series inductance (L on
-    the Sweep page) gives the inductive turn-off of a double-pulse test: a
-    snappy recovery then kicks the voltage far beyond the supply (L di/dt;
-    with impact ionisation off nothing clamps it)."""
+    Device: the same 600 V PiN diode (10 mm2, lifetime 1 us) carrying ~10 A forward (20 V through
+    1.9 Ohm); the source then ramps to -300 V in 3.2 us, so the current falls at ~-50 A/us.
+    Run: Run starts the transient.
+    Look at: Transient (the recovery waveform; I_RM, t_rr and Q_rr in its title, the softness t_b/t_a
+    in the Results log), the time slider with 3D Slicer log10(p).
+    Expect: the current falls linearly through zero, the stored plasma keeps the diode conducting
+    backwards to I_RM = -11.1 A, then the junction recovers and the current decays while the voltage
+    swings to the supply: t_rr = 615 ns (IEC 60747-2: through 90 % and 25 % of I_RM); Q_rr is ~73 %
+    of the plasma stored at the zero crossing.
+    Try: Solver page: SRH lifetime 1e-7 s (faster and smaller recovery, higher forward voltage);
+    Sweep page: a series inductance L (an inductive, double-pulse-like turn-off).
+    Limits: impact ionisation off, so nothing clamps an inductive overshoot; isothermal; 1-D.
+    Sources: Lutz et al. 2018; Kingston 1954; IEC 60747-2."""
+    # Design notes (the description before 0.3.0):
+    # Time domain: reverse recovery of a Si PiN diode - t_rr, Q_rr, I_RM.
+    #
+    # The same 600 V PiN diode (10 mm^2, lifetime 1 us) carries ~10 A forward
+    # (20 V through 1.9 ohm), then the source ramps to -300 V in 3.2 us: the
+    # current falls at di/dt ~ -50 A/us (dV/dt over R).  It falls linearly
+    # through zero, the stored plasma keeps the diode conducting backwards
+    # (t_a, to the peak reverse current I_RM), then the junction recovers and
+    # the current decays (t_b) while the voltage swings to the supply.  The
+    # Transient tab reports t_rr (IEC 60747-2: through 90 % and 25 % of I_RM),
+    # Q_rr, I_RM and the softness t_b/t_a.  Shorter lifetime (Solver page,
+    # tau0 1e-7): a faster and smaller recovery but a higher forward voltage -
+    # the trade-off of every fast-recovery diode.  A series inductance (L on
+    # the Sweep page) gives the inductive turn-off of a double-pulse test: a
+    # snappy recovery then kicks the voltage far beyond the supply (L di/dt;
+    # with impact ionisation off nothing clamps it).
     t=_tr_pin(1e-6)
     t.update(run="transient",tran=dict(tgt="Anode",wave=dict(kind="step",v0=20.,v1=-300.,td=2e-7,tr=3.2e-6),
                                        circ=dict(kind="RL",R=1.9,L=0.),t_end=6e-6,rtol=1e-3),
@@ -2500,26 +3181,42 @@ def T_tr_pin_switching():
                   "source ramps to −300 V (−50 A/µs) - t_rr, Q_rr, I_RM")
     return t
 def T_tr_pin_smoothing():
-    """Time domain: a half-wave rectifier with a smoothing capacitor -
-    stabilized cycles.
+    """Transient: a half-wave rectifier with a smoothing capacitor, run to its stabilized cycle.
 
-    The same 600 V PiN diode (10 mm^2, lifetime 1 us) on a +-100 V, 100 kHz
-    sine through 5 ohm charges a 5 uF capacitor with 200 ohm across it (the
-    load; Sweep page: Transient, C and R_load).  The capacitor starts
-    discharged, and it discharges into the load with R_load C = 1 ms = 100
-    periods: the first cycles are a start-up - the diode carries large
-    charging currents and the load voltage creeps up cycle after cycle.
-    'Stabilized cycles' (on here) runs until a cycle repeats the one before
-    to 1e-3 and reports the numbers, plot and maps of that periodic state:
-    the capacitor's slow approach is extrapolated (Aitken, from its voltage
-    at the cycle ends), so it takes ~15 cycles where plain cycling needs
-    ~80.  In the periodic state the diode conducts only in short pulses near
-    the source's peaks (the load voltage, ~79 V, plus the forward drop and
-    the 5 ohm), and every turn-off is a reverse recovery that pulls Q_rr back
-    out of the capacitor - part of the ~0.9 V ripple.  The Transient tab
-    shades the stabilized cycles; 'only the stabilized cycles' hides the
-    start-up.  Switch Stabilized cycles off (and set the periods) to watch
-    the start-up itself."""
+    Device: the same 600 V PiN diode (10 mm2, lifetime 1 us) on a +-100 V, 100 kHz sine through
+    5 Ohm, charging 5 uF with 200 Ohm across it (R_load C = 1 ms = 100 periods; Sweep page:
+    Transient, C and R_load). 'Stabilized cycles' is on.
+    Run: Run cycles until one repeats the one before to 1e-3; the capacitor's slow approach is
+    extrapolated (Aitken), so it takes ~15 cycles where plain cycling needs ~80.
+    Look at: Transient (the stabilized cycles shaded; 'only the stabilized cycles' hides the
+    start-up), the time slider.
+    Expect: a load voltage of ~79 V with a ~0.9 V ripple; the diode conducts only in short pulses
+    near the source's peaks, and every turn-off is a reverse recovery that pulls Q_rr back out of the
+    capacitor (part of the ripple).
+    Try: Stabilized cycles off and 20 periods (the start-up itself); C = 1 uF (a larger ripple).
+    Limits: ideal source and passive parts; isothermal; 1-D diode.
+    Sources: Skelboe 1980; Aitken 1926; Lutz et al. 2018."""
+    # Design notes (the description before 0.3.0):
+    # Time domain: a half-wave rectifier with a smoothing capacitor -
+    # stabilized cycles.
+    #
+    # The same 600 V PiN diode (10 mm^2, lifetime 1 us) on a +-100 V, 100 kHz
+    # sine through 5 ohm charges a 5 uF capacitor with 200 ohm across it (the
+    # load; Sweep page: Transient, C and R_load).  The capacitor starts
+    # discharged, and it discharges into the load with R_load C = 1 ms = 100
+    # periods: the first cycles are a start-up - the diode carries large
+    # charging currents and the load voltage creeps up cycle after cycle.
+    # 'Stabilized cycles' (on here) runs until a cycle repeats the one before
+    # to 1e-3 and reports the numbers, plot and maps of that periodic state:
+    # the capacitor's slow approach is extrapolated (Aitken, from its voltage
+    # at the cycle ends), so it takes ~15 cycles where plain cycling needs
+    # ~80.  In the periodic state the diode conducts only in short pulses near
+    # the source's peaks (the load voltage, ~79 V, plus the forward drop and
+    # the 5 ohm), and every turn-off is a reverse recovery that pulls Q_rr back
+    # out of the capacitor - part of the ~0.9 V ripple.  The Transient tab
+    # shades the stabilized cycles; 'only the stabilized cycles' hides the
+    # start-up.  Switch Stabilized cycles off (and set the periods) to watch
+    # the start-up itself.
     t=_tr_pin(1e-6)
     t.update(run="transient",tran=dict(tgt="Anode",wave=dict(kind="sine",v0=-100.,v1=100.,f=1e5,td=0.),
                                        circ=dict(kind="RL",R=5.,L=0.,C=5e-6,Rp=200.),periods=10.,rtol=1e-3,
@@ -2537,63 +3234,112 @@ def _bv_bjt(mode):
                    "ceo":"BV_CEO: NPN collector sweep, base open (floating, I = 0)"}[mode]+" - impact ionisation on")
     return t
 def T_fx_snap_bjt():
-    """Snapback: NPN, base shorted to the emitter (current drive).
+    """Snapback: an NPN with its base shorted to the emitter, driven by a current through breakdown.
 
-    The BV_CES transistor of 'Avalanche: NPN BV_CBO, BV_CES, BV_CEO' (3 um
-    collector at 1e16, base and emitter at 0 V, impact ionisation on) with
-    its collector driven by a current instead of a voltage (Sweep page:
-    Drive = current, 1 pA to 30 uA per cell, 43 log steps; the voltage is
-    solved with the device).  The voltage first rises with the leakage; at
-    34.3 V (0.23 uA per cell) the avalanche holes flowing to the base contact
-    turn the emitter edge on and the transistor takes over: the voltage
-    falls while the current rises - snapback - to a holding voltage of
-    31.9 V at 5.9 uA, then rises again as the electrons crossing the
-    collector's depletion layer add their space charge.  A voltage sweep of
-    the same device runs away at ~34 V and cannot follow this branch.  The
-    base contact sits 0.5 um from the emitter, so the base resistance is low
-    and the snapback shallow; it would fall towards BV_CEO (~21 V, the open
-    base) with a larger one.  Drive = arc length traces the same curve from
-    0 V without a current range.  Isothermal: no second (thermal)
-    breakdown."""
+    Device: the BV_CES transistor of 'Avalanche: NPN BV_CBO, BV_CES, BV_CEO' (3 um collector at
+    1e16, base and emitter at 0 V, impact ionisation on), its collector driven by a current.
+    Run: Run solves 0 V; Sweep is a current drive, 1 pA to 30 uA per cell in 43 log steps (the
+    voltage is solved with the device).
+    Look at: I-V (the voltage against the current), 3D Slicer log10 G avalanche and log10(n).
+    Expect: the voltage rises with the leakage to 34.3 V (0.23 uA per cell), where the avalanche
+    holes turn the emitter edge on and the transistor takes over: the voltage falls while the
+    current rises (snapback) to a holding voltage of 31.9 V at 5.9 uA, then rises again as the
+    electrons crossing the depletion layer add their space charge. A voltage sweep runs away at
+    ~34 V and cannot follow this branch.
+    Try: Sweep page: Drive = arc length (the same curve from 0 V); the base contact further from
+    the emitter (a deeper snapback, towards BV_CEO ~21 V).
+    Limits: isothermal: no second (thermal) breakdown.
+    Sources: Amerasekera and Duvvury 2002; Keller 1977."""
+    # Design notes (the description before 0.3.0):
+    # Snapback: NPN, base shorted to the emitter (current drive).
+    #
+    # The BV_CES transistor of 'Avalanche: NPN BV_CBO, BV_CES, BV_CEO' (3 um
+    # collector at 1e16, base and emitter at 0 V, impact ionisation on) with
+    # its collector driven by a current instead of a voltage (Sweep page:
+    # Drive = current, 1 pA to 30 uA per cell, 43 log steps; the voltage is
+    # solved with the device).  The voltage first rises with the leakage; at
+    # 34.3 V (0.23 uA per cell) the avalanche holes flowing to the base contact
+    # turn the emitter edge on and the transistor takes over: the voltage
+    # falls while the current rises - snapback - to a holding voltage of
+    # 31.9 V at 5.9 uA, then rises again as the electrons crossing the
+    # collector's depletion layer add their space charge.  A voltage sweep of
+    # the same device runs away at ~34 V and cannot follow this branch.  The
+    # base contact sits 0.5 um from the emitter, so the base resistance is low
+    # and the snapback shallow; it would fall towards BV_CEO (~21 V, the open
+    # base) with a larger one.  Drive = arc length traces the same curve from
+    # 0 V without a current range.  Isothermal: no second (thermal)
+    # breakdown.
     t=_bv_bjt("ces")
     t.update(ivdrive="current",ivI0=1e-12,ivI1=3e-5,ivN=43,ivS=0.,ivE=60.,
              desc="Snapback: NPN collector driven by a current, base shorted to the emitter - the voltage triggers at "
                   "~34 V and snaps back (impact ionisation on; Sweep page: Drive = current)")
     return t
 def T_fx_bv_bjt():
-    """Avalanche breakdown: NPN BV_CBO, BV_CES and BV_CEO.
+    """Avalanche: NPN breakdown three ways - BV_CBO, BV_CES and BV_CEO of one transistor.
 
-    The planar NPN with a thick (3 um, 1e16 cm^-3) collector, impact
-    ionisation on, the collector swept from 0 to 60 V in 2 V steps.  Three
-    variants (A/B compare: pick two) differ only in what the base and
-    emitter do:
-    - BV_CES (this one): the base shorted to the emitter, both at 0 V.  The
-      holes the avalanche makes flow out to the base contact - sideways
-      under the emitter, through the thin base - and the voltage they drop
-      there turns the emitter edge on: the transistor amplifies the
-      multiplication, and the current runs away at ~34 V.
-    - BV_CEO: the base open (a floating terminal, I = 0 - the Sweep page's
-      'Floating terminal').  All the holes go into the base, forward-bias
-      the emitter and return multiplied by the transistor's gain: the
-      current runs away once M = 1 + 1/beta, at ~21 V (between 20 and 22 V,
-      the base floating up to 0.9 V) - close to Miller's estimate
-      BV_CBO / beta^(1/n) with beta ~ 40, n ~ 4.
-    - BV_CBO: the collector-base junction on its own (the emitter left out,
-      as an open emitter carries no current): ~56 V - a little above the
-      52 V of the p+/n diode template, as the 1e17 base takes a share of
-      the voltage.
-    BV_CBO > BV_CES > BV_CEO: the order of every bipolar transistor's
-    voltage ratings.  Below breakdown the leakage of this small section is
-    under the current resolution (grey points); the open base's voltage is
-    drawn on the semi-log panel's right axis.  ~0.5-2 min per variant, most
-    of it in the failed points at breakdown."""
+    Device: the planar NPN with a thick collector (3 um, 1e16), impact ionisation on; the collector
+    swept from 0 to 60 V in 2 V steps. A 2 x 3.75 um section, 200 nm deep.
+    Run: Run solves 0 V; Sweep is the collector, with the base shorted to the emitter (BV_CES).
+    Look at: I-V (semi-log; a floating base's voltage on the right axis), 3D Slicer log10 G
+    avalanche.
+    Expect: BV_CES ~34 V: the avalanche holes flowing to the base contact turn the emitter edge on.
+    Variants: BV_CEO (the base floating, I = 0) runs away once M = 1 + 1/beta, at ~21 V (Miller:
+    BV_CBO / beta^(1/n), beta ~40, n ~4); BV_CBO (the emitter left out) at ~56 V (I-V tab, A/B
+    compare). BV_CBO > BV_CES > BV_CEO: the order of every bipolar transistor's ratings.
+    Try: the Snapback template (the BV_CES transistor on a current drive).
+    Limits: below breakdown the leakage is under the resolution floor (grey points); ~0.5-2 min per
+    variant, most of it in the failed points at breakdown; isothermal.
+    Sources: Miller 1955; Sze and Ng 2007; Amerasekera and Duvvury 2002."""
+    # Design notes (the description before 0.3.0):
+    # Avalanche breakdown: NPN BV_CBO, BV_CES and BV_CEO.
+    #
+    # The planar NPN with a thick (3 um, 1e16 cm^-3) collector, impact
+    # ionisation on, the collector swept from 0 to 60 V in 2 V steps.  Three
+    # variants (A/B compare: pick two) differ only in what the base and
+    # emitter do:
+    # - BV_CES (this one): the base shorted to the emitter, both at 0 V.  The
+    #   holes the avalanche makes flow out to the base contact - sideways
+    #   under the emitter, through the thin base - and the voltage they drop
+    #   there turns the emitter edge on: the transistor amplifies the
+    #   multiplication, and the current runs away at ~34 V.
+    # - BV_CEO: the base open (a floating terminal, I = 0 - the Sweep page's
+    #   'Floating terminal').  All the holes go into the base, forward-bias
+    #   the emitter and return multiplied by the transistor's gain: the
+    #   current runs away once M = 1 + 1/beta, at ~21 V (between 20 and 22 V,
+    #   the base floating up to 0.9 V) - close to Miller's estimate
+    #   BV_CBO / beta^(1/n) with beta ~ 40, n ~ 4.
+    # - BV_CBO: the collector-base junction on its own (the emitter left out,
+    #   as an open emitter carries no current): ~56 V - a little above the
+    #   52 V of the p+/n diode template, as the 1e17 base takes a share of
+    #   the voltage.
+    # BV_CBO > BV_CES > BV_CEO: the order of every bipolar transistor's
+    # voltage ratings.  Below breakdown the leakage of this small section is
+    # under the current resolution (grey points); the open base's voltage is
+    # drawn on the semi-log panel's right axis.  ~0.5-2 min per variant, most
+    # of it in the failed points at breakdown.
     return _bv_bjt("ces")
 
 def T_rw_mosfet_irlz44n():
-    """Si logic-level power MOSFET, 55 V / 47 A class (IRLZ44N-like).
-    One planar VDMOS half-cell with a JFET window. Epi Nd=8e15 cm^-3, 4.5 um
-    -> BV_ideal ~ 63 V (margin over the 55 V rating, as in real parts).
-    Gate work function 4.1 eV (n+ poly) gives a logic-level Vth."""
+    """RW: IRLZ44N class - a 55 V logic-level power MOSFET, one planar VDMOS cell with box-shaped dopings.
+
+    Device: a VDMOS half-cell with a JFET window: p-body (2e17), n+ source, n+ poly gate (4.1 eV,
+    logic-level V_th), n- epi 8e15 x 4.5 um (BV_ideal ~63 V, margin over the 55 V rating), n+
+    substrate. A 4 x 8 um cell, 400 nm deep.
+    Run: Run solves V_GS = 5 V, V_DS = 2 V; Sweep is the output curve, V_DS 0 to 10 V.
+    Look at: I-V (output curve; R_on,sp in the analysis panel), Current.
+    Expect: 790 A/cm2 at V_DS = 2 V; R_on,sp 2.2 mOhm cm2 at V_GS = 5 V and ~1.2 at 10 V.
+    Variants: 'RW: Si MOSFET 55V (IRLZ44N), diffused' has diffused Gaussian body and source profiles
+    through the same mask edge (a graded channel, a lower V_th); the self-heating and circuit
+    templates use this cell.
+    Try: Gate = 10 V (the data sheet's R_DS(on) condition); Sweep = Gate, 0 to 5 V.
+    Limits: check warns that the gates have no surface-mobility model (on-current ~30-50 % high);
+    isothermal; per-cell currents (scale by die area).
+    Sources: Baliga 2019; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Si logic-level power MOSFET, 55 V / 47 A class (IRLZ44N-like).
+    # One planar VDMOS half-cell with a JFET window. Epi Nd=8e15 cm^-3, 4.5 um
+    # -> BV_ideal ~ 63 V (margin over the 55 V rating, as in real parts).
+    # Gate work function 4.1 eV (n+ poly) gives a logic-level Vth.
     Lx,Ly,Lz = 4000., 8000., 400.; Nx,Ny,Nz = 44, 150, 4
     body_d, src_d, sub_top = 1200., 300., 6000.
     src_w, tap_w, jfet_hw  = 800., 300., 600.
@@ -2622,20 +3368,36 @@ def T_rw_mosfet_irlz44n():
                 desc="Si logic-level power MOSFET 55V (IRLZ44N-like) planar VDMOS cell")
 
 def T_rw_mosfet_irlz44n_diffused():
-    """The IRLZ44N-like VDMOS cell with diffused, self-aligned p-body and n+
-    source (Regions page: doping profiles) instead of boxes.  Both are
-    implanted through the same mask edge - the gate poly edge - and driven
-    in: the p-body (Gaussian, 8e17 at the surface, Lv 570 nm: junction
-    ~1.22 um deep) spreads 0.8 Lv sideways, the shallow n+ source (1e20,
-    Lv 120 nm: ~0.3 um) much less, and the channel is the difference of the
-    two lateral diffusions at the surface (~0.55 um).  Its doping falls from
-    ~2e17 at the source to the epi's level at the JFET window: the threshold
-    is set by the source end, V_GS(th) ~1.3 V at 250 uA per die (datasheet
-    1.0-2.0 V; the box version's uniform 2e17 gives ~2 V), and R_on,sp at
-    V_GS 10 V is ~0.85 mOhm cm2 against the box version's 1.16 - its channel
-    is lightly doped where it meets the drift region, as in real DMOS.  The
-    epi, substrate, p+ taps, JFET window (1.2 um at the surface) and gate
-    oxide are those of the box version, which stays as its A/B twin."""
+    """RW: IRLZ44N class, diffused - the same VDMOS cell with diffused, self-aligned body and source.
+
+    Device: the box version's epi, substrate, p+ taps, JFET window (1.2 um) and gate oxide, with a
+    Gaussian p-body (8e17 at the surface, junction ~1.22 um deep) and n+ source (1e20, ~0.3 um)
+    implanted through the gate edge and driven in (Regions page: doping profiles). The channel is the
+    difference of their lateral diffusions, ~0.55 um, its doping falling from ~2e17 at the source to
+    the epi's at the JFET window.
+    Run: Run solves V_GS = 5 V, V_DS = 2 V; Sweep is the output curve, V_DS 0 to 10 V.
+    Look at: 3D Slicer net doping (the graded channel), Current, I-V.
+    Expect: V_GS(th) ~1.3 V at 250 uA per die (data sheet 1.0-2.0 V; the box version ~2 V); R_on,sp at
+    V_GS = 10 V ~0.85 mOhm cm2 against the box version's 1.16.
+    Variants: 'RW: Si MOSFET 55V (IRLZ44N)' is the box-doped A/B twin.
+    Try: Gate = 10 V (the data sheet's R_DS(on) condition); Sweep = Gate, 0 to 5 V.
+    Limits: check warns that the gates have no surface-mobility model; isothermal; per-cell currents.
+    Sources: Baliga 2019; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # The IRLZ44N-like VDMOS cell with diffused, self-aligned p-body and n+
+    # source (Regions page: doping profiles) instead of boxes.  Both are
+    # implanted through the same mask edge - the gate poly edge - and driven
+    # in: the p-body (Gaussian, 8e17 at the surface, Lv 570 nm: junction
+    # ~1.22 um deep) spreads 0.8 Lv sideways, the shallow n+ source (1e20,
+    # Lv 120 nm: ~0.3 um) much less, and the channel is the difference of the
+    # two lateral diffusions at the surface (~0.55 um).  Its doping falls from
+    # ~2e17 at the source to the epi's level at the JFET window: the threshold
+    # is set by the source end, V_GS(th) ~1.3 V at 250 uA per die (datasheet
+    # 1.0-2.0 V; the box version's uniform 2e17 gives ~2 V), and R_on,sp at
+    # V_GS 10 V is ~0.85 mOhm cm2 against the box version's 1.16 - its channel
+    # is lightly doped where it meets the drift region, as in real DMOS.  The
+    # epi, substrate, p+ taps, JFET window (1.2 um at the surface) and gate
+    # oxide are those of the box version, which stays as its A/B twin.
     Lx,Ly,Lz = 4000., 8000., 400.; Nx,Ny,Nz = 44, 150, 4
     sub_top, tap_w, tap_d = 6000., 300., 300.
     xm = 650.                     # mask (poly) edge: the p-body reaches 0.8*570*erfinv(0.98) = 750 nm further
@@ -2664,13 +3426,29 @@ def T_rw_mosfet_irlz44n_diffused():
                 desc="Si power MOSFET 55V (IRLZ44N-like), diffused p-body and n+ source (doping profiles)")
 
 def T_rw_superjunction_600v():
-    """Si superjunction MOSFET, 600 V class (CoolMOS-like), half cell.
-    x=0 is the centre of an n pillar, x=Lx the centre of a p pillar. The
-    drift is charge-balanced n and p pillars (Nd*Wn = Na*Wp, 3e15 x 3 um
-    each): they deplete laterally, so the vertical field is nearly uniform and
-    a 40 um drift holds 600 V with ~1/5 the on-resistance of a conventional
-    design. The p-body sits on the p pillar; the n pillar reaches the surface
-    (JFET region) where the gate-induced channel ends."""
+    """RW: a 600 V silicon superjunction MOSFET (CoolMOS class), half a cell: n and p pillars.
+
+    Device: x = 0 is the centre of an n pillar, x = 6 um the centre of a p pillar: a charge-balanced
+    drift (3e15 x 3 um each) 40 um deep; the p-body sits on the p pillar, the gate's channel ends on
+    the n pillar at the surface. 400 nm deep.
+    Run: Run solves V_GS = 10 V, V_DS = 1 V; Sweep is the output curve, V_DS 0 to 4 V.
+    Look at: Current (down the n pillar), I-V; in blocking, Field & Mobility (a flat vertical field).
+    Expect: 58 A/cm2 at 1 V: R_on,sp 17 mOhm cm2, about a quarter of the 74 mOhm cm2 that an ideal
+    plain drift needs for 600 V. The pillars deplete each other sideways, so the field stays nearly
+    uniform down the 40 um.
+    Try: Gate = 0 V, avalanche on, Sweep = Drain to 700 V (blocking, slow); unbalance the pillars
+    (p pillar 3.3e15): the breakdown voltage drops.
+    Limits: check warns that the gate has no surface-mobility model (on-current ~30-50 % high);
+    isothermal.
+    Sources: Fujihira 1997; Baliga 2019."""
+    # Design notes (the description before 0.3.0):
+    # Si superjunction MOSFET, 600 V class (CoolMOS-like), half cell.
+    # x=0 is the centre of an n pillar, x=Lx the centre of a p pillar. The
+    # drift is charge-balanced n and p pillars (Nd*Wn = Na*Wp, 3e15 x 3 um
+    # each): they deplete laterally, so the vertical field is nearly uniform and
+    # a 40 um drift holds 600 V with ~1/5 the on-resistance of a conventional
+    # design. The p-body sits on the p pillar; the n pillar reaches the surface
+    # (JFET region) where the gate-induced channel ends.
     Lx,Ly,Lz = 6000., 44000., 400.; Nx,Ny,Nz = 44, 170, 4
     pill_d, body_d, src_d, sub_top = 41500., 1500., 300., 42000.
     body_x0, src_x0, src_x1 = 2000., 2400., 3400.
@@ -2693,16 +3471,31 @@ def T_rw_superjunction_600v():
                 desc="Si superjunction MOSFET 600V (CoolMOS-like) - charge-balanced pillars, half cell")
 
 def T_rw_igbt_1200v():
-    """Si field-stop trench IGBT, 1200 V / 40 A class (IKW40N120-like).
-    n- base 1.5e14 cm^-3 x 105 um -> BV_ideal ~ 1245 V. The thin n buffer
-    (field stop) lets the field terminate before reaching the collector,
-    which is how modern 1200 V IGBTs stay much thinner than a non-punch-
-    through design would need.  The collector is a lightly doped
-    'transparent' p layer (3e17), as in field-stop IGBTs: it limits the hole
-    injection efficiency, trading V_CE(sat) for switching loss.
-    On-state current is several times a real part's (no inversion-layer
-    mobility degradation, long lifetime); the plasma-dominated solve is the
-    slowest in the library and stops converging near V_CE ~ 2 V."""
+    """RW: IKW40N120 class - a 1200 V field-stop trench IGBT cell.
+
+    Device: a trench gate (n+ poly), p-body with n+ emitters, n- base 1.5e14 x 105 um
+    (BV_ideal ~1245 V), a thin n field stop that ends the field before the collector, and a lightly
+    doped 'transparent' p collector (3e17) that limits the hole injection. A 6 x 115 um cell, 400 nm
+    deep.
+    Run: Run solves V_GE = 15 V, V_CE = 1.5 V; Sweep is the on-state curve, V_CE 0 to 1.8 V (the
+    slowest solve in the library: plasma everywhere).
+    Look at: 3D Slicer log10(p) (the plasma reaching from the collector to the emitter side), I-V.
+    Expect: 235 A/cm2 at 1.5 V and 440 A/cm2 at 1.8 V, several times a real part's: no surface
+    mobility and silicon's default 10 us lifetime.
+    Try: Solver page: SRH lifetime 1 us (V_CE(sat) rises); p collector 1e18 (more injection).
+    Limits: the solve stops converging near V_CE ~2 V; isothermal; per-cell currents.
+    Sources: Baliga 2019; Lutz et al. 2018; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Si field-stop trench IGBT, 1200 V / 40 A class (IKW40N120-like).
+    # n- base 1.5e14 cm^-3 x 105 um -> BV_ideal ~ 1245 V. The thin n buffer
+    # (field stop) lets the field terminate before reaching the collector,
+    # which is how modern 1200 V IGBTs stay much thinner than a non-punch-
+    # through design would need.  The collector is a lightly doped
+    # 'transparent' p layer (3e17), as in field-stop IGBTs: it limits the hole
+    # injection efficiency, trading V_CE(sat) for switching loss.
+    # On-state current is several times a real part's (no inversion-layer
+    # mobility degradation, long lifetime); the plasma-dominated solve is the
+    # slowest in the library and stops converging near V_CE ~ 2 V.
     Lx,Ly,Lz = 6000., 115000., 400.; Nx,Ny,Nz = 36, 200, 3
     body_d, src_d = 3000., 400.
     buf_top, coll_top = 111000., 114000.
@@ -2731,20 +3524,36 @@ def T_rw_igbt_1200v():
                 desc="Si field-stop trench IGBT 1200V (IKW40N120-like) - oxide trench, buried gate (heavy: ~20 s with the auto solver, minutes with the Gummel loop)")
 
 def T_rw_sic_mosfet_900v():
-    """4H-SiC planar power MOSFET, 900 V / 65 mOhm class (C3M0065090D-like).
-    Drift 1.8e16 cm^-3 x 8.5 um -> BV_ideal ~ 930 V. Note how much thinner
-    and more heavily doped the drift is than a Si device of the same rating:
-    that is the 10x critical-field advantage of SiC.
-    Needs V_GS ~ 15-18 V because the SiC/oxide channel mobility is low: the
-    surface model (Solver page: Lombardi, with Coulomb scattering on the
-    trapped interface charge) and NO-annealed band-tail interface traps
-    (D_edge 1.5e13) bring the channel to ~30 cm^2/Vs.  Die: the active area
-    (3.3 mm^2) puts R_DS(on) at the datasheet's 65 mOhm at 25 C and V_GS 15 V
-    with the 350 um substrate (0.70 mOhm cm^2) outside the cell; at 150 C it
-    comes out ~1.5x (datasheet 90 mOhm, x1.38) - the drift region's mobility
-    falls as T^-2.4, the channel's hardly changes.  The output sweep takes a
-    few minutes: towards saturation the trapped interface charge and the
-    field-dependent channel mobility make the solver take small steps."""
+    """RW: C3M class - a 900 V, 65 mOhm planar 4H-SiC power MOSFET.
+
+    Device: drift 1.8e16 x 8.5 um (BV_ideal ~930 V: far thinner and more doped than silicon of the
+    same rating), planar gates at V_GS = 18 V; the channel model is Lombardi with Coulomb scattering
+    on NO-annealed band-tail interface traps (D_edge 1.5e13), ~30 cm2/Vs. A 4 x 11.5 um cell; the
+    die (3.3 mm2 active, a 350 um substrate of 0.70 mOhm cm2) is set on the Device page.
+    Run: Run solves V_GS = 18 V, V_DS = 2 V; Sweep is the output curve, V_DS 0 to 10 V (a few
+    minutes).
+    Look at: I-V (R_DS(on) of the die in the analysis panel), Current, 3D Slicer mobility.
+    Expect: R_DS(on) 65 mOhm at V_GS = 15 V, 25 C (the data sheet's value); at 150 C about 1.5x (data
+    sheet x1.38): the drift's mobility falls as T^-2.4, the channel's hardly at all.
+    Try: Solver page: T = 423 K; Gate = 15 V.
+    Limits: near saturation the trapped interface charge makes the solver take small steps; the die
+    area is fitted, not measured. Isothermal.
+    Sources: Kimoto and Cooper 2014; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # 4H-SiC planar power MOSFET, 900 V / 65 mOhm class (C3M0065090D-like).
+    # Drift 1.8e16 cm^-3 x 8.5 um -> BV_ideal ~ 930 V. Note how much thinner
+    # and more heavily doped the drift is than a Si device of the same rating:
+    # that is the 10x critical-field advantage of SiC.
+    # Needs V_GS ~ 15-18 V because the SiC/oxide channel mobility is low: the
+    # surface model (Solver page: Lombardi, with Coulomb scattering on the
+    # trapped interface charge) and NO-annealed band-tail interface traps
+    # (D_edge 1.5e13) bring the channel to ~30 cm^2/Vs.  Die: the active area
+    # (3.3 mm^2) puts R_DS(on) at the datasheet's 65 mOhm at 25 C and V_GS 15 V
+    # with the 350 um substrate (0.70 mOhm cm^2) outside the cell; at 150 C it
+    # comes out ~1.5x (datasheet 90 mOhm, x1.38) - the drift region's mobility
+    # falls as T^-2.4, the channel's hardly changes.  The output sweep takes a
+    # few minutes: towards saturation the trapped interface charge and the
+    # field-dependent channel mobility make the solver take small steps.
     Lx,Ly,Lz = 4000., 11500., 400.; Nx,Ny,Nz = 44, 130, 4
     body_d, src_d, sub_top = 800., 300., 9500.
     src_w, tap_w, jfet_hw  = 700., 300., 600.
@@ -2777,13 +3586,31 @@ def T_rw_sic_mosfet_900v():
                 desc="4H-SiC planar MOSFET 900V/65mOhm (C3M0065090D-like)")
 
 def T_rw_sic_jbs_1200v():
-    """4H-SiC Junction Barrier Schottky rectifier, 1200 V (C4D-class).
-    Drift 1.2e16 cm^-3 x 12 um -> BV_ideal ~ 1400 V. The p+ grid pinches off
-    the Schottky region under reverse bias, so leakage is far below a plain
-    Schottky while forward drop stays Schottky-like (no minority injection,
-    hence essentially zero reverse-recovery charge).  The anode is one net:
-    Schottky metal (phi_m 5.0 eV, phi_B 1.2 eV) on the n- surface between the
-    grid stripes, ohmic contacts on the p+ stripes."""
+    """RW: C4D class - a 1200 V 4H-SiC junction-barrier Schottky (JBS) rectifier.
+
+    Device: Schottky metal (barrier 1.2 eV) on an n- drift (1.2e16 cm-3, 12 um) between three p+
+    stripes (1e18, 0.5 x 0.5 um, ohmic), one net, Anode; n+ substrate. A 4 x 14.5 um section.
+    Run: Run solves 0 V; Sweep runs the anode from -1400 to +2 V in 33 points (about 30 minutes on
+    4 cores).
+    Look at: Field & Mobility (the stripes pinch off the Schottky gaps from ~4 V reverse), Current
+    (forward), I-V.
+    Expect: 1030 A/cm2 at +2 V, no minority carriers (no recovery charge); the reverse current at the
+    floor (below 1e-7 A/cm2) up to 1.4 kV; at -1400 V a peak field of 3.3 MV/cm at the stripes'
+    bottom corners (1-D, plane junction: 2.5 MV/cm, breakdown at 1.69 kV).
+    Try: Sweep 0 to +2 V in 21 points: the forward curve in seconds (ideality 1.01, 100 A/cm2 at
+    1.1 V).
+    Limits: ideal Schottky contacts: with thermionic emission and barrier tunnelling on (Solver page)
+    the reverse sweep stalls near -3.6 V (for 0.3.1). No impact ionisation. The check's band-to-band
+    warnings (12.6 MV/cm) treat each stripe's side as a 1-D junction across the full voltage.
+    Sources: Baliga 2019 (JBS rectifiers); Kimoto and Cooper 2014; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # 4H-SiC Junction Barrier Schottky rectifier, 1200 V (C4D-class).
+    # Drift 1.2e16 cm^-3 x 12 um -> BV_ideal ~ 1400 V. The p+ grid pinches off
+    # the Schottky region under reverse bias, so leakage is far below a plain
+    # Schottky while forward drop stays Schottky-like (no minority injection,
+    # hence essentially zero reverse-recovery charge).  The anode is one net:
+    # Schottky metal (phi_m 5.0 eV, phi_B 1.2 eV) on the n- surface between the
+    # grid stripes, ohmic contacts on the p+ stripes.
     Lx,Ly,Lz = 4000., 14500., 500.; Nx,Ny,Nz = 40, 130, 4
     sub_top, pp_d, pp_w = 12000., 500., 500.
     regs=[Reg("4H-SiC",0,0,0,Lx,Ly,Lz,          "n",1.2e16,"n drift (1200V)"),
@@ -2800,20 +3627,39 @@ def T_rw_sic_jbs_1200v():
     cons+=[con_part(2,(cx-pp_w/2)/Lx,(cx+pp_w/2)/Lx,0.,1.,0,0.,f"p+ ohmic {k+1}",net="Anode")
            for k,cx in enumerate(cxs)]
     cons.append(con_full(3,0,0.,"Cathode"))
+    # 0.3.0: ideal Schottky contacts (the barrier fixes the carrier densities at the metal). With
+    # thermionic emission and barrier tunnelling on, the reverse sweep stalls near -3.6 V (the SiC JBS
+    # Diode template's does not; the cause is still open, for 0.3.1)
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
-                ivc=0,ivS=-1400.,ivE=2.,ivN=33,bv_thr=0.05,
+                ivc=0,ivS=-1400.,ivE=2.,ivN=33,bv_thr=0.05,models=M_DEFAULT&~(M_TE|M_SBT),
                 dense_x=[],dense_y=[],dense_z=[],
-                desc="4H-SiC JBS rectifier 1200V (C4D-class) - phi_B~1.2 eV")
+                desc="4H-SiC JBS rectifier 1200V (C4D-class) - phi_B~1.2 eV, ideal Schottky contacts")
 
 def T_rw_gan_hemt_rf():
-    """GaN RF power HEMT, 28 V / 10 W class (CGH40010-like), depletion mode.
-    Lg=0.25 um, Lgd=1.55 um. 20 nm undoped Al0.25GaN barrier on GaN with the
-    polarisation sheet charge (+1.2e13 q/cm^2) inducing the 2DEG.
-    Ni Schottky gate, phi_m = 5.1 eV; pinch-off near -3...-4 V.
-    No field plate here: at V_D = 28 V the peak field at the drain-side gate
-    edge (~7 MV/cm) exceeds GaN's ~3.3 MV/cm critical field - real parts
-    spread it with gate/source field plates (impact ionisation is off here;
-    the Solver page switches it on)."""
+    """RW: CGH40010 class - a 28 V, 10 W GaN RF power HEMT (depletion mode), at its RF bias.
+
+    Device: a 20 nm undoped Al0.25GaN barrier on GaN (polarisation charge +1.2e13 q/cm2), a Ni
+    Schottky gate (5.1 eV) with L_g = 0.25 um and L_gd = 1.55 um, n+ source and drain contacts. A
+    3.5 um section, 400 nm deep.
+    Run: Run solves V_G = -2 V, V_DS = 28 V; Sweep is the output curve, V_DS 0 to 40 V (~3 min).
+    Look at: Field & Mobility (the field at the drain-side gate edge), Bands, I-V.
+    Expect: 0.62 mA per cell (1.6 A/mm) at 28 V, rising from 0.31 mA at 2 V to 0.73 mA at 40 V
+    (drain-induced barrier lowering under the short gate); pinch-off near -3 to -4 V. The peak field
+    is 7 MV/cm at 28 V, twice GaN's ~3.3 MV/cm critical field.
+    Try: Sweep = Gate, 0 to -5 V (the transfer curve at 28 V); Solver page: avalanche on.
+    Limits: no field plates, which real parts use to spread that peak; impact ionisation off by
+    default; the gate leaks -1.2 uA per cell at 28 V through the high-field barrier. No traps, no
+    self-heating.
+    Sources: Mishra et al. 2008; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # GaN RF power HEMT, 28 V / 10 W class (CGH40010-like), depletion mode.
+    # Lg=0.25 um, Lgd=1.55 um. 20 nm undoped Al0.25GaN barrier on GaN with the
+    # polarisation sheet charge (+1.2e13 q/cm^2) inducing the 2DEG.
+    # Ni Schottky gate, phi_m = 5.1 eV; pinch-off near -3...-4 V.
+    # No field plate here: at V_D = 28 V the peak field at the drain-side gate
+    # edge (~7 MV/cm) exceeds GaN's ~3.3 MV/cm critical field - real parts
+    # spread it with gate/source field plates (impact ionisation is off here;
+    # the Solver page switches it on).
     Lx,Ly,Lz = 3500., 600., 400.; Nx,Ny,Nz = 56, 54, 4
     bar=20.; src_w, drn_x = 500., 3000.
     regs=[
@@ -2833,19 +3679,37 @@ def T_rw_gan_hemt_rf():
                 dense_x=[src_w,1200.,1450.,drn_x],dense_y=[0.,bar,80.],dense_z=[],
                 desc="GaN RF HEMT 28V/10W (CGH40010-like) - Lg=0.25um, polarisation 2DEG")
 def T_rw_gan_hemt_650v():
-    """GaN-on-Si e-mode power HEMT, 650 V class (GS66508-like).
-    Enhancement mode by a p-GaN gate: 70 nm Mg-doped GaN (active Na ~1e18)
-    plus the -sigma of the p-GaN/AlGaN interface lift the conduction band and
-    deplete the 2DEG at V_G=0; elsewhere the surface is passivated (Al2O3
-    stands in for SiN).  The gate contact to the p-GaN is modelled as OHMIC
-    (GIT-like): with a Schottky metal the p-GaN floats between two back-to-back
-    diodes and its DC potential is set by gate leakage, which is not modelled.
-    Expect V_th ~ 1.5-2 V and a rising gate (pin-diode) current above ~3 V.
-    12 nm AlGaN barrier with a net polarisation charge of 8e12 q/cm^2 (typical
-    of the Al~0.2 barriers used under p-GaN gates; a thicker/higher-Al barrier
-    makes the dipole across it so strong that the channel stays on at V_G=0).
-    Blocking voltage is set laterally by Lgd = 15 um (no field plates here,
-    and no impact-ionisation model - fields can be read, BV cannot)."""
+    """RW: GS66508 class - a 650 V GaN-on-Si enhancement-mode power HEMT with a p-GaN gate.
+
+    Device: a 70 nm p-GaN gate (Mg, active 1e18) on a 12 nm AlGaN barrier (net polarisation
+    8e12 q/cm2): with the -8e12 sheet of the p-GaN/AlGaN interface it lifts the conduction band and
+    empties the 2DEG under the gate at V_G = 0. Elsewhere Al2O3 stands in for the SiN passivation.
+    L_g = 0.5 um, L_gd = 15 um; a 20 um section, 500 nm deep.
+    Run: Run solves V_G = 0, V_DS = 1 V (off); Sweep is the transfer curve, V_G 0 to 3 V at
+    V_DS = 1 V.
+    Look at: Bands (a cut through the p-GaN gate), I-V (log scale: Drain and Gate currents).
+    Expect: V_th 1.3 V at 1 mA/mm (the data sheet: 1.7 V typical, 1.1 to 2.6 V), a subthreshold
+    swing of ~75 mV/dec, 86 mA/mm at V_G = 3 V. The gate current rises steeply from 2.8 V, where the
+    p-GaN gate diode turns on.
+    Try: Gate = 3 V and Sweep = Drain, 0 to 10 V (the output curve).
+    Limits: the gate contact to the p-GaN is ohmic (GIT-like): a Schottky metal would leave the p-GaN
+    floating, set by gate leakage that is not modelled. No impact ionisation and no field plates:
+    fields can be read, the breakdown voltage cannot.
+    Sources: Mishra et al. 2008; Ambacher et al. 1999; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # GaN-on-Si e-mode power HEMT, 650 V class (GS66508-like).
+    # Enhancement mode by a p-GaN gate: 70 nm Mg-doped GaN (active Na ~1e18)
+    # plus the -sigma of the p-GaN/AlGaN interface lift the conduction band and
+    # deplete the 2DEG at V_G=0; elsewhere the surface is passivated (Al2O3
+    # stands in for SiN).  The gate contact to the p-GaN is modelled as OHMIC
+    # (GIT-like): with a Schottky metal the p-GaN floats between two back-to-back
+    # diodes and its DC potential is set by gate leakage, which is not modelled.
+    # Expect V_th ~ 1.5-2 V and a rising gate (pin-diode) current above ~3 V.
+    # 12 nm AlGaN barrier with a net polarisation charge of 8e12 q/cm^2 (typical
+    # of the Al~0.2 barriers used under p-GaN gates; a thicker/higher-Al barrier
+    # makes the dipole across it so strong that the channel stays on at V_G=0).
+    # Blocking voltage is set laterally by Lgd = 15 um (no field plates here,
+    # and no impact-ionisation model - fields can be read, BV cannot).
     Lx,Ly,Lz = 20000., 1200., 500.; Nx,Ny,Nz = 70, 60, 4
     cap=70.; bar=12.; src_w, drn_x = 1500., 18000.; g0,g1=2500.,3000.
     regs=[
@@ -2872,11 +3736,28 @@ def T_rw_gan_hemt_650v():
                 dense_x=[src_w,g0,g1,drn_x],dense_y=[cap,cap+bar,cap+100],dense_z=[],
                 desc="GaN e-mode HEMT 650V (GS66508-like) - p-GaN gate (ohmic), polarisation 2DEG; sweep V_G")
 def T_rw_ir_led_870():
-    """AlGaAs/GaAs double-heterostructure IR emitter, ~870 nm (TSAL6200-like).
-    GaAs active layer (Eg=1.42 eV -> 873 nm) confined between wider-gap
-    Al(0.3)GaAs claddings, which is what gives a DH LED its high internal
-    efficiency: carriers are trapped in the active layer instead of diffusing
-    away. Used in every IR remote control and optocoupler."""
+    """RW: an 870 nm AlGaAs/GaAs double-heterostructure IR LED (TSAL6200 class).
+
+    Device: a 300 nm GaAs active layer (1e15, E_g 1.42 eV: 873 nm) between p- and n-Al0.3GaAs
+    claddings (1e18, 500 nm each) on an n+ GaAs substrate; anode on top, cathode underneath. The
+    claddings' wider gap traps the carriers in the active layer, which is what gives a DH LED its
+    internal efficiency.
+    Run: Run solves 0 V; Sweep is the anode from -3 to +1.8 V.
+    Look at: Bands at +1.3 V (the wells that hold electrons and holes in the active layer),
+    3D Slicer log10|R|, I-V.
+    Expect: ideality 1.6 between 0.84 and 1.08 V (recombination in the active layer), 3.5 A/cm2 at
+    1.08 V, 640 A/cm2 at 1.32 V; series resistance bends the curve above ~1.5 V. Reverse -3.9 nA/cm2
+    at -3 V.
+    Try: Regions page: the claddings GaAs (no confinement: the carriers spread out); a 100 nm active
+    layer.
+    Limits: no light output is computed; no photon recycling, no light extraction; isothermal.
+    Sources: Sze and Ng 2007; Adachi 1985."""
+    # Design notes (the description before 0.3.0):
+    # AlGaAs/GaAs double-heterostructure IR emitter, ~870 nm (TSAL6200-like).
+    # GaAs active layer (Eg=1.42 eV -> 873 nm) confined between wider-gap
+    # Al(0.3)GaAs claddings, which is what gives a DH LED its high internal
+    # efficiency: carriers are trapped in the active layer instead of diffusing
+    # away. Used in every IR remote control and optocoupler.
     Lx,Ly,Lz = 1000., 2300., 1000.; Nx,Ny,Nz = 8, 120, 6
     regs=[
         Reg("GaAs",  0,0,0,Lx,Ly,Lz,        "n",2e18,"n+ GaAs substrate"),
@@ -2891,14 +3772,29 @@ def T_rw_ir_led_870():
                 desc="AlGaAs/GaAs DH IR LED ~870nm (TSAL6200-like)")
 
 def T_rw_solar_perc():
-    """Si PERC solar cell (thin-wafer variant).
-    n+ emitter / p base / p+ rear BSF, with a front finger contact and a full
-    rear contact. Base thinned to 60 um (real PERC wafers are 160-180 um) to
-    keep the vertical aspect ratio tractable; the emitter and BSF fields,
-    which set Voc, are unaffected.
-    Light on: AM1.5G, 1 sun, 3 % front reflectance (texture + SiNx); the
-    finger taken as transparent (in this 3 um slice it would shade 30 %,
-    a real grid ~4 %).  No light trapping: the 60 um base absorbs one pass."""
+    """RW: a silicon PERC solar cell, thin-wafer variant (60 um base), one sun AM1.5G.
+
+    Device: n+ emitter / p base / p+ rear back-surface field, a front finger and a full rear
+    contact. The base is 60 um (real PERC wafers are 160-180 um) to keep the cell tractable; the
+    emitter and BSF, which set V_oc, are unchanged. Light: AM1.5G, 1 sun, 3 % front reflectance
+    (texture and SiNx), the finger taken as transparent. A 3 x 61.5 um slice, 500 nm deep.
+    Run: Run solves 0 V under light; Sweep is the rear contact from -0.2 to +0.75 V.
+    Look at: I-V (the solar panel), 3D Slicer log10 G light and log10(n).
+    Expect: J_sc 32.3 mA/cm2, V_oc 0.598 V, FF 0.83, efficiency 15.9 %.
+    Try: Solver page: 'Contacts on that face shade' on (the finger shades 30 % of this slice); SRH
+    lifetime 1 ms (V_oc rises).
+    Limits: no light trapping (the 60 um base absorbs one pass) and the default lifetime, which is
+    why V_oc and J_sc sit below a production cell's (~0.68 V, ~40 mA/cm2); isothermal.
+    Sources: Blakers et al. 1989; Green 2008; ASTM G173-03."""
+    # Design notes (the description before 0.3.0):
+    # Si PERC solar cell (thin-wafer variant).
+    # n+ emitter / p base / p+ rear BSF, with a front finger contact and a full
+    # rear contact. Base thinned to 60 um (real PERC wafers are 160-180 um) to
+    # keep the vertical aspect ratio tractable; the emitter and BSF fields,
+    # which set Voc, are unaffected.
+    # Light on: AM1.5G, 1 sun, 3 % front reflectance (texture + SiNx); the
+    # finger taken as transparent (in this 3 um slice it would shade 30 %,
+    # a real grid ~4 %).  No light trapping: the 60 um base absorbs one pass.
     Lx,Ly,Lz = 3000., 61500., 500.; Nx,Ny,Nz = 20, 170, 4
     regs=[
         Reg("Si",0,0,0,Lx,Ly,Lz,           "p",1.5e16,"p base absorber"),
@@ -2914,17 +3810,33 @@ def T_rw_solar_perc():
                 desc="Si PERC solar cell (thin wafer) - AM1.5G, 1 sun")
 
 def T_rw_thyristor_800v():
-    """Si thyristor / SCR, 800 V class (BT151-like).
-    Four-layer p+ n- p n+ structure: two of the three junctions block in
-    either polarity until a gate pulse turns on the regenerative npn/pnp pair.
-    n- base 3e14 cm^-3 x 60 um -> BV_ideal ~ 740 V.
-    Default: forward biased at V_AK = 2 V, gate at 0 V (blocking: J2 holds the
-    voltage, the n- base floats).  The sweep raises the gate voltage: J3
-    injects, the npn and pnp gains add up and the device LATCHES near
-    V_G ~ 0.65 V (the anode current jumps by ~3 decades; with a voltage-
-    forced gate the latched p-base then sinks current through the gate).
-    For the 400 V blocking state set Anode = 400 V (slower: the floating
-    n- base is resolved by a separate balance step)."""
+    """RW: BT151 class - an 800 V silicon thyristor (SCR), latched on by its gate.
+
+    Device: four layers, p+ anode | n- base (3e14 x 60 um, BV_ideal ~740 V) | p base | n+ cathode,
+    with the gate on the p base beside the cathode. A 10 x 72 um section, 500 nm deep.
+    Run: Run solves V_AK = 2 V with the gate at 0 V: forward blocking, the middle junction holds the
+    voltage and the n- base floats.
+    Look at: I-V (Anode current against the gate voltage, log scale), 3D Slicer log10(n) and log10(p)
+    before and after latching.
+    Expect: Sweep raises the gate from 0 to 1 V: the cathode junction injects, the npn and pnp gains
+    add up and the thyristor latches near V_G = 0.65 V; the anode current jumps by ~3 decades.
+    Try: Anode = 400 V at gate 0 (the blocking state; slower: the floating n- base needs its own
+    balance step).
+    Limits: the gate is voltage-forced, so after latching it sinks current; no avalanche, no turn-off
+    transient, no self-heating.
+    Sources: Baliga 2019; Sze and Ng 2007; data sheets."""
+    # Design notes (the description before 0.3.0):
+    # Si thyristor / SCR, 800 V class (BT151-like).
+    # Four-layer p+ n- p n+ structure: two of the three junctions block in
+    # either polarity until a gate pulse turns on the regenerative npn/pnp pair.
+    # n- base 3e14 cm^-3 x 60 um -> BV_ideal ~ 740 V.
+    # Default: forward biased at V_AK = 2 V, gate at 0 V (blocking: J2 holds the
+    # voltage, the n- base floats).  The sweep raises the gate voltage: J3
+    # injects, the npn and pnp gains add up and the device LATCHES near
+    # V_G ~ 0.65 V (the anode current jumps by ~3 decades; with a voltage-
+    # forced gate the latched p-base then sinks current through the gate).
+    # For the 400 V blocking state set Anode = 400 V (slower: the floating
+    # n- base is resolved by a separate balance step).
     Lx,Ly,Lz = 10000., 72000., 500.; Nx,Ny,Nz = 40, 170, 4
     regs=[
         Reg("Si",0,0,0,Lx,Ly,Lz,           "n",3e14,"n- base (800V)"),
@@ -2947,33 +3859,49 @@ def T_rw_thyristor_800v():
 #  CMOS LOGIC
 # ══════════════════════════════════════════════════════════════
 def T_cmos_inverter():
-    """CMOS inverter, 0.25 um class (VDD = 2.5 V), 2-D cross-section.
+    """CMOS Inverter - a 0.25 um class inverter (V_DD = 2.5 V) in one 2-D section: its transfer curve.
 
-    Twin wells (p-well | n-well, 5e17, 800 nm deep) in a 5e16 p-substrate,
-    separated by a 350 nm shallow-trench isolation (STI).  NMOS: n+ poly gate
-    (phi_m 4.05 eV); PMOS: p+ poly gate (5.17 eV); both on 5 nm SiO2, L = 250 nm,
-    abrupt 150 nm deep n+/p+ source/drain.  Long-channel estimate
-    V_th = V_FB + 2 phi_F + Q_dep/C_ox = +0.47 V (NMOS) / -0.47 V (PMOS);
-    the simulated values are +0.54 V / -0.54 V (+0.48 / -0.49 V with the
-    classical models only: quantum confinement and surface mobility shift the
-    max-g_m threshold).
-
-    Wiring (nets): both gates = "Vin", both drains = "Out", the NMOS source +
-    p+ well tap and the substrate contact = "GND", the PMOS source + n+ well
-    tap = "VDD".
-
-    The sweep is the VOLTAGE TRANSFER CURVE: Vin 0 -> 2.5 V with the Out net
-    FLOATING - at every point Out is solved for zero current (an unloaded
-    output) and the steep part is refined automatically.  The I-V tab shows
-    Vout(Vin), the gain (~21), the switching threshold V_M (~1.06 V), the
-    noise margins and the short-circuit supply-current peak (~15 uA per cell).
-
-    Both transistors have the same width (one cross-section, 200 nm deep in
-    z), so the pull-up is weaker (surface mobility mu_p ~ mu_n/2.5) and V_M
-    sits below VDD/2; real cells make W_p ~ 2-3 W_n to centre it.  Channel
-    mobility includes surface (Lombardi) degradation and the inversion
-    layers are quantum-corrected (MLDA).  A sweep takes 1-3 minutes (each
-    point solves the output node iteratively)."""
+    Device: twin wells (5e17) in a 5e16 p-substrate, separated by shallow-trench isolation; NMOS
+    with an n+ poly gate, PMOS with a p+ poly gate, both on 5 nm SiO2, L = 250 nm. Nets: both gates
+    = Vin, both drains = Out, the NMOS source, its well tap and the substrate = GND, the PMOS source
+    and its well tap = VDD. Both transistors have the same width (200 nm deep).
+    Run: Run solves V_in = 0 (output high); Sweep is V_in from 0 to 2.5 V with Out floating (solved
+    for zero current at every point; the steep part is refined automatically).
+    Look at: I-V (V_out(V_in), the gain, V_M, the noise margins and the supply-current peak).
+    Expect: V_M = 1.07 V, a peak gain of ~22 and a short-circuit peak of 15 uA per cell at
+    V_in = 1.09 V. V_th = +0.54 / -0.54 V; with equal widths the pull-up is weaker (holes' surface
+    mobility ~1/2.5 of electrons'), so V_M sits below V_DD/2.
+    Try: Regions page: n-well 2e17 (a smaller PMOS |V_th| moves V_M towards V_DD/2).
+    Limits: an unloaded output (no load capacitance, so no delays); a sweep takes 1-3 minutes.
+    Sources: Taur and Ning 2009; Lombardi et al. 1988."""
+    # Design notes (the description before 0.3.0):
+    # CMOS inverter, 0.25 um class (VDD = 2.5 V), 2-D cross-section.
+    #
+    # Twin wells (p-well | n-well, 5e17, 800 nm deep) in a 5e16 p-substrate,
+    # separated by a 350 nm shallow-trench isolation (STI).  NMOS: n+ poly gate
+    # (phi_m 4.05 eV); PMOS: p+ poly gate (5.17 eV); both on 5 nm SiO2, L = 250 nm,
+    # abrupt 150 nm deep n+/p+ source/drain.  Long-channel estimate
+    # V_th = V_FB + 2 phi_F + Q_dep/C_ox = +0.47 V (NMOS) / -0.47 V (PMOS);
+    # the simulated values are +0.54 V / -0.54 V (+0.48 / -0.49 V with the
+    # classical models only: quantum confinement and surface mobility shift the
+    # max-g_m threshold).
+    #
+    # Wiring (nets): both gates = "Vin", both drains = "Out", the NMOS source +
+    # p+ well tap and the substrate contact = "GND", the PMOS source + n+ well
+    # tap = "VDD".
+    #
+    # The sweep is the VOLTAGE TRANSFER CURVE: Vin 0 -> 2.5 V with the Out net
+    # FLOATING - at every point Out is solved for zero current (an unloaded
+    # output) and the steep part is refined automatically.  The I-V tab shows
+    # Vout(Vin), the gain (~21), the switching threshold V_M (~1.06 V), the
+    # noise margins and the short-circuit supply-current peak (~15 uA per cell).
+    #
+    # Both transistors have the same width (one cross-section, 200 nm deep in
+    # z), so the pull-up is weaker (surface mobility mu_p ~ mu_n/2.5) and V_M
+    # sits below VDD/2; real cells make W_p ~ 2-3 W_n to centre it.  Channel
+    # mobility includes surface (Lombardi) degradation and the inversion
+    # layers are quantum-corrected (MLDA).  A sweep takes 1-3 minutes (each
+    # point solves the output node iteratively).
     Lx,Ly,Lz = 3000., 1300., 200.; Nx,Ny,Nz = 96, 44, 3
     sd, sti_d, well, xw = 150., 350., 800., 1500.
     tapN,srcN,gN,drnN = (0.,200.),(200.,450.),(450.,700.),(700.,1300.)
@@ -3009,36 +3937,53 @@ def T_cmos_inverter():
                 desc="CMOS inverter 0.25um (VDD 2.5V) - twin well + STI; transfer curve with floating output")
 
 def T_finfet():
-    """Bulk n-FinFET, 22 nm node class (tri-gate), full 3-D, high-k/metal gate.
+    """FinFET - a 22 nm node class bulk n-FinFET (tri-gate), full 3-D, high-k/metal gate.
 
-    x = source -> drain along the fin, y = depth (fin top at y = 5 nm),
-    z = across the fin.  Fin 10 nm wide and 35 nm tall above the STI,
-    L_g = 30 nm.  Gate stack on the top and both sidewalls: 0.5 nm SiO2
-    interfacial layer + 2.5 nm HfO2 (k = 22), EOT = 0.94 nm, and a TiN-like
-    metal gate (phi_m 4.50 eV) - three box electrodes on the net "Gate",
-    swept as one terminal.  The stack is meshed node by node (the template's
-    "nodes"/"clear" keys), so its layers have exactly these thicknesses.
-
-    Physics on (Solver page): quantum confinement (MLDA - the inversion layer
-    sits ~1 nm off the oxide, which raises V_th and thins the effective
-    fin), Lombardi surface mobility and gate tunnelling through the stack.
-
-    The fin is nearly undoped (1e16) - the gate, not the channel doping, sets
-    V_th - and a 3e18 punch-through stopper in the sub-fin (below the gate's
-    reach, 2 nm under the S/D) blocks the leakage path under the fin.  n+
-    (1e20) source/drain fins with contacts on their end faces; 1e18
-    p-substrate, body contact at the bottom.
-
-    Default V_D = 0.8 V; the sweep is the transfer curve I_D(V_G), 0 -> 0.8 V.
-    Simulated: SS = 67 mV/dec, V_th = 0.29 V (constant current 100 nA x W/L,
-    W_eff = 80 nm), I_on ~ 48 uA per fin, I_on/I_off ~ 3e6, DIBL ~ 31 mV/V
-    (set Drain = 0.05 V and sweep again).  Gate leakage through the HfO2
-    stack ~3e-12 A per fin at V_G = V_D = 0.8 V (~0.1 A/cm^2); a SiO2 gate of
-    the same EOT would leak ~1000x more (see the gate-leakage templates).
-    The Structure tab opens on the YZ section through the gate.
-
-    Not modelled: ballistic/quasi-ballistic transport and strain, so I_on is
-    a drift-diffusion (velocity-saturated) estimate."""
+    Device: a fin 10 nm wide and 35 nm tall above the STI, L_g = 30 nm; 0.5 nm SiO2 + 2.5 nm HfO2
+    (EOT 0.94 nm) and a metal gate (4.50 eV) on the top and both sidewalls. A nearly undoped fin
+    (1e16), a 3e18 punch-through stopper below it, n+ source and drain fins, body contact at the
+    bottom. MLDA, Lombardi and gate tunnelling on.
+    Run: Run solves V_G = V_D = 0.8 V; Sweep is the transfer curve I_D(V_G), 0 to 0.8 V.
+    Look at: Structure (the section through the gate), 3D Slicer log10(n) (the inversion layer
+    ~1 nm off the oxide), I-V.
+    Expect: SS 67 mV/dec, V_th 0.27 V (max g_m; 0.29 V at constant current), 45 uA per fin on,
+    1.5e-11 A off (ratio 3e6), DIBL ~29 mV/V; gate leakage 2.6e-12 A per fin through the stack.
+    Variants: 'FinFET (tapered, rounded fin)' has an etched fin profile on the prism mesh.
+    Try: Drain = 0.05 V and sweep again (DIBL); Contacts page: 0.94 nm of SiO2 (~1000x the leakage).
+    Limits: check warns that band-to-band tunnelling is off with 1.2 MV/cm at the drain fin's
+    junction (estimate ~2e-4 A/cm2, negligible). No ballistic transport, no strain.
+    Sources: Hisamoto et al. 2000; Colinge 2004."""
+    # Design notes (the description before 0.3.0):
+    # Bulk n-FinFET, 22 nm node class (tri-gate), full 3-D, high-k/metal gate.
+    #
+    # x = source -> drain along the fin, y = depth (fin top at y = 5 nm),
+    # z = across the fin.  Fin 10 nm wide and 35 nm tall above the STI,
+    # L_g = 30 nm.  Gate stack on the top and both sidewalls: 0.5 nm SiO2
+    # interfacial layer + 2.5 nm HfO2 (k = 22), EOT = 0.94 nm, and a TiN-like
+    # metal gate (phi_m 4.50 eV) - three box electrodes on the net "Gate",
+    # swept as one terminal.  The stack is meshed node by node (the template's
+    # "nodes"/"clear" keys), so its layers have exactly these thicknesses.
+    #
+    # Physics on (Solver page): quantum confinement (MLDA - the inversion layer
+    # sits ~1 nm off the oxide, which raises V_th and thins the effective
+    # fin), Lombardi surface mobility and gate tunnelling through the stack.
+    #
+    # The fin is nearly undoped (1e16) - the gate, not the channel doping, sets
+    # V_th - and a 3e18 punch-through stopper in the sub-fin (below the gate's
+    # reach, 2 nm under the S/D) blocks the leakage path under the fin.  n+
+    # (1e20) source/drain fins with contacts on their end faces; 1e18
+    # p-substrate, body contact at the bottom.
+    #
+    # Default V_D = 0.8 V; the sweep is the transfer curve I_D(V_G), 0 -> 0.8 V.
+    # Simulated: SS = 67 mV/dec, V_th = 0.29 V (constant current 100 nA x W/L,
+    # W_eff = 80 nm), I_on ~ 48 uA per fin, I_on/I_off ~ 3e6, DIBL ~ 31 mV/V
+    # (set Drain = 0.05 V and sweep again).  Gate leakage through the HfO2
+    # stack ~3e-12 A per fin at V_G = V_D = 0.8 V (~0.1 A/cm^2); a SiO2 gate of
+    # the same EOT would leak ~1000x more (see the gate-leakage templates).
+    # The Structure tab opens on the YZ section through the gate.
+    #
+    # Not modelled: ballistic/quasi-ballistic transport and strain, so I_on is
+    # a drift-diffusion (velocity-saturated) estimate.
     Lx,Ly,Lz = 90., 110., 40.; Nx,Ny,Nz = 30, 30, 16
     g0,g1 = 30., 60.                 # gate: x in [30,60) -> L_g = 30 nm
     zf0,zf1 = 15., 25.05             # fin: Si nodes z = 15.0 ... 25.0
@@ -3108,24 +4053,41 @@ def _nmos_leak(stack, pm, Na, ivS, ivE, ivN, desc, tox_note=""):
                 dense_x=[100.,200.],dense_y=[0.,50.],dense_z=[],desc=desc)
 
 def T_finfet_rounded():
-    """Bulk n-FinFET with a REALISTIC fin profile: tapered sidewalls and
-    rounded top corners (22/14 nm node class), full 3-D, high-k/metal gate.
+    """FinFET, tapered and rounded - the same bulk FinFET with an etched fin profile, on the prism mesh.
 
-    Same device as "FinFET (bulk tri-gate)" except the fin shape: 8 nm wide
-    at the top, 12 nm at the STI surface (sidewall angle 86.7 deg, as etched
-    fins are), top corners rounded with r = 3 nm.  The 0.5 nm SiO2 + 2.5 nm
-    HfO2 stack is conformal (constant thickness all round, corners rounded
-    r + t) and the metal gate (phi_m 4.50 eV) fills everything outside it.
-    L_g = 30 nm, n+ source/drain, 3e18 punch-through stopper, body contact
-    at the bottom; V_D = 0.8 V, sweep I_D(V_G) 0 -> 0.8 V.
-
-    The shapes need the TRIANGULAR (prism) mesh (the template opens with
-    it): sloped and rounded interfaces are meshed as they are, with node
-    pairs straddling each interface and the stack layers aligned along the
-    normals.  Rounded corners weaken the corner effect of a sharp fin (field
-    crowding that turns the corners on first) and the taper widens the fin
-    towards its base, so compare V_th, SS and I_on with the sharp template.
-    On the rectangular mesh the same outlines become staircases."""
+    Device: the 'FinFET (bulk tri-gate)' device with a realistic fin: 8 nm wide at the top, 12 nm at
+    the STI (sidewalls at 86.7 deg), top corners rounded with r = 3 nm; a conformal 0.5 nm SiO2 +
+    2.5 nm HfO2 stack and a metal gate (4.50 eV) filling everything outside it. The triangular
+    (prism) mesh follows the sloped and rounded interfaces.
+    Run: Run solves V_G = V_D = 0.8 V; Sweep is I_D(V_G), 0 to 0.8 V.
+    Look at: Structure (the fin section), 3D Slicer log10(n) (no corner hot spots), I-V.
+    Expect: SS 67 mV/dec, V_th 0.27 V (max g_m; 0.30 V at constant current), 43 uA per fin on,
+    1.2e-11 A off (ratio 3.4e6): rounded corners weaken the sharp fin's corner effect and the taper
+    widens the fin towards its base.
+    Variants: 'FinFET (bulk tri-gate)' is the sharp, rectangular twin.
+    Try: Device page: the rectangular mesh (the outlines become staircases).
+    Limits: check warns that band-to-band tunnelling is off with 1.2 MV/cm at the drain fin's
+    junction (estimate ~2e-4 A/cm2, negligible here). No ballistic transport, no strain.
+    Sources: Hisamoto et al. 2000; Colinge 2004."""
+    # Design notes (the description before 0.3.0):
+    # Bulk n-FinFET with a REALISTIC fin profile: tapered sidewalls and
+    # rounded top corners (22/14 nm node class), full 3-D, high-k/metal gate.
+    #
+    # Same device as "FinFET (bulk tri-gate)" except the fin shape: 8 nm wide
+    # at the top, 12 nm at the STI surface (sidewall angle 86.7 deg, as etched
+    # fins are), top corners rounded with r = 3 nm.  The 0.5 nm SiO2 + 2.5 nm
+    # HfO2 stack is conformal (constant thickness all round, corners rounded
+    # r + t) and the metal gate (phi_m 4.50 eV) fills everything outside it.
+    # L_g = 30 nm, n+ source/drain, 3e18 punch-through stopper, body contact
+    # at the bottom; V_D = 0.8 V, sweep I_D(V_G) 0 -> 0.8 V.
+    #
+    # The shapes need the TRIANGULAR (prism) mesh (the template opens with
+    # it): sloped and rounded interfaces are meshed as they are, with node
+    # pairs straddling each interface and the stack layers aligned along the
+    # normals.  Rounded corners weaken the corner effect of a sharp fin (field
+    # crowding that turns the corners on first) and the taper widens the fin
+    # towards its base, so compare V_th, SS and I_on with the sharp template.
+    # On the rectangular mesh the same outlines become staircases.
     Lx,Ly,Lz = 90., 110., 40.; Nx,Ny,Nz = 30, 40, 26
     g0,g1 = 30., 60.
     ytop, ysti, ypts, ybase = 5., 40., 42., 70.
@@ -3159,29 +4121,48 @@ def T_finfet_rounded():
                 desc="Bulk n-FinFET with tapered, rounded fin (8/12nm, r 3nm), conformal SiO2/HfO2 stack; I_D(V_G) at V_D=0.8V")
 
 def T_gaa_nanowire():
-    """Gate-all-around Si nanowire n-FET (nanosheet-era class), full 3-D.
+    """GAA nanowire FET - a round silicon nanowire n-FET with the gate all around it, full 3-D.
 
-    x = source -> drain along the wire; y, z = its cross-section.  A round Si
-    wire 10 nm in diameter, L_g = 20 nm, wrapped completely by 0.6 nm SiO2
-    + 1.9 nm HfO2 (EOT 0.94 nm) and a TiN-like metal gate (phi_m 4.55 eV).
-    n+ (1e20) source/drain wire sections abrupt at the gate edges, 1e15 p
-    channel, SiO2 spacers around the wire outside the gate, contacts on the
-    wire end faces.  V_D = 0.7 V; the sweep is I_D(V_G) 0 -> 0.7 V.
-
-    This is the geometry the TRIANGULAR (prism) mesh is for (the template
-    opens with it): the wire, both stack layers and the gate surface are
-    meshed as true circles - a node pair straddles every interface and the
-    stack's nodes line up along each radius, so the tunnelling paths run
-    straight through it.  Switch the Device page to the rectangular mesh to
-    see the staircase version of the same wire.
-
-    With a gate all around, the channel electrostatics are better than in a
-    tri-gate fin of similar size: SS close to 60 mV/dec and a small DIBL
-    (set Drain = 0.05 V and sweep again).  Quantum confinement (MLDA) moves
-    the electrons ~1 nm off the whole oxide ring; Lombardi surface mobility
-    and gate tunnelling are on.  Not modelled: ballistic transport, strain
-    and the wire's 1-D subband quantisation beyond the MLDA density
-    correction."""
+    Device: a 10 nm Si wire (1e15 p channel), L_g = 20 nm, wrapped by 0.6 nm SiO2 + 1.9 nm HfO2
+    (EOT 0.94 nm) and a metal gate (4.55 eV); n+ source and drain wire sections abrupt at the gate
+    edges, SiO2 spacers, contacts on the wire's end faces. The prism mesh meshes the wire and the
+    stack as true circles.
+    Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G), 0 to 0.7 V.
+    Look at: Structure, 3D Slicer log10(n) on a cross-section (the electron ring ~1 nm inside the
+    oxide), I-V.
+    Expect: SS 65 mV/dec, V_th 0.33 V (max g_m; 0.36 V at constant current), 10.6 uA on, 5.7e-13 A
+    off (ratio 1.9e7), gate leakage 1.9e-12 A: with the gate all around, the electrostatics beat a
+    tri-gate fin of similar size.
+    Try: Drain = 0.05 V and sweep again (a small DIBL); Device page: the rectangular mesh (a
+    staircase wire).
+    Limits: check warns that band-to-band tunnelling is off with 0.9 MV/cm at the source and drain
+    junctions (estimate 3e-5 A/cm2, negligible). No ballistic transport, strain or 1-D subbands
+    beyond the MLDA correction.
+    Sources: Colinge 2004; Oh et al. 2000."""
+    # Design notes (the description before 0.3.0):
+    # Gate-all-around Si nanowire n-FET (nanosheet-era class), full 3-D.
+    #
+    # x = source -> drain along the wire; y, z = its cross-section.  A round Si
+    # wire 10 nm in diameter, L_g = 20 nm, wrapped completely by 0.6 nm SiO2
+    # + 1.9 nm HfO2 (EOT 0.94 nm) and a TiN-like metal gate (phi_m 4.55 eV).
+    # n+ (1e20) source/drain wire sections abrupt at the gate edges, 1e15 p
+    # channel, SiO2 spacers around the wire outside the gate, contacts on the
+    # wire end faces.  V_D = 0.7 V; the sweep is I_D(V_G) 0 -> 0.7 V.
+    #
+    # This is the geometry the TRIANGULAR (prism) mesh is for (the template
+    # opens with it): the wire, both stack layers and the gate surface are
+    # meshed as true circles - a node pair straddles every interface and the
+    # stack's nodes line up along each radius, so the tunnelling paths run
+    # straight through it.  Switch the Device page to the rectangular mesh to
+    # see the staircase version of the same wire.
+    #
+    # With a gate all around, the channel electrostatics are better than in a
+    # tri-gate fin of similar size: SS close to 60 mV/dec and a small DIBL
+    # (set Drain = 0.05 V and sweep again).  Quantum confinement (MLDA) moves
+    # the electrons ~1 nm off the whole oxide ring; Lombardi surface mobility
+    # and gate tunnelling are on.  Not modelled: ballistic transport, strain
+    # and the wire's 1-D subband quantisation beyond the MLDA density
+    # correction.
     Lx,Ly,Lz = 80., 22., 22.; Nx,Ny,Nz = 30, 34, 34
     g0,g1 = 30., 50.
     uc = vc = 11.; R = 5.
@@ -3209,62 +4190,109 @@ def T_gaa_nanowire():
                 desc="GAA Si nanowire n-FET - 10nm round wire, Lg 20nm, SiO2/HfO2 stack wrapped all around; I_D(V_G) at V_D=0.7V")
 
 def T_leak_sio2():
-    """Gate leakage of a 1.2 nm SiO2 gate (planar n-MOSFET, 90 nm node class).
+    """Gate leakage: 1.2 nm SiO2 - direct tunnelling through the gate of a 90 nm-node class n-MOSFET.
 
-    Metal gate (phi_m 4.15 eV) on 1.2 nm SiO2 over a 1e18 p-body, n+ source
-    and drain grounded; the sweep is V_G from -1.5 to +1.5 V and the plotted
-    output is the GATE current (I-V tab: linear and semi-log, J_G at +-0.5 and
-    +-1 V in the parameter list).
-
-    At this thickness electrons tunnel directly through the oxide: at
-    V_G = +1 V (inversion) J_G ~ 80 A/cm^2 (textbook range 1e2-1e3 A/cm^2 for
-    1.2 nm SiO2), rising ~10x for every 0.2 nm less oxide.  The electron
-    current comes from the inversion layer (source and drain feed it - see
-    their currents); at negative V_G (accumulation, V_FB = -0.94 V) electrons
-    tunnel from the gate into the substrate conduction band and holes from
-    the accumulation layer into the gate (~30 A/cm^2 at -1 V).  The gate does
-    not overlap source and drain (an overlap adds edge tunnelling, which
-    dominates at negative V_G).  Compare the high-k template of the same EOT.
-
-    Tunnelling model: Tsu-Esaki with WKB transmission through the stack
-    (SiO2 barrier 3.1 eV, tunnelling mass 0.42 m0), supply from the
-    inversion/accumulation layer's pressure on the interface; direct and
-    Fowler-Nordheim tunnelling in one formula.  MLDA and Lombardi are on."""
+    Device: a metal gate (4.15 eV) on 1.2 nm SiO2 over a 1e18 p-body; n+ source and drain grounded,
+    no gate overlap. A 300 x 150 nm section, 20 nm deep; quantum confinement, Lombardi and gate
+    tunnelling (Tsu-Esaki with WKB through the stack) on.
+    Run: Run solves V_G = 1 V; Sweep is V_G from -1.5 to +1.5 V, and the plotted output is the Gate
+    current.
+    Look at: I-V (semi-log; J_G at +-0.5 and +-1 V in the parameter list), Current (the source and
+    drain feeding the inversion layer).
+    Expect: J_G ~80 A/cm2 at +1 V (inversion; textbook 1e2-1e3 A/cm2 for 1.2 nm SiO2), ~30 A/cm2 at
+    -1 V (accumulation, V_FB = -0.94 V), rising ~10x for every 0.2 nm less oxide.
+    Variants: 'Gate leakage: HfO2 high-k NMOS' has the same EOT in a 4.45 nm high-k stack.
+    Try: Contacts page: oxide 1.0 or 1.4 nm.
+    Limits: direct and Fowler-Nordheim tunnelling only (no trap-assisted leakage); no gate overlap,
+    whose edge tunnelling would dominate at negative V_G.
+    Sources: Lo et al. 1997; Tsu and Esaki 1973."""
+    # Design notes (the description before 0.3.0):
+    # Gate leakage of a 1.2 nm SiO2 gate (planar n-MOSFET, 90 nm node class).
+    #
+    # Metal gate (phi_m 4.15 eV) on 1.2 nm SiO2 over a 1e18 p-body, n+ source
+    # and drain grounded; the sweep is V_G from -1.5 to +1.5 V and the plotted
+    # output is the GATE current (I-V tab: linear and semi-log, J_G at +-0.5 and
+    # +-1 V in the parameter list).
+    #
+    # At this thickness electrons tunnel directly through the oxide: at
+    # V_G = +1 V (inversion) J_G ~ 80 A/cm^2 (textbook range 1e2-1e3 A/cm^2 for
+    # 1.2 nm SiO2), rising ~10x for every 0.2 nm less oxide.  The electron
+    # current comes from the inversion layer (source and drain feed it - see
+    # their currents); at negative V_G (accumulation, V_FB = -0.94 V) electrons
+    # tunnel from the gate into the substrate conduction band and holes from
+    # the accumulation layer into the gate (~30 A/cm^2 at -1 V).  The gate does
+    # not overlap source and drain (an overlap adds edge tunnelling, which
+    # dominates at negative V_G).  Compare the high-k template of the same EOT.
+    #
+    # Tunnelling model: Tsu-Esaki with WKB transmission through the stack
+    # (SiO2 barrier 3.1 eV, tunnelling mass 0.42 m0), supply from the
+    # inversion/accumulation layer's pressure on the interface; direct and
+    # Fowler-Nordheim tunnelling in one formula.  MLDA and Lombardi are on.
     return _nmos_leak([("SiO2",1.2)],4.15,1e18,-1.5,1.5,31,
                       "NMOS gate leakage - 1.2nm SiO2 (direct tunnelling), sweep V_G, plot I_G")
 
 def T_leak_hfo2():
-    """Gate leakage of a high-k stack of the SAME EOT (1.2 nm): 0.5 nm SiO2
-    interfacial layer + 3.95 nm HfO2 (k = 22), metal gate (phi_m 4.15 eV).
+    """Gate leakage: HfO2 high-k - the same transistor and EOT (1.2 nm) with a 4.45 nm high-k stack.
 
-    Identical transistor to "Gate leakage: 1.2nm SiO2 NMOS" - same gate
-    capacitance, same V_th and inversion charge - but the physical dielectric
-    is 4.45 nm thick.  HfO2's conduction-band offset to Si is only 1.5 eV
-    (SiO2: 3.1 eV) and its tunnelling mass is lower (0.18 m0), yet the
-    extra thickness wins: J_G(+1 V) ~ 1.5e-2 A/cm^2, ~5000x below the SiO2
-    gate; the 0.5 nm interfacial SiO2 now carries most of the tunnelling
-    resistance.  This is direct tunnelling only: real stacks also leak through
-    traps in the HfO2 (not modelled) and measured reductions are 1e2-1e4x.
-    This is why the 45 nm node and all later ones moved to high-k/metal gates.
-
-    Change the stack on the Contacts page (e.g. 'SiO2 0.8, HfO2 2.2') to see
-    how the interfacial layer dominates the leakage."""
+    Device: 0.5 nm SiO2 interfacial layer + 3.95 nm HfO2 (k = 22) under a metal gate (4.15 eV): the
+    same gate capacitance, V_th and inversion charge as the 1.2 nm SiO2 template. HfO2's band offset
+    is only 1.5 eV (SiO2 3.1 eV) and its tunnelling mass 0.18 m0, but the extra thickness wins.
+    Run: Run solves V_G = 1 V; Sweep is V_G from -1.5 to +1.5 V (Gate current).
+    Look at: I-V (semi-log); Bands across the stack (the two barriers).
+    Expect: J_G(+1 V) ~1.5e-2 A/cm2, ~5000x below the SiO2 gate; the 0.5 nm interfacial SiO2 now
+    carries most of the tunnelling resistance. Measured reductions are 1e2-1e4x: why the 45 nm node
+    and later ones moved to high-k/metal gates.
+    Variants: 'Gate leakage: 1.2nm SiO2 NMOS' is the SiO2 twin.
+    Try: Contacts page: stack 'SiO2 0.8, HfO2 2.2' (the interfacial layer dominates the leakage).
+    Limits: direct tunnelling only; real stacks also leak through traps in the HfO2 (not modelled).
+    Sources: Robertson 2004; Lo et al. 1997."""
+    # Design notes (the description before 0.3.0):
+    # Gate leakage of a high-k stack of the SAME EOT (1.2 nm): 0.5 nm SiO2
+    # interfacial layer + 3.95 nm HfO2 (k = 22), metal gate (phi_m 4.15 eV).
+    #
+    # Identical transistor to "Gate leakage: 1.2nm SiO2 NMOS" - same gate
+    # capacitance, same V_th and inversion charge - but the physical dielectric
+    # is 4.45 nm thick.  HfO2's conduction-band offset to Si is only 1.5 eV
+    # (SiO2: 3.1 eV) and its tunnelling mass is lower (0.18 m0), yet the
+    # extra thickness wins: J_G(+1 V) ~ 1.5e-2 A/cm^2, ~5000x below the SiO2
+    # gate; the 0.5 nm interfacial SiO2 now carries most of the tunnelling
+    # resistance.  This is direct tunnelling only: real stacks also leak through
+    # traps in the HfO2 (not modelled) and measured reductions are 1e2-1e4x.
+    # This is why the 45 nm node and all later ones moved to high-k/metal gates.
+    #
+    # Change the stack on the Contacts page (e.g. 'SiO2 0.8, HfO2 2.2') to see
+    # how the interfacial layer dominates the leakage.
     return _nmos_leak([("SiO2",0.5),("HfO2",3.95)],4.15,1e18,-1.5,1.5,31,
                       "NMOS gate leakage - SiO2/HfO2 high-k stack, EOT 1.2nm; sweep V_G, plot I_G")
 
 def T_fowler_nordheim():
-    """Fowler-Nordheim tunnelling through 8 nm SiO2 (thick-oxide MOSFET).
+    """Fowler-Nordheim: 8 nm SiO2 - tunnelling into the oxide's conduction band at high gate fields.
 
-    Direct tunnelling through 8 nm is negligible; once the oxide drop exceeds
-    the 3.1 eV barrier the barrier turns triangular and electrons from the
-    inversion layer tunnel into the oxide conduction band (Fowler-Nordheim):
-    J = A E^2 exp(-B/E) with B ~ 240 MV/cm for SiO2 (m_ox = 0.42 m0).  The
-    sweep takes V_G from 4 to 10 V (oxide field up to ~12 MV/cm, around the
-    breakdown field of real SiO2): the gate current rises over ~8 decades,
-    ~1e-9 A/cm^2 at 5 V to ~0.4 A/cm^2 at 10 V - the regime used to program
-    flash memory cells, and the reason oxide fields above ~5 MV/cm degrade
-    MOS gates in operation.  Plot ln(J/E^2) against 1/E (export the sweep)
-    for the straight Fowler-Nordheim line."""
+    Device: an n-MOSFET section with 8 nm SiO2: direct tunnelling through it is negligible. Once the
+    oxide drop exceeds the 3.1 eV barrier, the barrier turns triangular and inversion-layer electrons
+    tunnel into the oxide conduction band: J = A E^2 exp(-B/E), B ~240 MV/cm (m_ox = 0.42 m0).
+    Run: Run solves V_G = 1 V; Sweep is V_G from 4 to 10 V (oxide field up to ~12 MV/cm, near
+    real SiO2's breakdown), output the Gate current.
+    Look at: I-V (semi-log), Bands across the oxide at 8 V (the triangular barrier).
+    Expect: the gate current rises over ~8 decades, ~1e-9 A/cm2 at 5 V to ~0.4 A/cm2 at 10 V: the
+    regime that programs flash cells, and why fields above ~5 MV/cm wear out gates in use.
+    Try: export the sweep and plot ln(J/E^2) against 1/E (a straight Fowler-Nordheim line); oxide
+    6 nm.
+    Limits: no oxide breakdown, charge trapping or wear-out; currents per 20 nm-deep cell.
+    Sources: Lenzlinger and Snow 1969; Fowler and Nordheim 1928."""
+    # Design notes (the description before 0.3.0):
+    # Fowler-Nordheim tunnelling through 8 nm SiO2 (thick-oxide MOSFET).
+    #
+    # Direct tunnelling through 8 nm is negligible; once the oxide drop exceeds
+    # the 3.1 eV barrier the barrier turns triangular and electrons from the
+    # inversion layer tunnel into the oxide conduction band (Fowler-Nordheim):
+    # J = A E^2 exp(-B/E) with B ~ 240 MV/cm for SiO2 (m_ox = 0.42 m0).  The
+    # sweep takes V_G from 4 to 10 V (oxide field up to ~12 MV/cm, around the
+    # breakdown field of real SiO2): the gate current rises over ~8 decades,
+    # ~1e-9 A/cm^2 at 5 V to ~0.4 A/cm^2 at 10 V - the regime used to program
+    # flash memory cells, and the reason oxide fields above ~5 MV/cm degrade
+    # MOS gates in operation.  Plot ln(J/E^2) against 1/E (export the sweep)
+    # for the straight Fowler-Nordheim line.
     return _nmos_leak([("SiO2",8.0)],4.15,5e17,4.,10.,25,
                       "Fowler-Nordheim tunnelling through 8nm SiO2 - sweep V_G 4-10V, plot I_G")
 
@@ -3425,21 +4453,150 @@ def sce_lambda(arch):
     W=np.sqrt(2*11.7*8.854e-14*2*phiF/(1.602e-19*Na))*1e7
     return float(np.sqrt(r*SCE_TOX_EOT*W))
 
-_SCE_DOC_COMMON="""
-    One of the nine devices of the short-channel grid (Analysis →
-    Short-channel effects): planar, FinFET and gate-all-around n-FETs with
-    the same gate stack (0.5 nm SiO2 + 2.5 nm HfO2, EOT 0.94 nm), abrupt n+
-    (1e20) source/drain at the gate edges, V_DD = 0.7 V, at L = 100, 30 and
-    12 nm.  The default sweep is I_D(V_G) 0 -> 0.7 V at V_D = 0.7 V (set
-    Drain = 0.05 V and sweep again for DIBL).  Quantum confinement (MLDA) and
-    surface mobility are on, gate tunnelling off (clean off-currents).
+# Descriptions of the nine cells (numbers: the grid's bundled results, Analysis → Short-channel effects)
+_SCE_DOCS={
+"SCE planar, L = 100 nm": """SCE planar, L = 100 nm - a bulk planar n-FET, L = 100 nm = 10 natural lengths: it works.
 
-    Why the short channel hurts: the source and drain are n+ regions whose
-    potential reaches into the channel over a natural length lambda set by
-    how the gate surrounds the silicon.  While L is many lambda the gate
-    alone sets the barrier that keeps electrons in the source; once L is a
-    few lambda the drain's field reaches the source end and lowers that
-    barrier (DIBL), V_th rolls off and the subthreshold swing degrades."""
+Device: one gate (4.30 eV) on a 1e18 p-body that keeps source and drain apart, 20 nm deep n+
+source and drain, a body contact. Common to the grid: 0.5 nm SiO2 + 2.5 nm HfO2 (EOT 0.94 nm),
+n+ (1e20) source and drain abrupt at the gate edges; one of the nine cells of Analysis,
+Short-channel effects.
+Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G) from 0 to 0.7 V at V_D = 0.7 V (MLDA and
+Lombardi on, gate tunnelling off).
+Look at: Bands along the channel (the source barrier), I-V, the Short-channel effects grid.
+Expect: lambda = 9.97 nm (single-gate estimate); V_th 0.364 V at V_D = 0.05 V and 0.349 V at 0.7
+V (DIBL 22.5 mV/V), SS 68.4 mV/dec, I_off 8.17e-12 A/um, I_on 1.68e-4 A/um.
+Try: Drain = 0.05 V and sweep again; the same architecture at L = 30 or 12 nm.
+Limits: drift-diffusion (no ballistic transport, no source-drain tunnelling); the verdict's
+limits (SS 80 mV/dec, DIBL 100 mV/V) are the program's.
+Sources: Yan et al. 1992; Oh et al. 2000; Ferain et al. 2011.""",
+"SCE planar, L = 30 nm": """SCE planar, L = 30 nm - a bulk planar n-FET, L = 30 nm = 3 natural lengths: short-channel effects.
+
+Device: one gate (4.30 eV) on a 1e18 p-body that keeps source and drain apart, 20 nm deep n+
+source and drain, a body contact. Common to the grid: 0.5 nm SiO2 + 2.5 nm HfO2 (EOT 0.94 nm),
+n+ (1e20) source and drain abrupt at the gate edges; one of the nine cells of Analysis,
+Short-channel effects.
+Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G) from 0 to 0.7 V at V_D = 0.7 V (MLDA and
+Lombardi on, gate tunnelling off).
+Look at: Bands along the channel (the source barrier), I-V, the Short-channel effects grid.
+Expect: lambda = 9.97 nm (single-gate estimate); V_th 0.209 V at V_D = 0.05 V and 0.017 V at 0.7
+V (DIBL 296 mV/V), SS 107 mV/dec, I_off 2.67e-6 A/um, I_on 6.62e-4 A/um.
+Try: Drain = 0.05 V and sweep again; the same architecture at L = 100 or 12 nm.
+Limits: check warns of punch-through and of L = 3 natural lengths: both are the point of this
+cell. Drift-diffusion (no ballistic transport, no source-drain tunnelling); the verdict's limits
+(SS 80 mV/dec, DIBL 100 mV/V) are the program's.
+Sources: Yan et al. 1992; Oh et al. 2000; Ferain et al. 2011.""",
+"SCE planar, L = 12 nm": """SCE planar, L = 12 nm - a bulk planar n-FET, L = 12 nm = 1.2 natural lengths: no gate control.
+
+Device: one gate (4.30 eV) on a 1e18 p-body that keeps source and drain apart, 20 nm deep n+
+source and drain, a body contact. Common to the grid: 0.5 nm SiO2 + 2.5 nm HfO2 (EOT 0.94 nm),
+n+ (1e20) source and drain abrupt at the gate edges; one of the nine cells of Analysis,
+Short-channel effects.
+Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G) from 0 to 0.7 V at V_D = 0.7 V (MLDA and
+Lombardi on, gate tunnelling off).
+Look at: Bands along the channel (the source barrier), I-V, the Short-channel effects grid.
+Expect: lambda = 9.97 nm (single-gate estimate). The gate has lost the channel: 1.16e-3 A/um
+flows at V_G = 0 and 2.08e-3 A/um at 0.7 V, so there is no threshold, swing or DIBL to read.
+Try: the same architecture at L = 100 or 30 nm.
+Limits: check warns of punch-through and L = 1.2 lambda (the point here) and that band-to-band
+tunnelling is off (1.6 MV/cm at the drain). Drift-diffusion (no ballistic transport, no
+source-drain tunnelling); the verdict's limits (SS 80 mV/dec, DIBL 100 mV/V) are the program's.
+Sources: Yan et al. 1992; Oh et al. 2000; Ferain et al. 2011.""",
+"SCE FinFET, L = 100 nm": """SCE FinFET, L = 100 nm - a bulk tri-gate n-FinFET, L = 100 nm = 23 natural lengths: it works.
+
+Device: an undoped fin 8 nm wide and 35 nm tall, the gate (4.50 eV) on top and both sides, a
+3e18 punch-through stopper below it. Common to the grid: 0.5 nm SiO2 + 2.5 nm HfO2 (EOT 0.94
+nm), n+ (1e20) source and drain abrupt at the gate edges; one of the nine cells of Analysis,
+Short-channel effects.
+Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G) from 0 to 0.7 V at V_D = 0.7 V (MLDA and
+Lombardi on, gate tunnelling off).
+Look at: Bands along the channel (the source barrier), I-V, the Short-channel effects grid.
+Expect: lambda = 4.35 nm (t_eff/pi); V_th 0.325 V at V_D = 0.05 V and 0.322 V at 0.7 V (DIBL 4.4
+mV/V), SS 60.1 mV/dec, I_off 4.77e-12 A/um, I_on 2.31e-4 A/um.
+Try: Drain = 0.05 V and sweep again; the same architecture at L = 30 or 12 nm.
+Limits: check warns that band-to-band tunnelling is off (1.2 MV/cm where the drain fin meets the
+stopper; negligible). Drift-diffusion (no ballistic transport, no source-drain tunnelling); the
+verdict's limits (SS 80 mV/dec, DIBL 100 mV/V) are the program's.
+Sources: Yan et al. 1992; Oh et al. 2000; Ferain et al. 2011.""",
+"SCE FinFET, L = 30 nm": """SCE FinFET, L = 30 nm - a bulk tri-gate n-FinFET, L = 30 nm = 6.9 natural lengths: it works.
+
+Device: an undoped fin 8 nm wide and 35 nm tall, the gate (4.50 eV) on top and both sides, a
+3e18 punch-through stopper below it. Common to the grid: 0.5 nm SiO2 + 2.5 nm HfO2 (EOT 0.94
+nm), n+ (1e20) source and drain abrupt at the gate edges; one of the nine cells of Analysis,
+Short-channel effects.
+Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G) from 0 to 0.7 V at V_D = 0.7 V (MLDA and
+Lombardi on, gate tunnelling off).
+Look at: Bands along the channel (the source barrier), I-V, the Short-channel effects grid.
+Expect: lambda = 4.35 nm (t_eff/pi); V_th 0.325 V at V_D = 0.05 V and 0.312 V at 0.7 V (DIBL
+19.9 mV/V), SS 63.2 mV/dec, I_off 5.04e-11 A/um, I_on 3.92e-4 A/um.
+Try: Drain = 0.05 V and sweep again; the same architecture at L = 100 or 12 nm.
+Limits: check warns that band-to-band tunnelling is off (1.2 MV/cm where the drain fin meets the
+stopper; negligible). Drift-diffusion (no ballistic transport, no source-drain tunnelling); the
+verdict's limits (SS 80 mV/dec, DIBL 100 mV/V) are the program's.
+Sources: Yan et al. 1992; Oh et al. 2000; Ferain et al. 2011.""",
+"SCE FinFET, L = 12 nm": """SCE FinFET, L = 12 nm - a bulk tri-gate n-FinFET, L = 12 nm = 2.8 natural lengths: short-channel effects.
+
+Device: an undoped fin 8 nm wide and 35 nm tall, the gate (4.50 eV) on top and both sides, a
+3e18 punch-through stopper below it. Common to the grid: 0.5 nm SiO2 + 2.5 nm HfO2 (EOT 0.94
+nm), n+ (1e20) source and drain abrupt at the gate edges; one of the nine cells of Analysis,
+Short-channel effects.
+Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G) from 0 to 0.7 V at V_D = 0.7 V (MLDA and
+Lombardi on, gate tunnelling off).
+Look at: Bands along the channel (the source barrier), I-V, the Short-channel effects grid.
+Expect: lambda = 4.35 nm (t_eff/pi); V_th 0.255 V at V_D = 0.05 V and 0.109 V at 0.7 V (DIBL 224
+mV/V), SS 104 mV/dec, I_off 1.10e-6 A/um, I_on 6.13e-4 A/um.
+Try: Drain = 0.05 V and sweep again; the same architecture at L = 100 or 30 nm.
+Limits: check warns that band-to-band tunnelling is off (1.5 MV/cm at the drain fin's junction).
+Drift-diffusion (no ballistic transport, no source-drain tunnelling); the verdict's limits (SS
+80 mV/dec, DIBL 100 mV/V) are the program's.
+Sources: Yan et al. 1992; Oh et al. 2000; Ferain et al. 2011.""",
+"SCE GAA, L = 100 nm": """SCE GAA, L = 100 nm - a gate-all-around nanowire n-FET, L = 100 nm = 35.2 natural lengths: it works.
+
+Device: an 8 nm round silicon wire wrapped by the stack and the gate (4.50 eV) on the prism
+mesh, n+ source and drain wire sections. Common to the grid: 0.5 nm SiO2 + 2.5 nm HfO2 (EOT 0.94
+nm), n+ (1e20) source and drain abrupt at the gate edges; one of the nine cells of Analysis,
+Short-channel effects.
+Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G) from 0 to 0.7 V at V_D = 0.7 V (MLDA and
+Lombardi on, gate tunnelling off).
+Look at: Bands along the channel (the source barrier), I-V, the Short-channel effects grid.
+Expect: lambda = 2.84 nm (d_eff/4.81); V_th 0.338 V at V_D = 0.05 V and 0.336 V at 0.7 V (DIBL
+2.9 mV/V), SS 59.7 mV/dec, I_off 2.60e-12 A/um, I_on 2.04e-4 A/um.
+Try: Drain = 0.05 V and sweep again; the same architecture at L = 30 or 12 nm.
+Limits: drift-diffusion (no ballistic transport, no source-drain tunnelling); the verdict's
+limits (SS 80 mV/dec, DIBL 100 mV/V) are the program's.
+Sources: Yan et al. 1992; Oh et al. 2000; Ferain et al. 2011.""",
+"SCE GAA, L = 30 nm": """SCE GAA, L = 30 nm - a gate-all-around nanowire n-FET, L = 30 nm = 10.6 natural lengths: it works.
+
+Device: an 8 nm round silicon wire wrapped by the stack and the gate (4.50 eV) on the prism
+mesh, n+ source and drain wire sections. Common to the grid: 0.5 nm SiO2 + 2.5 nm HfO2 (EOT 0.94
+nm), n+ (1e20) source and drain abrupt at the gate edges; one of the nine cells of Analysis,
+Short-channel effects.
+Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G) from 0 to 0.7 V at V_D = 0.7 V (MLDA and
+Lombardi on, gate tunnelling off).
+Look at: Bands along the channel (the source barrier), I-V, the Short-channel effects grid.
+Expect: lambda = 2.84 nm (d_eff/4.81); V_th 0.346 V at V_D = 0.05 V and 0.342 V at 0.7 V (DIBL
+6.2 mV/V), SS 60.3 mV/dec, I_off 7.97e-12 A/um, I_on 3.26e-4 A/um.
+Try: Drain = 0.05 V and sweep again; the same architecture at L = 100 or 12 nm.
+Limits: drift-diffusion (no ballistic transport, no source-drain tunnelling); the verdict's
+limits (SS 80 mV/dec, DIBL 100 mV/V) are the program's.
+Sources: Yan et al. 1992; Oh et al. 2000; Ferain et al. 2011.""",
+"SCE GAA, L = 12 nm": """SCE GAA, L = 12 nm - a gate-all-around nanowire n-FET, L = 12 nm = 4.2 natural lengths: it works.
+
+Device: an 8 nm round silicon wire wrapped by the stack and the gate (4.50 eV) on the prism
+mesh, n+ source and drain wire sections. Common to the grid: 0.5 nm SiO2 + 2.5 nm HfO2 (EOT 0.94
+nm), n+ (1e20) source and drain abrupt at the gate edges; one of the nine cells of Analysis,
+Short-channel effects.
+Run: Run solves V_G = V_D = 0.7 V; Sweep is I_D(V_G) from 0 to 0.7 V at V_D = 0.7 V (MLDA and
+Lombardi on, gate tunnelling off).
+Look at: Bands along the channel (the source barrier), I-V, the Short-channel effects grid.
+Expect: lambda = 2.84 nm (d_eff/4.81); V_th 0.334 V at V_D = 0.05 V and 0.291 V at 0.7 V (DIBL
+67.1 mV/V), SS 72.9 mV/dec, I_off 1.29e-9 A/um, I_on 4.34e-4 A/um.
+Try: Drain = 0.05 V and sweep again; the same architecture at L = 100 or 30 nm.
+Limits: check warns that band-to-band tunnelling is off (1.5 MV/cm at the source and drain, ~0.2
+A/cm2: negligible). Drift-diffusion (no ballistic transport, no source-drain tunnelling); the
+verdict's limits (SS 80 mV/dec, DIBL 100 mV/V) are the program's.
+Sources: Yan et al. 1992; Oh et al. 2000; Ferain et al. 2011.""",
+}
 
 def _sce_planar(L,fine=False):
     s0=40.; s1=s0+L; xj=20.
@@ -3536,32 +4693,48 @@ def _sce_gaa(L,fine=False):
                          gate_bar=None,side_gate=None,si=(uc-R,uc+R)),
                 desc=f"Short-channel grid: gate-all-around Si nanowire n-FET, L = {L:g} nm, 8 nm wire, EOT 0.94 nm")
 
-_SCE_DOC_ARCH=dict(
-    planar="""Bulk planar n-FET: one gate on top of a p-body (1e18, needed to
-    keep the source and drain apart), n+ source/drain 20 nm deep with
-    contacts on their end faces, body contact at the bottom.  The source and
-    drain junctions' depletion regions reach under the gate; with a high
-    drain voltage the drain's depletion region spreads towards the source.
-    At L = 30 nm the two meet below the surface, where the gate has least
-    control, and electrons leak through the body (punch-through).""",
-    finfet="""Bulk tri-gate n-FinFET: an 8 nm wide, 35 nm tall undoped fin with
-    the gate on top and on both sidewalls, a 3e18 punch-through stopper in
-    the sub-fin below the gate's reach, n+ source/drain fins.  The fin is so
-    thin that it is fully depleted: the sidewall gates hold its potential
-    from both sides, and the drain reaches only lambda ~ t_eff/pi ~ 4 nm
-    into it.  Fine at L = 30 nm; at 12 nm (L ~ 3 lambda) the drain lowers the
-    barrier in the middle of the fin, furthest from the gates.""",
-    gaa="""Gate-all-around Si nanowire n-FET: an 8 nm round wire wrapped
-    completely by the gate stack and the gate (triangular prism mesh), n+
-    source/drain wire sections.  With the gate on every side the drain's
-    reach shrinks to lambda ~ d_eff/4.81 ~ 3 nm - the same silicon thickness
-    as the fin, a third less than its lambda - so even L = 12 nm keeps a
-    gate-controlled barrier.""")
+# Design notes of the grid (its descriptions before 0.3.0):
+# _SCE_DOC_ARCH=dict(
+#     planar="""Bulk planar n-FET: one gate on top of a p-body (1e18, needed to
+#     keep the source and drain apart), n+ source/drain 20 nm deep with
+#     contacts on their end faces, body contact at the bottom.  The source and
+#     drain junctions' depletion regions reach under the gate; with a high
+#     drain voltage the drain's depletion region spreads towards the source.
+#     At L = 30 nm the two meet below the surface, where the gate has least
+#     control, and electrons leak through the body (punch-through).""",
+#     finfet="""Bulk tri-gate n-FinFET: an 8 nm wide, 35 nm tall undoped fin with
+#     the gate on top and on both sidewalls, a 3e18 punch-through stopper in
+#     the sub-fin below the gate's reach, n+ source/drain fins.  The fin is so
+#     thin that it is fully depleted: the sidewall gates hold its potential
+#     from both sides, and the drain reaches only lambda ~ t_eff/pi ~ 4 nm
+#     into it.  Fine at L = 30 nm; at 12 nm (L ~ 3 lambda) the drain lowers the
+#     barrier in the middle of the fin, furthest from the gates.""",
+#     gaa="""Gate-all-around Si nanowire n-FET: an 8 nm round wire wrapped
+#     completely by the gate stack and the gate (triangular prism mesh), n+
+#     source/drain wire sections.  With the gate on every side the drain's
+#     reach shrinks to lambda ~ d_eff/4.81 ~ 3 nm - the same silicon thickness
+#     as the fin, a third less than its lambda - so even L = 12 nm keeps a
+#     gate-controlled barrier.""")
+# _SCE_DOC_COMMON="""
+#     One of the nine devices of the short-channel grid (Analysis →
+#     Short-channel effects): planar, FinFET and gate-all-around n-FETs with
+#     the same gate stack (0.5 nm SiO2 + 2.5 nm HfO2, EOT 0.94 nm), abrupt n+
+#     (1e20) source/drain at the gate edges, V_DD = 0.7 V, at L = 100, 30 and
+#     12 nm.  The default sweep is I_D(V_G) 0 -> 0.7 V at V_D = 0.7 V (set
+#     Drain = 0.05 V and sweep again for DIBL).  Quantum confinement (MLDA) and
+#     surface mobility are on, gate tunnelling off (clean off-currents).
+#
+#     Why the short channel hurts: the source and drain are n+ regions whose
+#     potential reaches into the channel over a natural length lambda set by
+#     how the gate surrounds the silicon.  While L is many lambda the gate
+#     alone sets the barrier that keeps electrons in the source; once L is a
+#     few lambda the drain's field reaches the source end and lowers that
+#     barrier (DIBL), V_th rolls off and the subthreshold swing degrades."""
 
 def _sce_template(arch,L):
     build=dict(planar=_sce_planar,finfet=_sce_finfet,gaa=_sce_gaa)[arch]
     def T(): return build(L)
-    T.__doc__=(f"{SCE_NAMES[(arch,L)]}.\n\n    "+_SCE_DOC_ARCH[arch]+"\n"+_SCE_DOC_COMMON)
+    T.__doc__=_SCE_DOCS[SCE_NAMES[(arch,L)]]
     T.__name__=f"T_sce_{arch}_{int(L)}"
     return T
 SCE_TEMPLATES={SCE_NAMES[(a,L)]:_sce_template(a,L) for L in SCE_L for a in SCE_ARCH}
@@ -3668,12 +4841,173 @@ BJT_DESIGNS={
     ("bv",2):("BJT design: stepped collector",lambda:_bjt_bv(1e16,1500.,(1e17,1000.)),
               "1 µm at 1e16 to hold the field, then 0.5 µm at 1e17: half the thickness of the rugged one, twice its Kirk current"),
 }
+# Descriptions of the twelve cells (numbers: the grid's bundled results, Analysis → BJT design)
+_BJT_DOCS={
+"BJT design: one wide emitter (20 um)": """BJT design: one wide emitter (20 um) - the plain design of the emitter current crowding row of the BJT design grid.
+
+Device: one 20 um emitter stripe on a 3e17 p base, a p+ base contact on each side: the base
+current reaches the stripe's middle sideways through the pinched base. A 43 x 2 um section, 1 um
+deep.
+Run: Run solves V_BE = 0.6 V, V_CE = 2 V; Sweep is V_BE from 0.6 to 0.98 V (a Gummel plot).
+Look at: Current with Contact = Emitter ('Current under a contact': the density across the
+emitter), I-V, Analysis, BJT design (the row side by side).
+Expect: at V_BE = 0.98 V the stripe's centre carries 1.4 % of its edges' current density
+(uniformity 0.20); I_C 2.3 mA per cell, beta 62.
+Try: the two fixes of the row: 'four 5 um emitter fingers' and 'fingers with emitter ballast'.
+Limits: isothermal (no thermal crowding); f_T is the quasi-static estimate; currents per cell.
+Analysis, BJT design shows the bundled results.
+Sources: Hauser 1964; Taur and Ning 2009.""",
+"BJT design: four 5 um emitter fingers": """BJT design: four 5 um emitter fingers - fix 1 of the emitter current crowding row of the BJT design grid.
+
+Device: the same 20 um of emitter as four 5 um fingers on the 3e17 base, a base contact beside
+each: a quarter of the path, 1/16 of the drop. A 43 x 2 um section, 1 um deep.
+Run: Run solves V_BE = 0.6 V, V_CE = 2 V; Sweep is V_BE from 0.6 to 0.98 V (a Gummel plot).
+Look at: Current with Contact = Emitter ('Current under a contact': the density across the
+emitter), I-V, Analysis, BJT design (the row side by side).
+Expect: at V_BE = 0.98 V the fingers' centres carry 17 % of their edges' density (uniformity
+0.43); I_C 8.1 mA per cell, 3.5x the single stripe's, beta 53.
+Try: 'fingers with emitter ballast' (the other fix); fewer, wider fingers.
+Limits: isothermal (no thermal crowding); f_T is the quasi-static estimate; currents per cell.
+Analysis, BJT design shows the bundled results.
+Sources: Hauser 1964; Taur and Ning 2009.""",
+"BJT design: fingers with emitter ballast": """BJT design: fingers with emitter ballast - fix 2 of the emitter current crowding row of the BJT design grid.
+
+Device: the four fingers, each on a 0.5 um n-type ballast resistor under its contact: a part of
+a finger that takes more current gets less V_BE. A 43 x 2.5 um section, 1 um deep.
+Run: Run solves V_BE = 0.6 V, V_CE = 2 V; Sweep is V_BE from 0.6 to 0.98 V (a Gummel plot).
+Look at: Current with Contact = Emitter ('Current under a contact': the density across the
+emitter), I-V, Analysis, BJT design (the row side by side).
+Expect: at V_BE = 0.98 V the centre / edge ratio reaches 0.69 (uniformity 0.88); I_C 5.2 mA per
+cell, beta 79: the ballast drop costs current at a given V_BE but evens it out.
+Try: a thicker ballast layer (more even, less current).
+Limits: isothermal (no thermal crowding); f_T is the quasi-static estimate; currents per cell.
+Analysis, BJT design shows the bundled results.
+Sources: Hauser 1964; Taur and Ning 2009.""",
+"BJT design: light collector (1e16)": """BJT design: light collector (1e16) - the plain design of the Kirk effect (base push-out) row of the BJT design grid.
+
+Device: the planar NPN with a 0.85 um n collector (1e16) on its n+ buried layer. A 2 x 1.6 um
+section, 200 nm deep.
+Run: Run solves V_BE = 0.6 V, V_CE = 2 V; Sweep is V_BE from 0.6 to 1.1 V (a Gummel plot).
+Look at: I-V (third panel: beta and f_T against I_C), 3D Slicer log10(p) at the last point,
+Analysis, BJT design.
+Expect: f_T peaks at 6.3 GHz at 6.7e3 A/cm2 over the emitter, below J_K ~ q v_sat N_C = 1.6e4
+A/cm2: past it the injected electrons outnumber the doping and the base pushes out.
+Try: the two fixes: 'heavier collector (1e17)' and 'selectively implanted collector'.
+Limits: isothermal; f_T is the quasi-static estimate; currents per cell. Analysis, BJT design
+shows the bundled results.
+Sources: Kirk 1962; Taur and Ning 2009.""",
+"BJT design: heavier collector (1e17)": """BJT design: heavier collector (1e17) - fix 1 of the Kirk effect (base push-out) row of the BJT design grid.
+
+Device: the same NPN with the collector at 1e17 everywhere: 10x the Kirk current density, and
+the collector capacitance and a low BV everywhere. 2 x 1.6 um, 200 nm deep.
+Run: Run solves V_BE = 0.6 V, V_CE = 2 V; Sweep is V_BE from 0.6 to 1.1 V (a Gummel plot).
+Look at: I-V (third panel: beta and f_T against I_C), 3D Slicer log10(p) at the last point,
+Analysis, BJT design.
+Expect: f_T peaks at 11.5 GHz at 9.1e3 A/cm2 (6.3 GHz and 6.7e3 A/cm2 for 1e16).
+Try: 'selectively implanted collector' (the heavy doping only where the current flows).
+Limits: isothermal; f_T is the quasi-static estimate; currents per cell. Analysis, BJT design
+shows the bundled results.
+Sources: Kirk 1962; Taur and Ning 2009.""",
+"BJT design: selectively implanted collector": """BJT design: selectively implanted collector - fix 2 of the Kirk effect (base push-out) row of the BJT design grid.
+
+Device: the 1e16 collector with a 3e17 selectively implanted collector (SIC) under the emitter
+only; the extrinsic base keeps the light collector. 2 x 1.6 um, 200 nm deep.
+Run: Run solves V_BE = 0.6 V, V_CE = 2 V; Sweep is V_BE from 0.6 to 1.1 V (a Gummel plot).
+Look at: I-V (third panel: beta and f_T against I_C), 3D Slicer log10(p) at the last point,
+Analysis, BJT design.
+Expect: f_T peaks at 13.6 GHz at 1.07e4 A/cm2, the best of the row, without the heavy
+collector's capacitance under the extrinsic base.
+Try: a wider SIC (towards the uniform 1e17 cell).
+Limits: isothermal; f_T is the quasi-static estimate; currents per cell. Analysis, BJT design
+shows the bundled results.
+Sources: Kirk 1962; Taur and Ning 2009.""",
+"BJT design: light base (5e16)": """BJT design: light base (5e16) - the plain design of the Early effect (base-width modulation) row of the BJT design grid.
+
+Device: the planar NPN with a light p base (5e16, 0.25 um under the emitter), collector 1e16, at
+V_BE = 0.75 V. 2 x 1.6 um, 200 nm deep.
+Run: Run solves V_BE = 0.75 V; Sweep is the collector from 0 to 5 V (the output curve).
+Look at: I-V (the Early-voltage fit), 3D Slicer log10(n) in the base, Analysis, BJT design.
+Expect: V_A = 5.6 V and beta 88: high gain, but the collector's depletion region eats into the
+neutral base.
+Try: the two fixes: 'heavy base (2e17)' and 'light collector (1e15)'.
+Limits: isothermal; currents per 200 nm-deep cell; Analysis, BJT design shows the bundled
+results.
+Sources: Early 1952; Taur and Ning 2009.""",
+"BJT design: heavy base (2e17)": """BJT design: heavy base (2e17) - fix 1 of the Early effect (base-width modulation) row of the BJT design grid.
+
+Device: the same NPN with a 2e17 base: barely depleted by the collector. 2 x 1.6 um, 200 nm
+deep.
+Run: Run solves V_BE = 0.75 V; Sweep is the collector from 0 to 5 V (the output curve).
+Look at: I-V (the Early-voltage fit), 3D Slicer log10(n) in the base, Analysis, BJT design.
+Expect: V_A = 42 V (7.5x) but beta 16: more base charge to cross.
+Try: 'light collector (1e15)', which keeps more of the gain.
+Limits: isothermal; currents per 200 nm-deep cell; Analysis, BJT design shows the bundled
+results.
+Sources: Early 1952; Taur and Ning 2009.""",
+"BJT design: light collector (1e15)": """BJT design: light collector (1e15) - fix 2 of the Early effect (base-width modulation) row of the BJT design grid.
+
+Device: an 8e16 base on a 1e15 collector: the depletion region spreads into the collector
+instead of the base. 2 x 1.6 um, 200 nm deep.
+Run: Run solves V_BE = 0.75 V; Sweep is the collector from 0 to 5 V (the output curve).
+Look at: I-V (the Early-voltage fit), 3D Slicer log10(n) in the base, Analysis, BJT design.
+Expect: V_A = 24 V with beta 39, the best V_A x beta of the row.
+Try: collector 3e15 (between the two).
+Limits: isothermal; currents per 200 nm-deep cell; Analysis, BJT design shows the bundled
+results.
+Sources: Early 1952; Taur and Ning 2009.""",
+"BJT design: thin heavy collector": """BJT design: thin heavy collector - the plain design of the breakdown against speed (open-base BV_CEO) row of the BJT design grid.
+
+Device: an NPN with a 0.5 um, 1e17 collector, base floating: fast (a short transit, a high Kirk
+current) but it breaks down early. 2 x 1.25 um, 200 nm deep.
+Run: Run solves 0 V; Sweep is the collector from 0 to 30 V in 1 V steps with the base floating
+(open base) and impact ionisation on.
+Look at: I-V (the open base's voltage on the right axis), 3D Slicer log10 G avalanche, Analysis,
+BJT design.
+Expect: BV_CEO 3.5 V (the current runs away between 3 and 4 V), f_T 12.5 GHz: f_T x BV_CEO = 44
+GHz V, far below silicon's Johnson limit (~480 GHz V).
+Try: the two fixes: 'thick light collector' and 'stepped collector'.
+Limits: check warns of coarse 1 V steps and of band-to-band tunnelling off at the emitter
+junction under 30 V: with the base floating that junction is forward biased, so only the step
+matters (fine for these BVs, coarse for the thin collector's 3.5 V). Isothermal; f_T is the
+quasi-static estimate; currents per cell. Analysis, BJT design shows the bundled results.
+Sources: Johnson 1965; Miller 1955; Taur and Ning 2009.""",
+"BJT design: thick light collector": """BJT design: thick light collector - fix 1 of the breakdown against speed (open-base BV_CEO) row of the BJT design grid.
+
+Device: an NPN with a 3 um, 1e16 collector, base floating: it holds the field, but slowly. 2 x
+3.75 um, 200 nm deep.
+Run: Run solves 0 V; Sweep is the collector from 0 to 30 V in 1 V steps with the base floating
+(open base) and impact ionisation on.
+Look at: I-V (the open base's voltage on the right axis), 3D Slicer log10 G avalanche, Analysis,
+BJT design.
+Expect: BV_CEO 21.5 V, f_T 5.5 GHz: f_T x BV_CEO = 118 GHz V.
+Try: 'stepped collector' (half the thickness for nearly the same product).
+Limits: check warns of coarse 1 V steps and of band-to-band tunnelling off at the emitter
+junction under 30 V: with the base floating that junction is forward biased, so only the step
+matters (fine for these BVs, coarse for the thin collector's 3.5 V). Isothermal; f_T is the
+quasi-static estimate; currents per cell. Analysis, BJT design shows the bundled results.
+Sources: Johnson 1965; Miller 1955; Taur and Ning 2009.""",
+"BJT design: stepped collector": """BJT design: stepped collector - fix 2 of the breakdown against speed (open-base BV_CEO) row of the BJT design grid.
+
+Device: 1 um at 1e16 to hold the field, then 0.5 um at 1e17: half the thickness of the thick
+light collector, twice its Kirk current. 2 x 2.25 um, 200 nm deep.
+Run: Run solves 0 V; Sweep is the collector from 0 to 30 V in 1 V steps with the base floating
+(open base) and impact ionisation on.
+Look at: I-V (the open base's voltage on the right axis), 3D Slicer log10 G avalanche, Analysis,
+BJT design.
+Expect: BV_CEO 18.2 V (1/I extrapolation), f_T 6.3 GHz at 6.9e3 A/cm2: f_T x BV_CEO = 115 GHz V.
+Try: the step 0.5 um deeper (more BV, less f_T).
+Limits: check warns of coarse 1 V steps and of band-to-band tunnelling off at the emitter
+junction under 30 V: with the base floating that junction is forward biased, so only the step
+matters (fine for these BVs, coarse for the thin collector's 3.5 V). Isothermal; f_T is the
+quasi-static estimate; currents per cell. Analysis, BJT design shows the bundled results.
+Sources: Johnson 1965; Miller 1955; Taur and Ning 2009.""",
+}
 def _bjt_template(row,col):
     nm,f,why=BJT_DESIGNS[(row,col)]
     def T():
         t=f(); t["desc"]=t.get("desc","")
         return t
-    T.__doc__=(f"{nm} - the {BJT_ROW_LAB[row].lower()} row of the BJT design grid (Analysis → BJT design…): {why}.")
+    T.__doc__=_BJT_DOCS[nm]
     return T
 BJT_TEMPLATES={BJT_DESIGNS[k][0]:_bjt_template(*k) for r in BJT_ROWS for k in [(r,0),(r,1),(r,2)]}
 
