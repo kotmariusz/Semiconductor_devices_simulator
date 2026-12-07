@@ -19,7 +19,7 @@ solution), or triangular prisms (`semimesh.py`) that follow round and sloped
 interfaces. The core (`semiconductor_3d.c`, OpenMP) returns bands, quasi-Fermi
 levels, fields, currents, mobilities, recombination and trapped charge; the
 interface (`main.py`, Python/Tk) builds the device, runs bias points and sweeps
-and draws the results. The 86 templates range from textbook diodes to FinFETs,
+and draws the results. The 91 templates range from textbook diodes to FinFETs,
 a CMOS inverter, SiC/GaN power devices, comb-emitter power BJTs and parts
 modelled on real components (device class only - not their real dies).
 
@@ -152,6 +152,17 @@ View → `WSL: turn maximise into fill screen` switches this off.
 * `▶ Run` (F5) solves at the contact voltages. `↔ Sweep` (F6) runs the sweep.
   `■ Stop` (Esc) stops within one Gummel iteration and keeps the last
   converged bias point.
+* A run that fails is hard to miss: the status bar turns red and a red strip
+  above the plots says which voltage was asked for, which was reached (the
+  last solved state - what every tab then shows), the likely reason and
+  what to try; the solution plots carry a red `NOT converged` badge. With
+  impact ionisation on, a contact that stops short is most likely in
+  avalanche breakdown, where a fixed voltage has no steady state: the
+  strip's `Trace breakdown` button runs a current-driven sweep through it.
+  A sweep whose last points failed, a transient that stopped early and a
+  stopped run show the strip in amber or red too; ✕ closes it.
+
+  ![A failed run: the PN Diode asked for −25 V with impact ionisation on - the red strip, the NOT converged badge, the red status bar](screenshots/failed_run.png)
 * The progress bar tracks the bias ramp or the sweep points. Beside it are
   the continuation step, the Gummel iteration and the residual.
 
@@ -1193,7 +1204,7 @@ the gate. The ambient is the Solver page's temperature. Device files:
 `solver.selfheat = {"on": true, "sinks": {"Drain": 0}}`; agent: `run DEVICE --selfheat
 "Drain=0"`.
 
-![Self-heating: the VDMOS template at V_DS = 5 V with its drain held at 300 K - the lattice temperature in the 3D Slicer, 2.1 K above the ambient at the top of the cell](screenshots/selfheat_vdmos.png)
+![Self-heating: the template Self-heating: Si power MOSFET on-state (IRLZ44N) - the cell at V_GS = 10 V, V_DS = 1 V with its drain on 0.2 K·cm²/W settles at 384 K; the lattice temperature in the 3D Slicer](screenshots/selfheat_irlz44n.png)
 
 After the bias point converges, the lattice heat equation −∇·(κ(T)∇T) = H is solved on the
 device's mesh. H is the Joule heat of the electron and hole currents along their quasi-Fermi
@@ -1207,8 +1218,19 @@ Then the whole device is solved again at the ambient plus the power-weighted mea
 temperature rise until that temperature settles - usually 2-4 solves. This is a lumped
 feedback: every electrical model sees one device temperature, not yet the map itself. Above
 T_amb + 600 K the run stops as a thermal runaway. The results log gives P, T_max, the device
-temperature and R_th = (T_max − T_amb)/P per simulated cell; the map is in the Slices tab
-(`lattice T`).
+temperature and R_th = (T_max − T_amb)/P per simulated cell, and the Results tab a line
+with the device temperature, the hottest node, the power and its change against the
+isothermal solve, and the thermal loop gain (how much a degree more at the input of a pass
+heats the output: below 1 the bias point is stable; negative when the current falls as the
+device heats). Three passes in a row that each heat the device more than the one before are
+a thermal runaway too (a red strip over the plots). The map is in the 3D Slicer (quantity
+`lattice T`).
+
+The templates under Devices → `Self-heating (bias point)` show the main cases: a power
+MOSFET whose current falls as it heats (IRLZ44N-like cell, 384 K, −31 %), a PiN diode whose
+current rises at a fixed forward voltage (319 K, +36 %), an NPN at a fixed V_BE on a good
+heat sink (stable, 303 K) and on a poor one (thermal runaway), and an SOI LDMOS whose buried
+oxide holds most of its 88 K rise.
 
 The simulated cell is a slice of the die: lateral heat spreading across the die and the
 package are not in it - they belong in the sink's R_th. A tiny cell with a die's R_th per
@@ -1300,8 +1322,8 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 401 checks against closed-form theory (about 29 min
-on two cores); `--templates` adds section 9: all 487 checks in about 32 min.
+`python3 validate.py` runs 413 checks against closed-form theory (about 32 min
+on two cores); `--templates` adds section 9: all 504 checks in about 35 min.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -1316,7 +1338,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 86 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 91 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1348,6 +1370,7 @@ example of driving the core without the interface. The references are in
 | 38 | Small-signal AC: a long p⁺/n diode's admittance (G0 √(1 + jωτ) coth), the DC limit, Kirchhoff, reverse C against the quasi-static C and the depletion formula; MOS capacitor at 1 MHz (depletion, inversion against C_ox in series with ε/W, C_min, flatness, LF back near C_ox); NMOS g_m, g_ds, f_T, C_gg, C_gd; a deep level's admittance spectroscopy | DC limit 1e-4; Re Y within 1 %; Kirchhoff 1e-4; C_min within 3 %; f_T within 25 % of g_m/2πC_gg; G_p/ω peak at ω = 2.00 e_n |
 | 39 | Fermi-Dirac statistics: F_1/2 and its derivative against quadrature, the inverse, Joyce-Dixon, the non-degenerate limit, an n++/n junction's built-in potential, a degenerate bar's current | 2e-14; 8e-15 kT; 4e-5; 6 µV; exact (1e-4 V); 1e-6 |
 | 40 | Self-heating: a bar's uniform Joule heating against the exact parabola, a slab's R_th, a heat sink's R_th, κ(T) against the Kirchhoff-transform solution, κ → ∞, the energy balance of a diode and an NMOS, the feedback | 2e-11; exact; 1e-6; 3e-6; 1.5e-7 K; 1e-9; the heated I_D = the isothermal I_D at T_dev (1e-6) |
+| 41 | Regressions of the 0.3.0 final round: the 4H-SiC PiN template swept from −1200 V into forward bias (no false convergence), the 1N4148 template's sweep to −113 V with impact ionisation, the self-heating templates' device temperatures and the runaway, runs back from past breakdown (the PN Diode from a failed −25 V to −5 V) and from a snapback's high-current branch (to 0 V) | every point converged (41 and 58 points); J(+4 V) 2.708e5 A/cm² (−0.001 %), rising from 2.5 V; leakage at −1200 V 9e-9 A/cm²; T_dev 384.3, 319.1, 303.2, 388.5 K (the descriptions' values), runaway reported; −5 V and 0 V reached |
 
 ## Device templates
 
@@ -1357,7 +1380,7 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 
 | Template | What it shows | Default bias | Sweep |
 |---|---|---|---|
-| PN Diode | Textbook Si p-n diode (1e17 / 1e17, junction at 200 nm) | Anode 0.6 V: forward, current flows | Anode −0.8…+0.8 V |
+| PN Diode | Textbook Si p-n diode (1e17 / 1e17, 500 nm each side; avalanche BV 20.8 V with impact ionisation on) | Anode 0.6 V: forward, current flows | Anode −0.8…+0.8 V |
 | PIN Diode, GaAs LED | Textbook diodes | 0 V | Anode −1…+1 V, forward positive |
 | Schottky | W/n-Si diode (W contact metal: φB 0.67 eV) | 0 V | Metal −1.5…+0.7 V |
 | **Metal contacts: ohmic vs Schottky (Al)** | Two aluminium contacts on n-Si: on an n⁺ implant (1e20) electrons tunnel through the 3 nm barrier - ohmic; on the n⁻ layer (2e16) only thermionic emission is left - a Schottky diode | 0 V | Right contact −2…+0.5 V: 4 nA at +0.3 V (ideality 1.04), −0.06 pA at −0.3 V, rectification 6e4 |
@@ -1381,7 +1404,7 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | GaN HEMT | AlGaN/GaN polarisation 2DEG, Schottky gate | V_D 5 V | Drain 0…10 V |
 | n-JFET | 0.8 µm channel between tied p⁺ gates | V_GS −0.5, V_DS 3 V | Drain 0…5 V |
 | SiC / Si Trench MOS | Trench MOSFETs | on-state | Drain output curve |
-| RW: 1N4148, 1N5819 (Mo barrier, φB 0.68 eV), 1N4733A, C4D | Rectifiers, Schottky, Zener (tunnelling + avalanche: 5.12 V at 49 mA, +0.022 %/K), SiC JBS | 0 V | Reverse to rating … forward |
+| RW: 1N4148, 1N5819 (Mo barrier, φB 0.68 eV), 1N4733A, C4D | Rectifiers, Schottky, Zener (tunnelling + avalanche: 5.12 V at 49 mA, +0.022 %/K), SiC JBS (ideal Schottky contacts) | 0 V | Reverse to rating … forward (1N4148: +1…−113 V, just below its avalanche knee) |
 | RW: BPW34, Ge 1550 nm photodiodes | PIN photodiodes under 1 mW/cm² at 850 / 1550 nm (0.55 / 0.83 A/W) | reverse bias | Anode sweep |
 | RW: AlGaAs IR LED, PERC cell | DH emitter, thin-wafer PERC cell under AM1.5G (32.3 mA/cm², 0.60 V, 83 %, 15.9 %) | 0 V | Forward positive |
 | RW: BC547 | Small-signal NPN | V_BE 0.7, V_CE 3 V | Base |
@@ -1397,7 +1420,16 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | **Transient: Si PiN half-wave rectifier with capacitor** | The same diode on a ±100 V, 100 kHz sine through 5 Ω into 5 µF ∥ 200 Ω, stabilized cycles | - | Stable after 15 cycles: V_load 79.0 V, ripple 0.92 V |
 | **Circuit: double-pulse test, PiN as the DUT** | The same diode in a circuit netlist: 400 V, 100 µH load, a switch with 1 µs ramps, 100 nH stray, RC snubber | - | ~9.5 A at the second turn-on: I_RM −42.7 A at 184 A/µs, t_rr 197 ns, Q_rr 4.3 µC - see *Circuit netlist* |
 | **Circuit: PWM motor drive, PiN freewheeling** | The same diode freewheeling a DC motor (R 0.5 Ω, L 200 µH, EMF 20 V) switched from 48 V at 20 kHz | - | Motor current 7.2 A mean, 3.0 A ripple |
+| **Self-heating: …** (5) | Power MOSFET on-state (IRLZ44N-like), PiN at high forward current, NPN at a fixed V_BE on a good and on a poor heat sink, SOI LDMOS hot spot - see *Self-heating* | Run: the self-heated bias point | Isothermal output or Gummel curve |
 | **BJT design: …** (12) | The devices of the BJT design grid (Analysis → BJT design): emitter crowding, Kirk effect, Early effect, breakdown vs speed - a plain design and two fixes each | V_CE 2 V | Gummel plot, output curve or open-base sweep - see *BJT design* |
+
+Every template's description (Device page, Help → Template library,
+`semiagent.py show`) has the same parts: a first line, then `Device` (what
+it is made of), `Run` (what Run and Sweep do), `Look at` (the tabs that show
+the point), `Expect` (the numbers this version gives), `Variants` (the A/B
+templates), `Try` (one or two changes worth making), `Limits` (what the
+model leaves out, and every warning of the physics check left in place) and
+`Sources`.
 
 For the blocking state of a power switch, set its gate to 0 V and sweep the
 drain or collector to the rated voltage. The field distribution and E_max are
@@ -1598,6 +1630,15 @@ In short:
   (no dead space) multiplies too much in junctions thinner than ~50 nm, so a
   2-3 V Zener's temperature coefficient comes out near −0.03 %/K where real
   ones show −0.05 to −0.08 %/K.
+* **A fixed voltage at the avalanche knee does not converge**: the
+  generation is lagged in both solvers, so where the multiplication runs
+  away (M → ∞) they stall - a voltage step past the knee lands on the
+  space-charge-limited branch. Breakdown sweeps end a few volts below the
+  knee (the 1N4148 template) or drive a current (the PN Diode's `Trace
+  breakdown`).
+* **Metal contacts on SiC JBS diodes**: with thermionic emission and barrier
+  tunnelling on, the C4D template's reverse sweep stalls near −3.6 V, so the
+  template uses ideal Schottky contacts (to be fixed in 0.3.1).
 * **Currents near avalanche** are converged to their resolution floor; when
   the multiplied current is below ~1e-16 A per cell it can still move by a
   few per cent between solves (the floor in the results says by how much).

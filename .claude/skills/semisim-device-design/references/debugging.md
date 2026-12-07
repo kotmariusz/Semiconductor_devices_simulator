@@ -25,7 +25,7 @@ the first that works, with the `derive` command that applies it. Then read this 
 | Transient stops with step failures | a source edge or a switch too abrupt for the step control; an undamped LC rings | a gentler edge (`--rise`), a looser `--rtol`; give the stray inductance a snubber |
 | `ac_ok` false, or AC refused | a frequency did not converge; a prism (triangular) mesh | read the converged frequencies only; AC needs the rectangular mesh |
 | `self_heating.ok` false (`why` says which solve) | the bias point at the heated temperature, or the heat map, did not converge | make the isothermal bias point converge first (`diagnose`); a T_dev far above 450 K is outside the models' fitted range - check the sinks' R_th |
-| `self_heating.runaway` true | the device temperature passed T_amb + 600 K | a real runaway, or a tiny cell given a die's R_th per area: check the sinks |
+| `self_heating.runaway` true | the device temperature passed T_amb + 600 K, or three passes in a row each heated it more (`runaway_why`; loop gain above 1) | a real runaway, or a tiny cell given a die's R_th per area: check the sinks |
 | Results file will not open | the mesh built from the device differs from the one solved (an edit after the run) | re-run, or reopen the device that made it |
 
 ## Mesh confidence

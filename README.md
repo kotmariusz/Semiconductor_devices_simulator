@@ -6,7 +6,7 @@ look at its bands, fields, current flow (flowlines, particles animated in
 the map and in 3-D)
 and I-V curves, extract MOSFET on-resistance and capacitances - and compare
 designs side by side, curves and a table of their parameters. A C core (OpenMP) does the numerics; the interface is
-Python/Tk. 86 ready-made devices are included: diodes, BJTs (among them
+Python/Tk. 91 ready-made devices are included: diodes, BJTs (among them
 comb-emitter power transistors, the lateral PNP of an LDO regulator, and
 small sections that show the Kirk effect, emitter current crowding, the
 Early effect, avalanche breakdown and snapback), MOSFETs, FinFETs, a CMOS inverter,
@@ -17,8 +17,13 @@ answer at their own rates (admittance spectroscopy) - and high-frequency C-V
 (an MOS capacitor's inversion layer no longer follows at 1 MHz); Fermi-Dirac
 statistics for degenerate layers; and self-heating of the bias point (the
 lattice heat equation on the device's mesh with heat-sink contacts: T_max,
-R_th and the current at the heated temperature) - each a switch, off by
-default, so earlier results do not move. In 0.2.10: the MOSFET double-pulse template runs in minutes
+R_th and the current at the heated temperature, with five templates from a
+power MOSFET that heats to 384 K to an NPN in thermal runaway) - each a
+switch, off by default, so earlier results do not move. Every template's
+description now has the same parts (what it is, what Run and Sweep do,
+where to look, the numbers to expect, what to try, its limits and sources),
+and a run that does not converge is shown in red over the plots, with the
+voltage it reached and what to try. In 0.2.10: the MOSFET double-pulse template runs in minutes
 (snubbers, the real die's gate charge) and switching runs are judged as
 switching. New in 0.2.9: circuit netlists - the device as a multi-port in
 a SPICE-like circuit (R, L, C, sources, diodes, switches, controlled sources,
@@ -106,12 +111,20 @@ f_max = 110 GHz; next to them the capacitances Im Y/ω and the conductances Re Y
 
 ![AC tab: NMOS from gate to drain - |h21| and U with f_T and f_max, the capacitances and the conductances against frequency](docs/screenshots/ac_nmos.png)
 
-**Self-heating** (Solver page → Self-heating of the bias point): the VDMOS cell at V_DS = 5 V (47.5 µW in
-the simulated cell), its drain held at 300 K as the heat sink. The heat equation on the device's mesh puts the
-top of the cell, around the channel and the JFET neck, 2.1 K above the ambient; the device is then
-solved again at its mean temperature, 302.0 K.
+**Self-heating** (Solver page → Self-heating of the bias point; five templates under Devices →
+Self-heating): the IRLZ44N-like power MOSFET cell on at V_GS = 10 V, V_DS = 1 V, its drain (the back of the
+die) on a heat sink of 0.2 K·cm²/W. The heat equation on the device's mesh and the device solved again at
+its temperature settle at 384 K, hottest at the top of the cell; the current is 31 % below the isothermal
+solve, because the mobility falls as the device heats.
 
-![Self-heating: lattice temperature of the VDMOS cell in the 3D Slicer, with the Fermi-Dirac and self-heating switches on the Solver page](docs/screenshots/selfheat_vdmos.png)
+![Self-heating: lattice temperature of the IRLZ44N-like cell in the 3D Slicer, with the self-heating switch and the heat sink on the Solver page](docs/screenshots/selfheat_irlz44n.png)
+
+**A run that fails shows in red**: the PN Diode with impact ionisation on, asked for −25 V. Past its 20.8 V
+breakdown a fixed voltage has no steady state; the strip over the plots says which voltage was reached,
+why, and offers `Trace breakdown`, a current-driven sweep through the knee. The status bar turns red and
+the plots carry a `NOT converged` badge.
+
+![A failed run: the red strip over the plots with the voltage reached and the Trace breakdown button, a NOT converged badge on the band diagram, the red status bar](docs/screenshots/failed_run.png)
 
 **BJT design** (Analysis → BJT design): four effects that limit a bipolar transistor, each with a plain
 design and two ways to fight it - emitter fingers and ballast against current crowding, a selectively
@@ -221,7 +234,7 @@ maximise button). On a Mac, ⌘R runs and ⌘. stops.
 
 ## Status
 
-- The physics is checked against textbook theory (`validate.py`, 401
+- The physics is checked against textbook theory (`validate.py`, 413
   checks), not yet against measurements of real devices.
 - Results can be wrong; self-heating is a lumped estimate (a heat map and
   one device temperature fed back, not a temperature that varies across

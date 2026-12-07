@@ -281,13 +281,26 @@ flowchart LR
   the equations are strongly coupled; Anderson mixing makes it practical.
 * **The maximum principle**: in a steady state no quasi-Fermi potential can
   lie outside the range of the terminal voltages, so the iterates are
-  clamped to it.
+  clamped to it. A continuation step's start is clamped to the range of its
+  own voltages and the target's together: clamped to the target's alone, a
+  level left at the bias the step comes from can land far from the
+  potential of a depletion layer the step has not moved yet, and the
+  density overflows (seen on a 4H-SiC PiN on its way back from −1200 V).
 * **Continuation**: a bias is reached in steps, each starting from the
   extrapolation of the previous ones; gates are ramped before drains, and
   a sweep's next point starts from the secant prediction through the last
   two. A failed step is retried shorter; where the iteration count is set by
   the Gummel contraction rather than by the step length, fewer and longer
-  steps are taken.
+  steps are taken. Steps on the way are solved to a looser tolerance (they
+  only have to lead to the target), except on the way towards breakdown
+  (a step that widens the span of the terminals' voltages) with impact
+  ionisation or band-to-band tunnelling on: near breakdown a loosely solved
+  state can pass for converged with its current orders of magnitude off.
+  On the way back they stay loose, so a step can cross a fold (from a
+  snapback's high-current branch, which ends at the holding point, back to
+  the low-current branch). When a bias cannot be reached, the solve keeps
+  the last state solved to the full tolerance - its last step, solved
+  fully once more, or an earlier one - and reports the voltage it reached.
 * **Terminal currents** are the flux balance of each contact's nodes.
   They add up to zero over all terminals; each terminal reports the better
   resolved of its own flux and minus the sum of the others, with a
@@ -477,9 +490,9 @@ parameter table and the Transient tab.
 ## 7. How it is checked
 
 `python3 validate.py` runs the core against closed-form theory and exact
-solutions: 401 checks in 39 sections (about 29 minutes on two cores);
-`--templates` adds section 9, every one of the 86 templates at its default
-bias: 487 checks. Each check prints its value, the reference and the
+solutions: 413 checks in 40 sections (about 32 minutes on two cores);
+`--templates` adds section 9, every one of the 91 templates at its default
+bias: 504 checks. Each check prints its value, the reference and the
 tolerance. Some of them:
 
 | Check | Agreement |

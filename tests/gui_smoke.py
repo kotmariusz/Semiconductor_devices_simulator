@@ -4,7 +4,8 @@ tab, changes the arrow density of the Current tab, hides and shows every
 panel, uses the Layers window (per-part opacity) and the structure under the
 current arrows, pins a sweep and runs an A/B compare of two template
 variants, fills the parameter table (copy, CSV), toggles the editor panel,
-fill-screen, the text size, Help and About, then quits.  Fails on any
+fill-screen, the text size, Help and About, shows a failed run (the red
+strip, Trace breakdown, a thermal runaway), then quits.  Fails on any
 exception or error dialog.  Needs a display (Linux CI: xvfb-run).
 
     python3 tests/gui_smoke.py            # as the platform draws it
@@ -280,6 +281,25 @@ try:
         d = app._device_json(); assert d["solver"]["selfheat"] == {"on": True, "sinks": {"Bulk": 0.0}}, d["solver"]
         app.sh_on.set(False); app.sh_sinks.set("")
     step("Fermi-Dirac switch; self-heating of the bias point, the lattice-T slice, the device file", fd_selfheat)
+
+    def failed_run():                    # 0.3.0: a failed run - the red strip, the status bar, Trace breakdown
+        app._load("PN Diode"); pump(0.4)
+        app.m_ii.set(True); app.cons[0].V = -25.0                 # past its 20.8 V breakdown: no steady state
+        app._run(); wait()
+        assert app.banner.winfo_ismapped() and app._st_kind == "fail", (app._st_kind, app.sv.get())
+        assert app.ban_act.winfo_ismapped() and "Trace breakdown" in app.ban_act.cget("text"), app.ban_lbl.cget("text")
+        assert "NOT converged" in app._nc_text, app._nc_text
+        app.nb.select(app.tb); pump(0.3)                          # a solution plot with its badge
+        app.ban_act.invoke(); wait()                              # the current-driven sweep through the breakdown
+        R = (app.ivd or {}).get("R") or {}
+        assert len(R.get("V", [])) > 5 and all(R.get("conv", [])), R.get("conv")
+        assert not app.banner.winfo_ismapped() and app._st_kind is None, (app._st_kind, app.sv.get())
+        app._load("Self-heating: NPN at fixed V_BE, thermal runaway"); pump(0.4)
+        app._run(); wait()
+        assert app.banner.winfo_ismapped() and "runaway" in app.ban_lbl.cget("text").lower(), app.ban_lbl.cget("text")
+        app._load("PN Diode"); pump(0.4)                          # another device: the strip goes
+        assert not app.banner.winfo_ismapped() and app._st_kind is None, app._st_kind
+    step("failed run: the red strip and status bar, Trace breakdown through avalanche, a thermal runaway", failed_run)
 
     def panels():
         redraw = {"td": app._ddev, "ts": app._upd_slice, "tb": app._upd_band_plot, "tc": app._upd_curr_plot,

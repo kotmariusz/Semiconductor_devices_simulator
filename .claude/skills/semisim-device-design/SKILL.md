@@ -31,10 +31,11 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
    what the user wants to learn (an I-V curve, breakdown, a comparison, a trend). Ask only
    when a wrong guess is expensive; otherwise state your reading and proceed.
 2. **Start from the closest thing that already works.**
-   - `python3 semiagent.py templates --search "<words>"` - 86 tested templates (diodes,
+   - `python3 semiagent.py templates --search "<words>"` - 91 tested templates (diodes,
      a Zener, BJTs, MOSFETs, FinFET/GAA, CMOS, JFET, HEMTs, VDMOS/LDMOS/trench/superjunction/IGBT,
-     SiC/GaN power, solar cells and photodiodes under light, LEDs, defects, circuits);
-     `show "<name>"` explains one.
+     SiC/GaN power, solar cells and photodiodes under light, LEDs, defects, circuits,
+     self-heating); `show "<name>"` explains one: what it is (Device), what Run and Sweep do,
+     where to look, the numbers to expect, what to try, its limits and sources.
    - `python3 semiagent.py families` - parametric generators: `pn`, `pin`, `schottky`,
      `moscap`, `nmos`, `pmos`, `npn`, `pnp`, `resistor`; `families <name>` lists parameters.
    - Family when the device is textbook-simple and you need its numbers to be yours;
@@ -215,8 +216,11 @@ capacitances or lead inductances.
 contact in K cm²/W, 0 holds it at the ambient) solves the bias point, the heat map of its
 Joule and recombination heat, and the bias point again at the device temperature (lumped
 feedback). params.json `self_heating`: `P_VI`, `Tmax`, `T_dev`, `Rth` (K/W per cell),
-`runaway`, and `ok` - false, with `why`, when a solve did not converge: don't quote its
-numbers then. The sweep after it runs at the ambient (isothermal). The cell is a slice of
+`gain` (the thermal loop gain: below 1 stable, negative when the current falls as it heats),
+`P_iso` (the isothermal power), `runaway` (with `runaway_why`), and `ok` - false, with `why`,
+when a solve did not converge or the temperature did not settle: don't quote its numbers
+then. The `Self-heating: ...` templates are worked cases (MOSFET, PiN, NPN stable and in
+runaway, SOI LDMOS). The sweep after it runs at the ambient (isothermal). The cell is a slice of
 the die: lateral spreading and the package belong in the sinks' R_th, and a tiny cell
 given a die's R_th per area runs too hot (its power density is the cell's, not that of a
 die with space between its devices). Phase 1 has no thermal transients (Z_th).

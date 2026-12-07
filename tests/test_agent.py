@@ -100,6 +100,18 @@ def t_templates():
             n_err += 1; print(f"     {name}: " + "; ".join(f["msg"][:90] for f in R.findings if f["level"] == "error"))
     check(f"{len(M.TEMPLATES)} templates checked without an exception", n_exc == 0, f"{time.time() - t0:.0f} s")
     check("no template has an error finding", n_err == 0, f"{warns} warnings in all (see semiagent.py check NAME)")
+    # 0.3.0: every description has the same parts; the listing shows its first line
+    bad = []
+    for name in M.TEMPLATES:
+        labs = [M.doc_label(ln) for ln in M.template_doc(name).split("\n")]
+        if not all(k in labs for k in ("Device", "Run", "Look at", "Expect", "Try", "Limits", "Sources")):
+            bad.append(name)
+    check("every template's description has Device, Run, Look at, Expect, Try, Limits and Sources", not bad,
+          ", ".join(bad[:4]))
+    L = SA.list_templates()
+    check("templates: the listing gives each description's first line", len(L) == len(M.TEMPLATES) and
+          all("\n" not in e["doc"] and e["doc"] == M.template_doc(e["name"]).split("\n")[0][:200] for e in L),
+          f"{len(L)} entries")
     # power MOSFET gates lie mostly over the n-type JFET / drift: the channel is still the p-body
     for name in ("VDMOS", "RW: Si MOSFET 55V (IRLZ44N)", "RW: Si superjunction 600V", "NMOS"):
         g = SA.check_device(name).facts["gates"][0]

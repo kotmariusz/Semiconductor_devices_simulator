@@ -303,11 +303,10 @@ def _ac(r):
     a.nb.select(a.ta); a.dnb.select(5); r.pump(1.0)            # the drawer on its Sweep page (the AC form)
 
 
-@shot("selfheat_vdmos", size=(1600, 900))
+@shot("selfheat_irlz44n", size=(1600, 900))
 def _selfheat(r):
     a = r.app
-    r.load("VDMOS")
-    a.sh_on.set(True); a.sh_sinks.set("Drain=0")
+    r.load("Self-heating: Si power MOSFET on-state (IRLZ44N)")    # (self-heating on, Drain on 0.2 K·cm²/W)
     a._run(); r.wait()
     a.nb.select(a.ts); a.sl_qty.set("lattice T"); a._upd_slice(); r.pump(0.6)
     a.dnb.select(4); r.pump(0.4)                                # the drawer on its Solver page, scrolled to the switch
@@ -322,6 +321,17 @@ def _selfheat(r):
         y = cb.winfo_rooty() - sf.inner.winfo_rooty()
         sf.canvas.yview_moveto(max(0., (y - sf.canvas.winfo_height() / 3) / max(1, sf.inner.winfo_height())))
     r.pump(0.8)
+
+
+@shot("failed_run", size=(1600, 900))
+def _failed(r):
+    a = r.app
+    r.load("PN Diode")
+    a.m_ii.set(True); r.pump(0.2)                               # impact ionisation on (Solver page)
+    a.cons[0].V = -25.0                                         # past the 20.8 V breakdown: no steady state
+    a._run(); r.wait()
+    a.nb.select(a.tb); r.pump(0.6)                              # Bands, with the red strip above
+    a.geometry("1600x870+0+0"); r.pump(0.8)                     # the red status bar inside the picture too
 
 
 @shot("light_theme", size=(1500, 900))

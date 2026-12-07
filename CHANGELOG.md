@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (2026-12-06) - small-signal AC and high-frequency C-V; Fermi-Dirac statistics; self-heating (phase 1)
+## 0.3.0 (2026-12-07) - small-signal AC and high-frequency C-V; Fermi-Dirac statistics; self-heating (phase 1); failed runs plain to see
 
 - Small-signal AC (Sweep page → `Small-signal AC`, the AC tab; device files:
   `ac`; `semiagent.py ac DEVICE --in T [--out-terminal T] --f0 --f1 --ppd [--sweep T:V0:V1:N]`): the
@@ -52,7 +52,7 @@
   α 1.3: Glassbrenner & Slack). Then the device is solved again at the
   ambient plus the power-weighted mean temperature rise until that settles
   (a lumped feedback: one temperature for every electrical model). The
-  map: Slices → `lattice T`; the results give P, T_max, the device
+  map: 3D Slicer → `lattice T`; the results give P, T_max, the device
   temperature and R_th = (T_max − T_amb)/P, and say when the heated bias
   point or the heat map did not converge (agent: `ok`, `why`). Sweeps and transients stay
   isothermal; a temperature map inside the electrical models, thermal
@@ -94,6 +94,92 @@
   matplotlib's own fonts.
 - File → Export visible plot works on the Transient tab (since 0.2.7 it
   said the tab had no plot) and the new AC tab.
+- Failed runs are plain to see. A bias point that does not converge turns
+  the status bar red and opens a red strip above the plots: the voltage
+  asked for, the voltage reached (the last solved state, which every tab
+  shows), the likely reason and what to try; the solution plots carry a red
+  `NOT converged` badge and the Results title turns red. With impact
+  ionisation or band-to-band tunnelling on, a contact that stops short is
+  most likely in breakdown, where a fixed voltage has no steady state: the
+  strip's `Trace breakdown` button sets up and runs a current-driven sweep
+  through it. A sweep whose last points failed (with impact ionisation on:
+  the breakdown), a sweep with no converged point, a transient whose time
+  steps failed and a small-signal AC run without a result get the strip too;
+  a stopped run is amber. A thermal runaway is a red strip instead of a
+  pop-up. The colour goes with the next status message.
+- Solver: a failed continuation keeps only a fully solved state. Its last
+  sub-step had been solved to the looser middle tolerance; near and past
+  breakdown such a state can pass for converged with its avalanche current
+  orders of magnitude off (the Newton update is tiny along the nearly
+  singular direction): the PN Diode asked for −20 V reported −17.2 V
+  reached, past its 16.2 V breakdown, with the current of 16.2 V. With
+  impact ionisation or band-to-band tunnelling on, a step towards breakdown
+  (one that widens the span of the terminals' voltages) now solves every
+  sub-step to the full tolerance; a step back keeps the looser sub-steps,
+  which can cross a fold (a snapback's high-current branch ends at its
+  holding point: from there back to 0 V a sub-step has to jump to the
+  low-current branch). After a failed continuation the kept sub-step is
+  solved fully, or the solver goes back to the last state that was (at
+  worst the start).
+- Solver: a false convergence on the way back from kV blocking. The 4H-SiC
+  PiN swept from −1200 V into forward bias "converged" with hole densities
+  of 1e59: each step's start clamped the quasi-Fermi levels to the step's
+  own voltages, so a level left at the bias the step comes back from landed
+  far from the potential of a depletion layer the step had not moved yet,
+  the density overflowed, the Poisson solve's line search collapsed (λ ~
+  1e-12) and passed its step-size test on round-off, and the Gummel loop
+  took the state for converged. Now the clamp spans the start's voltages and
+  the step's, a Poisson step without real descent counts as converged only
+  at the residual tolerance, and the Gummel loop accepts only states whose
+  Poisson solve converged (and stops when it fails with nothing moving). The
+  region shift at a step's start (each contact's region moved with its
+  voltage) took the doping for the majority density: p⁺ 4H-SiC has ~6 % of
+  its acceptors ionised, so its regions never moved; it compares with the
+  ionised doping now.
+- Templates: the PN Diode's sides are 500 nm (were 200 nm: the depletion
+  layer reached both contacts at 5.4 V reverse); with impact ionisation on
+  it breaks down at 20.8 V (ionisation integral 20.7 V). The 1N4148's drift
+  is 3e15 cm⁻³ × 7 µm (4.3e15 × 6 µm put its avalanche BV at 90.5 V, below
+  the 100 V rating), and its sweep, +1 V to −113 V with impact ionisation
+  on, ends before the breakdown knee (~118 V). The C4D's Schottky segments
+  are ideal contacts: with thermionic emission and barrier tunnelling its
+  reverse sweep stalls near −3.6 V (a solver limit, for 0.3.1); its full
+  sweep, −1400 to +2 V, takes about 30 minutes on four cores.
+- Five self-heating templates (Devices → Self-heating (bias point)): the
+  IRLZ44N-like cell on at V_GS 10 V, V_DS 1 V on a heat sink of 0.2 K·cm²/W
+  (384 K; the current 31 % below the isothermal solve); a 600 V PiN at 0.9 V
+  forward (319 K; the current 36 % above it: a hotter diode conducts more at
+  a fixed voltage below ~1.14 V); an NPN at a fixed V_BE on a good heat sink
+  (303 K, stable) and on a poor one (thermal runaway); an SOI LDMOS whose
+  buried oxide holds 86 K of its 88 K rise. Run solves the self-heated bias
+  point; sweeps stay isothermal. Device files made from them keep their heat
+  sinks.
+- Self-heating: the feedback reports its thermal loop gain (dT_out/dT_in
+  over the last two passes: below 1 the bias point is stable, negative when
+  the current falls as the device heats), stops a runaway when three passes
+  in a row each heat the device more than the one before (not only above
+  T_amb + 600 K), and takes the secant step when the loop gain is negative
+  (no swinging back and forth); up to 30 passes (were 12). The Results tab
+  has a self-heating line (device temperature, hottest node, the power and
+  its change against the isothermal solve, the sinks, the loop gain); the
+  agent prints the same and adds `gain`, `P_iso` and `runaway_why` to
+  params.json.
+- Template descriptions: all 91 follow one layout - a first line, then
+  Device, Run, Look at, Expect (numbers from runs of this version), Variants
+  (the A/B templates), Try, Limits (every `check` warning left in place, and
+  why) and Sources - in 600-1200 characters. The Device page and Help →
+  Template library show the labels in bold; the old descriptions' longer
+  design notes stay in the code as comments.
+- Agent: `templates` printed each template's whole description as its first
+  line (it split at a literal backslash-n); it prints the first line again.
+- `validate.py`: section 41 (the 4H-SiC PiN template from −1200 V back into
+  forward bias: every point converged, J(+4 V) as before, a forward current
+  that rises with every step; the 1N4148 sweep; the device temperatures of
+  the self-heating templates and the runaway; runs back from breakdown: the
+  PN Diode from a failed −25 V to −5 V, the snapback transistor from the
+  top of its current sweep to 0 V). `tests/gui_smoke.py` shows a
+  failed run (the strip, Trace breakdown, a thermal runaway);
+  `tests/test_agent.py` checks every description's parts and the listing.
 - Known limits: with Fermi-Dirac on, 57 of the 58 templates checked
   converge at their bias; the Si lateral PNP LDO (LM2940), solved by the
   Gummel loop, stalls at about 40 mV.

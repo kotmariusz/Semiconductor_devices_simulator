@@ -14,7 +14,7 @@ abstract: >-
   interface and a C (OpenMP) core: box method on graded rectangular or
   triangular-prism meshes, Scharfetter-Gummel fluxes, a coupled Newton solver
   with its own sparse direct solver and a Gummel loop, impact ionisation and
-  band-to-band tunnelling, Fermi-Dirac statistics, 86 device templates,
+  band-to-band tunnelling, Fermi-Dirac statistics, 91 device templates,
   implanted and diffused doping profiles, a 4H-SiC MOSFET channel model with
   incomplete ionisation and c-axis anisotropy, light (AM1.5G or one
   wavelength), defects with trap dynamics, current-flow animation, R_DS(on)
@@ -26,7 +26,7 @@ abstract: >-
   stepping and SPICE-like circuit netlists (reverse recovery, switching,
   double-pulse tests, gate charge, rectification, stabilized periodic
   cycles), a command-line agent toolkit that designs, checks, runs, tunes
-  and judges devices, results files, and a validation suite of 401 checks
+  and judges devices, results files, and a validation suite of 413 checks
   against closed-form theory.
 keywords:
   - semiconductor device simulation
