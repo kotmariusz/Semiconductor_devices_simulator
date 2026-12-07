@@ -6,7 +6,7 @@ Every section builds a device directly on the C core, solves it and compares
 the result with closed-form semiconductor theory.  Each check prints PASS or
 FAIL with the tolerance used; the script exits non-zero if anything fails.
 
-    python3 validate.py                 # sections 1-8, 10-26 (about 15 minutes on 2 cores)
+    python3 validate.py                 # sections 1-8, 10-41 (about 35 minutes on 4 cores)
     python3 validate.py --quick         # the first checks of every section (a few minutes)
     python3 validate.py --only 3,10     # selected sections
     python3 validate.py --templates     # + section 9: every GUI template solves
@@ -3104,6 +3104,68 @@ def s40_self_heating():
     check(40, "... and below the isothermal I_D at 300 K (the mobility falls with T)", I_sh / I0, 0.9, 1.0, "range")
 
 
+def s41_final_round():
+    print("41. Regressions of the 0.3.0 final round: a 4H-SiC PiN swept from blocking into forward bias (no false "
+          "convergence), the 1N4148 sweep below its breakdown knee, the self-heating templates' numbers, steps back from "
+          "breakdown")
+    import tempfile, csv, io, contextlib
+    import semiagent as A
+    tmp = tempfile.mkdtemp(prefix="semisim_final_")
+
+    def run(name, sweep=True):
+        out = os.path.join(tmp, "".join(ch if ch.isalnum() else "_" for ch in name))
+        with contextlib.redirect_stdout(io.StringIO()):
+            P = A.run_device(name, out=out, sweep=sweep, plot=False)
+        return P, out
+
+    def curve(out, col):
+        with open(os.path.join(out, "sweep.csv"), newline="") as f:
+            r = list(csv.reader(f))
+        h = r[0]; i = h.index(col); k = h.index("converged")
+        return [(float(x[0]), float(x[i]), int(float(x[k]))) for x in r[1:]]
+    t = time.time(); P, out = run("4H-SiC PiN"); c = curve(out, "J Anode (A/cm2)")
+    check(41, "4H-SiC PiN template, -1200 V to +4 V: every point converged", sum(x[2] for x in c), len(c), 0, "abs",
+          f"[{time.time() - t:.0f} s]")
+    check(41, "... J at +4 V (the return into forward bias: high injection, not a false state)", c[-1][1], 2.708e5, 0.05)
+    fw = [x[1] for x in c if x[0] >= 2.5]
+    check(41, "... the forward current rises with every step from 2.5 V", float(all(b > a for a, b in zip(fw, fw[1:]))),
+          1, 0, "abs")
+    check(41, "... the blocking current at -1200 V stays below 1 uA/cm2", abs(c[0][1]), 0., 1e-6, "range")
+    t = time.time(); P, out = run("RW: Si diode 100V (1N4148)"); c = curve(out, "J Anode (A/cm2)")
+    check(41, "1N4148 template, +1 V to -113 V with impact ionisation: every point converged", sum(x[2] for x in c),
+          len(c), 0, "abs", f"[{time.time() - t:.0f} s]")
+    for name, lo, hi in [("Self-heating: Si power MOSFET on-state (IRLZ44N)", 380., 388.),
+                         ("Self-heating: Si PiN diode at high forward current", 317., 321.),
+                         ("Self-heating: NPN at fixed V_BE, good heat sink", 302.7, 303.7),
+                         ("Self-heating: SOI LDMOS hot spot (buried oxide)", 386., 391.)]:
+        t = time.time(); P, out = run(name, sweep=False)
+        sh = P["bias_point"].get("self_heating") or {}
+        check(41, f"{name}: the device temperature (K) its description gives", float(sh.get("T_dev") or 0.), lo, hi,
+              "range", f"(ok {sh.get('ok')}, T_max {float(sh.get('Tmax') or 0.):.1f} K) [{time.time() - t:.0f} s]")
+    t = time.time(); P, out = run("Self-heating: NPN at fixed V_BE, thermal runaway", sweep=False)
+    sh = P["bias_point"].get("self_heating") or {}
+    check(41, "Self-heating: the NPN on a poor heat sink is reported as thermal runaway", float(bool(sh.get("runaway"))),
+          1, 0, "abs", f"[{time.time() - t:.0f} s]")
+    # back from breakdown: a step towards 0 V solves its sub-steps loosely and may cross a fold, where a step
+    # towards breakdown solves every one fully (solved fully, the steps back below had stalled where they started)
+    t = time.time(); tp = M.TEMPLATES["PN Diode"](); mo = M.M_DEFAULT | M.M_II
+    M.setup_device(tp, models=mo); M.run_point(tp["cons"], [], None, [0., 0.])
+    okf, _ = M.run_point(tp["cons"], [], None, [-25., 0.]); vk = float(M.api_Vsol(0))
+    okb, _ = M.run_point(tp["cons"], [], None, [-5., 0.]); vb = float(M.api_Vsol(0))
+    check(41, "PN Diode with impact ionisation: -25 V (past its 20.8 V breakdown) fails and keeps a state below it, "
+          "then -5 V is reached", float((not okf) and -21. < vk < -19. and bool(okb) and abs(vb + 5.) < 1e-9), 1, 0,
+          "abs", f"(-25 V: kept {vk:.3f} V; then {vb:.3f} V) [{time.time() - t:.0f} s]")
+    t = time.time(); ts = M.T_fx_snap_bjt(); M.setup_device(ts, models=ts["models"])
+    C = [k for k, c in enumerate(ts["cons"]) if c.label == "Collector"]; va = [c.V for c in ts["cons"]]
+    Ru = M.run_sweep_circuit(ts["cons"], C, "I", 1e-12, 3e-5, 43, vapp=va, vmax=60., v0=0.)
+    vt = float(M.api_Vsol(C[0]))
+    okz, _ = M.run_point(ts["cons"], [], None, [0. if k in C else va[k] for k in range(len(va))])
+    vz = float(M.api_Vsol(C[0]))
+    check(41, "Snapback template: from the top of its current sweep (30 uA, on the branch that ends at the holding "
+          "point) back to 0 V", float(bool(okz) and abs(vz) < 1e-9), 1, 0, "abs",
+          f"(from {vt:.2f} V to {vz:.3g} V) [{time.time() - t:.0f} s]")
+
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -3113,7 +3175,8 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             24: s24_results_short_channel, 25: s25_comparison_grid, 26: s26_transient,
             27: s27_newton, 28: s28_bjt_design, 29: s29_circuits, 30: s30_switching, 31: s31_netlist_cycles,
             32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
-            36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac, 40: s40_self_heating}
+            36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac, 40: s40_self_heating,
+            41: s41_final_round}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3123,7 +3186,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

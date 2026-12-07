@@ -1012,15 +1012,31 @@ def implant_lines(t):
 #   dense_x, dense_y, dense_z: lists of nm positions for grid refinement
 
 def T_pn():
-    Lx,Ly,Lz=400.,200.,200.; Nx,Ny,Nz=36,20,6
-    # junction at x=200nm, contacts at x=0 and x=400
-    regs=[Reg("Si",0,0,0,200,200,200,"p",1e17,"p-Si anode"),
-          Reg("Si",200,0,0,400,200,200,"n",1e17,"n-Si cathode")]
+    """PN Diode - the basic silicon p-n junction, solved at 0.6 V forward.
+
+    Device: abrupt p (1e17 cm-3) / n (1e17 cm-3) silicon, 500 nm each side, the mesh dense at the
+    junction (x = 500 nm). A 200 x 200 nm column: 1-D in effect.
+    Run: Run solves the anode at +0.6 V; Sweep runs it from -0.8 to +0.8 V in 33 points.
+    Look at: Bands (the quasi-Fermi levels split by 0.6 V across the junction), Field & Mobility (the
+    peak field at the junction), I-V (the exponential forward branch, the flat reverse leakage).
+    Expect: V_bi = 0.83 V and a 142 nm depletion layer at 0 V; 1.45 A/cm2 at 0.6 V. With impact
+    ionisation on, avalanche breakdown at 20.8 V reverse (ionisation integral: 20.7 V).
+    Try: breakdown - Solver page: impact ionisation on; Sweep page: Drive = current, I start -1e-15 A,
+    I end -1e-8 A: the knee at 20.8 V. A fixed reverse bias past it does not converge, because nothing
+    limits the current there (the red banner's Trace breakdown sets this sweep up).
+    Limits: ideal ohmic contacts; isothermal; currents are per 200 x 200 nm cell (x 2.5e9 for 1 cm2).
+    Sources: Sze and Ng, Physics of Semiconductor Devices, ch. 2.
+    """
+    Lx,Ly,Lz=1000.,200.,200.; Nx,Ny,Nz=48,20,6
+    # junction at x = 500 nm, contacts at x = 0 and 1000 nm: each side holds the depletion layer up to
+    # breakdown (since 0.3.0; with 200 nm sides it reached both contacts at 5.4 V reverse)
+    regs=[Reg("Si",0,0,0,500,200,200,"p",1e17,"p-Si anode"),
+          Reg("Si",500,0,0,1000,200,200,"n",1e17,"n-Si cathode")]
     cons=[con_full(0,0,0.6,"Anode"),con_full(1,0,0.,"Cathode")]       # forward biased: current flows
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
                 ivc=0,ivS=-0.8,ivE=0.8,ivN=33,
-                dense_x=[200.],dense_y=[],dense_z=[],
-                desc="Si p-n diode at 0.6 V forward — junction dense at x=200nm")
+                dense_x=[500.],dense_y=[],dense_z=[],
+                desc="Si p-n diode at 0.6 V forward - junction at x = 500 nm")
 
 def T_pin():
     Lx,Ly,Lz=600.,200.,200.; Nx,Ny,Nz=42,20,6
@@ -1594,16 +1610,21 @@ def T_rw_diode_1n4148():
     """Si small-signal switching diode, 100 V class (1N4148-like).
     Vertical p+/n/n+ mesa. Drift: Nd=4.3e15 cm^-3, 6 um -> BV_ideal ~ 100 V."""
     Lx,Ly,Lz = 1000., 8000., 1000.; Nx,Ny,Nz = 8, 150, 6
+    # 0.3.0: drift 3e15 x 7 um (was 4.3e15 x 6 um: the ionisation integral put its BV at 90.5 V, below the
+    # 100 V rating) and impact ionisation on; the sweep from +1 V to -113 V (2 V steps) ends before the
+    # breakdown knee (~118 V), where no drive converges: the generation is lagged in both solvers, so
+    # near M -> infinity they stall (a voltage step past the knee lands on the space-charge-limited
+    # branch, 1800 A/cm2 at -130 V)
     regs=[
-        Reg("Si",0,0,0,Lx,Ly,Lz,        "n",4.3e15,"n drift (100V)"),
+        Reg("Si",0,0,0,Lx,Ly,Lz,        "n",3e15, "n drift (100V)"),
         Reg("Si",0,0,0,Lx,400,Lz,       "p",1e19, "p+ anode"),
-        Reg("Si",0,6400,0,Lx,Ly,Lz,     "n",1e19, "n+ cathode"),
+        Reg("Si",0,7400,0,Lx,Ly,Lz,     "n",1e19, "n+ cathode"),
     ]
     cons=[con_full(2,0,0.,"Anode"), con_full(3,0,0.,"Cathode")]
     return dict(Lx=Lx,Ly=Ly,Lz=Lz,Nx=Nx,Ny=Ny,Nz=Nz,regs=regs,cons=cons,
-                ivc=0,ivS=-120.,ivE=1.0,ivN=41,bv_thr=0.05,
+                ivc=0,ivS=1.0,ivE=-113.,ivN=58,bv_thr=0.05,models=M_DEFAULT|M_II,
                 dense_x=[],dense_y=[],dense_z=[],
-                desc="Si switching diode, 100V class (1N4148-like) - p+/n/n+ vertical")
+                desc="Si switching diode, 100 V class (1N4148-like) - p+/n/n+, sweep into avalanche breakdown")
 
 def T_rw_schottky_1n5819():
     """Si Schottky power rectifier, 40 V / 1 A class (1N5819-like).
@@ -3247,6 +3268,135 @@ def T_fowler_nordheim():
     return _nmos_leak([("SiO2",8.0)],4.15,5e17,4.,10.,25,
                       "Fowler-Nordheim tunnelling through 8nm SiO2 - sweep V_G 4-10V, plot I_G")
 
+# ── self-heating of the bias point (0.3.0, phase 1): Run solves it, sweeps stay isothermal ──
+def _sh_set(t,bias,sinks,desc,**kw):
+    """A template with self-heating on: bias {contact label or net: V} (every
+    contact of that name), sinks {contact: R_th K cm^2/W}."""
+    for c in t["cons"]:
+        for k,v in bias.items():
+            if c.label==k or c.label.startswith(k+"-") or (c.net and c.net==k): c.V=float(v)
+    t.update(selfheat=dict(on=True,sinks=dict(sinks)),desc=desc,run="sweep",**kw)
+    return t
+
+def T_sh_mosfet_irlz44n():
+    """Power MOSFET on-state with self-heating - the IRLZ44N-like cell at V_GS = 10 V, V_DS = 1 V.
+
+    Device: the IRLZ44N-like VDMOS cell (4 x 8 um) with its gates at 10 V and drain at 1 V. The drain (the
+    back of the die) sits on a heat sink of 0.2 K cm2/W: for a ~5 mm2 die 3.9 K/W, the TO-220 case 1.4,
+    grease 0.5 and a ~2 K/W heat sink.
+    Run: Run solves the self-heated bias point (Solver page: Heat sinks); Sweep is isothermal (V_DS 0 to
+    2 V).
+    Look at: Results (the self-heating line), 3D Slicer, quantity lattice T (hottest at the surface of the
+    JFET neck under the gate).
+    Expect: the device at 384 K (+84 K); the current 31 % below the isothermal solve (606 to 420 A/cm2):
+    R_DS(on) x 1.44, as the mobility falls with temperature. Thermal loop gain -0.35: heating lowers the
+    current, so the bias point is stable.
+    Try: Drain=0 (an ideal heat sink); Drain=0.4 (437 K, the current 44 % down); the datasheet's
+    normalised R_DS(on) against T_J for comparison.
+    Limits: phase 1: one device temperature in the electrical models, the bias point only; package and
+    heat sink lumped into the sink's R_th.
+    Sources: Wachutka 1990 (heat generation); Glassbrenner and Slack 1964 (Si); IRLZ44N datasheet.
+    """
+    t=T_rw_mosfet_irlz44n()
+    return _sh_set(t,{"Gate":10.,"Drain":1.0},{"Drain":0.2},
+                   "Self-heating: Si power MOSFET (IRLZ44N-like) on at V_GS = 10 V, V_DS = 1 V, die on a heat sink "
+                   "(Drain 0.2 K·cm²/W)",ivS=0.,ivE=2.,ivN=21)
+
+def T_sh_pin_forward():
+    """PiN power diode at high forward current with self-heating - 0.9 V forward, ~300 A/cm2.
+
+    Device: the 600 V PiN of the time-domain templates (p+ 5 um / n- 1e14, 60 um / n+ 5 um; lifetime
+    1 us; a 10 mm2 die), 1-D. The cathode sits on a heat sink of 0.05 K cm2/W (0.5 K/W for the die).
+    Run: Run solves the self-heated bias point at 0.9 V; Sweep is isothermal (0 to 1.4 V).
+    Look at: Results (the self-heating line), 3D Slicer, quantity lattice T (hottest at the anode, far
+    from the sink).
+    Expect: the device at 319 K; the current 36 % above the isothermal solve (300 to 406 A/cm2, 41 A for
+    the die): at a fixed voltage below ~1.14 V a hotter diode conducts more (n_i rises faster than the
+    mobility falls). Thermal loop gain +0.27: stable.
+    Try: Cathode=0.1 (359 K, more than twice the isothermal current); Solver page T = 350 K, Sweep, and
+    compare with a pinned 300 K sweep: the curves cross at ~1.14 V, the crossover that decides whether
+    paralleled diodes share current.
+    Limits: phase 1 (one device temperature, the bias point only); lifetimes and Auger coefficients do
+    not change with temperature here.
+    Sources: Lutz et al. 2018 (temperature coefficient of the forward voltage); Wachutka 1990.
+    """
+    t=_tr_pin(1e-6)
+    t.update(cons=[con_full(2,0,0.9,"Anode"),con_full(3,0,0.,"Cathode")])
+    return _sh_set(t,{},{"Cathode":0.05},
+                   "Self-heating: Si PiN diode (600 V, 10 mm²) at 0.9 V forward, ~300 A/cm², cathode on a heat sink "
+                   "(0.05 K·cm²/W)",ivS=0.,ivE=1.4,ivN=29,bv_thr=0.)
+
+def _sh_npn(Rth):
+    t=_bjt("npn")
+    return _sh_set(t,{"Base":0.60,"Collector":10.},{"Collector":Rth},
+                   f"Self-heating: NPN at a fixed V_BE = 0.60 V, V_CE = 10 V, collector on a heat sink of {Rth:g} K·cm²/W"
+                   +(" - thermal runaway" if Rth>0.2 else " - stable"))
+def T_sh_npn_stable():
+    """NPN at a fixed V_BE on a good heat sink - self-heating settles 3 K above the ambient.
+
+    Device: the NPN BJT template (vertical 2 x 1.6 um section: base 1e17, collector 1e16) at V_BE =
+    0.60 V, V_CE = 10 V; the collector (the back of the die) on a heat sink of 0.1 K cm2/W.
+    Run: Run solves the self-heated bias point; Sweep is the isothermal Gummel plot (V_BE 0.35 to 0.80 V).
+    Look at: Results (the self-heating line: device temperature, change of power, loop gain), 3D Slicer,
+    quantity lattice T (hottest at the base-collector junction under the emitter).
+    Expect: the device at 303.2 K; I_C 30 % above the isothermal solve (2.5 to 3.2 A/cm2): at a fixed V_BE
+    the collector current rises ~8 %/K (V_BE falls ~2 mV/K at a fixed current). Thermal loop gain +0.26:
+    below 1, it settles.
+    Try: Collector=0.15 (nearer the limit of 0.18: 306 K, +64 %, loop gain 0.49); Collector=0.4 is the
+    twin template, thermal runaway.
+    Limits: phase 1: one device temperature; no emitter resistor or bias network, which real circuits add
+    to stop the runaway.
+    Sources: Gray et al. 2009 (V_BE against temperature, thermal runaway); Wachutka 1990.
+    """
+    return _sh_npn(0.1)
+def T_sh_npn_runaway():
+    """NPN at a fixed V_BE on a poor heat sink - thermal runaway.
+
+    Device: the NPN BJT template at V_BE = 0.60 V, V_CE = 10 V, as its stable twin, but with the
+    collector on a heat sink of 0.4 K cm2/W.
+    Run: Run solves the self-heated bias point: each pass heats the device more than the one before
+    (+10, +12, +33 K) and Run stops with a red banner, thermal runaway. Sweep is the isothermal Gummel plot.
+    Look at: the banner, the Results line (loop gain 2.7), 3D Slicer, quantity lattice T (the last pass).
+    Expect: no stable temperature. With P(T) = P_0 exp(a dT) (P_0 = 25 W/cm2 at the sink, a = 8.2 %/K) a
+    steady state needs R_th P_0 a < 1/e: R_th below 0.18 K cm2/W. Here R_th P_0 a = 0.81.
+    Try: Collector=0.1 (the stable twin); Base = 0.56 V (a fifth of the power: stable again, 302.8 K).
+    Limits: phase 1: one device temperature (a real wide emitter also hogs current into its hottest
+    part); the runaway is stopped at the third growing pass, so the last pass is not a solution.
+    Sources: Gray et al. 2009 (thermal runaway); Wachutka 1990.
+    """
+    return _sh_npn(0.4)
+
+def T_sh_soi_ldmos():
+    """SOI LDMOS hot spot - the buried oxide holds the heat.
+
+    Device: the LDMOS template (2.4 um cell, n- drift 2e16) moved onto SOI: its 0.8 um film on 1 um of
+    buried oxide (SiO2, 1.4 W/m K: a hundredth of silicon's) and a 1 um p handle wafer whose back
+    (contact Handle) sits on an ideal heat sink. V_GS = 5 V, V_DS = 10 V.
+    Run: Run solves the self-heated bias point; Sweep is isothermal (V_DS 0 to 15 V).
+    Look at: 3D Slicer, quantity lattice T (the drop across the oxide; the hottest node at the drain end
+    of the drift region, at the surface), Results (the self-heating line).
+    Expect: the device at 388.5 K (+88 K) at 0.29 W per mm of gate width, 86 K of it across the oxide
+    (heat flux x t_box / kappa); the current 12 % below the isothermal solve (loop gain -0.11).
+    Try: the LDMOS template (silicon all the way down) with Self-heating on and Heat sinks Substrate=0:
+    about 2 K at its own bias; Handle=0.01 adds the wafer and the package.
+    Limits: phase 1: one device temperature; the cell repeats sideways (no heat leaves through its
+    sides); sweeps stay isothermal (no self-heated output curve).
+    Sources: Su et al. 1994 (self-heating of SOI MOSFETs); Wachutka 1990.
+    """
+    t=T_ldmos(); Ly0=t["Ly"]; tbox,thdl=1000.,1000.
+    Ly=Ly0+tbox+thdl
+    regs=[]
+    for r in t["regs"]:
+        if r.label=="p- substrate": r=Reg("Si",0,0,0,t["Lx"],Ly0,t["Lz"],"p",1e16,"p- film")
+        regs.append(r)
+    regs+=[Reg("SiO2",0,Ly0,0,t["Lx"],Ly0+tbox,t["Lz"],"i",0.,"buried oxide (1 um)"),
+           Reg("Si",0,Ly0+tbox,0,t["Lx"],Ly,t["Lz"],"p",1e15,"p handle wafer")]
+    cons=[c for c in t["cons"] if c.label!="Substrate"]+[con_full(3,0,0.,"Handle")]
+    t.update(Ly=Ly,Ny=t["Ny"]+16,regs=regs,cons=cons,dense_y=list(t["dense_y"])+[Ly0,Ly0+tbox])
+    return _sh_set(t,{"Gate":5.,"Drain":10.},{"Handle":0.},
+                   "Self-heating: SOI LDMOS at V_GS = 5 V, V_DS = 10 V - the buried oxide holds the heat (handle wafer "
+                   "on a heat sink)",ivc=2,ivS=0.,ivE=15.,ivN=16,bv_thr=0.)
+
 # ══════════════════════════════════════════════════════════════
 #  SHORT-CHANNEL EFFECTS: planar vs FinFET vs GAA at three gate lengths
 #  (the Analysis → Short-channel effects grid runs and compares these nine)
@@ -3589,6 +3739,12 @@ TEMPLATES = {
     "Circuit: double-pulse test, Si power MOSFET": T_nl_dpt_mos,
     "Circuit: gate charge, Si power MOSFET":       T_nl_qg_mos,
     "Circuit: switching times, Si power MOSFET":   T_nl_res_mos,
+    # ── self-heating of the bias point (Run; 0.3.0) ──────────────
+    "Self-heating: Si power MOSFET on-state (IRLZ44N)": T_sh_mosfet_irlz44n,
+    "Self-heating: Si PiN diode at high forward current": T_sh_pin_forward,
+    "Self-heating: NPN at fixed V_BE, good heat sink": T_sh_npn_stable,
+    "Self-heating: NPN at fixed V_BE, thermal runaway": T_sh_npn_runaway,
+    "Self-heating: SOI LDMOS hot spot (buried oxide)": T_sh_soi_ldmos,
     # ── short-channel effects grid (planar / FinFET / GAA x 3 gate lengths) ──
     **SCE_TEMPLATES,
     **BJT_TEMPLATES,
@@ -3654,6 +3810,9 @@ TEMPLATE_GROUPS = [
         "Circuit: double-pulse test, PiN as the DUT", "Circuit: PWM motor drive, PiN freewheeling",
         "Circuit: double-pulse test, Si power MOSFET", "Circuit: gate charge, Si power MOSFET",
         "Circuit: switching times, Si power MOSFET"]),
+    ("Self-heating (bias point)", ["Self-heating: Si power MOSFET on-state (IRLZ44N)",
+        "Self-heating: Si PiN diode at high forward current", "Self-heating: NPN at fixed V_BE, good heat sink",
+        "Self-heating: NPN at fixed V_BE, thermal runaway", "Self-heating: SOI LDMOS hot spot (buried oxide)"]),
 ]
 def template_groups():
     """[(category, [names])] covering every template exactly once."""
@@ -3664,6 +3823,14 @@ def template_groups():
     rest=[n for n in TEMPLATES if n not in seen]
     if rest: out.append(("Other",rest))
     return out
+# The parts of a template's description (0.3.0): a first line, then these labels, each
+# starting its own line (the Device page and the template browser show them in bold)
+DOC_LABELS=("Device","Run","Look at","Expect","Variants","Try","Limits","Sources")
+_DOC_LABEL_RE=re.compile(r"^(%s):\s" % "|".join(DOC_LABELS))
+def doc_label(line):
+    """The label a description line starts with ('Device', 'Run' ...), or None."""
+    m=_DOC_LABEL_RE.match(line or "")
+    return m.group(1) if m else None
 def template_doc(name):
     """Long description of a template: its function's docstring (or desc)."""
     fn=TEMPLATES.get(name)
@@ -3681,7 +3848,7 @@ def template_doc(name):
     for ln in doc.split("\n"):
         st=ln.strip(); ind=ln.startswith((" ","\t"))
         if not st: out.append(""); prev_ind=False; continue
-        item=st[:2] in ("- ","* ")
+        item=st[:2] in ("- ","* ") or doc_label(st) is not None
         if out and out[-1] and not item and ((not ind and not prev_ind) or
                 (ind and prev_ind and not out[-1].rstrip().endswith((".",":")))):
             out[-1]+=" "+st
@@ -7119,6 +7286,9 @@ def template_device_json(name,t):
                        trapdyn=bool(mdl&M_TRD),fermi_dirac=bool(mdl&M_FD),
                        tau0="" if tau is None else ("none" if tau==0 else f"{tau:g}"),caxis=caxis_of(t)))
     if t.get("implants"): d["implants"]=[obj_dict(im) for im in t["implants"]]
+    if t.get("selfheat"):                             # (the self-heating templates, 0.3.0)
+        sh=t["selfheat"]; d["solver"]["selfheat"]=dict(on=bool(sh.get("on",True)),
+                                                       sinks={str(k):float(v) for k,v in (sh.get("sinks") or {}).items()})
     return _jsonable(d)
 
 def device_from_json(d):
@@ -8317,12 +8487,32 @@ def parse_sinks(txt,strict=True):
 def selfheat_text(info):
     """One line on a self-heated bias point."""
     if info.get("Tmax") is None: return "Self-heating: no heat map ("+str(info.get("why") or "no solution")+")"
-    return (f"Self-heating: P = {info['P_VI']:.4g} W, T_max = {info['Tmax']:.2f} K, device T = {info['T_dev']:.2f} K "
+    g=info.get("gain",float("nan")); P0=info.get("P_iso",float("nan")); P=info["P_VI"]
+    return (f"Self-heating: P = {P:.4g} W"
+            +(f" ({(P/P0-1)*100:+.1f} % against {P0:.4g} W isothermal)" if P0==P0 and P0 and info.get("its",0)>1 else "")
+            +f", T_max = {info['Tmax']:.2f} K, device T = {info['T_dev']:.2f} K "
             f"(ambient {info['Tamb']:.1f} K), R_th = {info['Rth']:.4g} K/W per cell, sinks {', '.join(info['sinks'])}, "
             f"{info['its']} electrical solve{'s' if info['its']!=1 else ''}"
-            +(" - RUNAWAY" if info.get("runaway") else "")
+            +(f", thermal loop gain {g:+.2f}" if g==g else "")
+            +(" - THERMAL RUNAWAY: "+(info.get("runaway_why") or "") if info.get("runaway") else "")
             +f"; energy check: heat {info['P_joule']+info['P_rec']:.4g} W vs ΣV·I"
             +("" if info.get("ok",True) else f" - NOT CONVERGED: {info.get('why') or 'the heat equation'}"))
+
+def selfheat_results_line(info,A_sink=None):
+    """The Results tab's line on a self-heated bias point (A_sink: the heat
+    sinks' contact area, cm^2)."""
+    if not info: return ""
+    if info.get("Tmax") is None: return "Self-heating: no heat map - "+str(info.get("why") or "no solution")
+    g=info.get("gain",float("nan")); P0=info.get("P_iso",float("nan")); P=info["P_VI"]
+    rk=info.get("sink_Rth") or {}
+    parts=[f"device {info['T_dev']:.1f} K, hottest node {info['Tmax']:.1f} K (ambient {info['Tamb']:.0f} K)",
+           f"power {P:.4g} W per cell"+(f" = {P/A_sink:.4g} W/cm² over the heat sink" if A_sink else "")
+           +(f", {(P/P0-1)*100:+.1f} % against the isothermal {P0:.4g} W" if P0==P0 and P0 and info.get("its",0)>1 else ""),
+           "sinks "+", ".join(f"{k} {float(v):g} K·cm²/W" for k,v in rk.items()) if rk else "sinks "+", ".join(info.get("sinks") or []),
+           f"{info['its']} pass{'es' if info['its']!=1 else ''}"+(f", thermal loop gain {g:+.2f} (stable below 1)" if g==g else "")]
+    head=("Self-heating - THERMAL RUNAWAY ("+(info.get("runaway_why") or "")+"): " if info.get("runaway") else
+          "Self-heating - NOT SETTLED ("+str(info.get("why") or "")+"): " if not info.get("ok",True) else "Self-heating: ")
+    return head+" · ".join(parts)
 
 def heat_map(cons,sinks,Tamb):
     """Solve the heat equation of the solution in the core.  sinks: {contact
@@ -8351,28 +8541,50 @@ def heat_map(cons,sinks,Tamb):
                 Tmax=o[0],at=int(o[1]),P_joule=o[2],P_rec=o[3],P_VI=P,P_out=o[5],dT_w=o[6],picard=int(o[7]),
                 cg=int(o[8]),Rth=(o[0]-Tamb)/P if P>0 else float("nan"),T=Ta,H=Ha,Tamb=float(Tamb),sinks=sorted(named))
 
-def selfheat_point(t,solver,models,Tamb,graded,cons,flt,vapp,sinks,feedback=True,tol=0.05,maxit=12,log=None):
+def selfheat_point(t,solver,models,Tamb,graded,cons,flt,vapp,sinks,feedback=True,tol=0.05,maxit=30,log=None):
     """A self-heated bias point (phase 1, lumped): solve at T, the heat map,
     then the whole device again at T_amb + the power-weighted mean rise, until
     that temperature moves by less than tol K.  -> (ok, Vx, info) with info =
-    the last heat map plus T_dev, its, history; the core holds the last
-    solution (at T_dev)."""
+    the last heat map plus T_dev, its, history [(T in, P, T_max, T out)],
+    gain (the thermal loop gain dT_out/dT_in of the last two passes: below 1
+    the bias point is stable, negative when the current falls as the device
+    heats), runaway (the temperature passed T_amb + 600 K, or it rose by more
+    with every pass - three growing rises in a row: the loop gain is above 1
+    and no stable temperature lies above), runaway_why; the core holds the
+    last solution (at T_dev).  Each pass takes the temperature its heat map
+    gives; with a negative loop gain k (it would swing back and forth) the
+    step is the secant's, (T_out - T_in) / (1 - k)."""
     log=log or (lambda *a:None)
-    T=float(Tamb); hist=[]; ok=False; Vx=None; hm=None; runaway=False; why=""
+    T=float(Tamb); hist=[]; ok=False; Vx=None; hm=None; runaway=False; why=""; rwhy=""; settled=not feedback
     for it in range(1,(maxit if feedback else 1)+1):
         setup_device(t,solver=solver,models=models,T=T,graded=graded)
         ok,Vx=run_point(cons,flt,None,vapp)
         if not ok: why=f"the bias point did not converge at {T:.1f} K"; break
         hm=heat_map(cons,sinks,Tamb)
         if not hm.get("ok"): why=hm.get("why") or "the heat equation did not converge"; break
-        Tn=Tamb+hm["dT_w"]; hist.append((T,hm["P_VI"],hm["Tmax"]))
+        Tn=Tamb+hm["dT_w"]; hist.append((T,hm["P_VI"],hm["Tmax"],Tn))
         log(f"self-heating {it}: T = {T:.2f} K, P = {hm['P_VI']:.4g} W, T_max = {hm['Tmax']:.2f} K")
-        if not feedback or abs(Tn-T)<tol: break
+        if not feedback or abs(Tn-T)<tol: settled=True; break
         if not np.isfinite(Tn) or Tn>Tamb+600.:
-            log("self-heating: the temperature runs away (above T_amb + 600 K) - stopped"); runaway=True; break
-        if len(hist)>=3 and (hist[-1][0]-hist[-2][0])*(Tn-T)<0: Tn=0.5*(T+Tn)   # (an oscillation: halve)
+            rwhy="the device temperature passed T_amb + 600 K"; runaway=True
+            log("self-heating: the temperature runs away (above T_amb + 600 K) - stopped"); break
+        d=[h[3]-h[0] for h in hist[-3:]]
+        if len(d)==3 and 0<d[0]<d[1]<d[2] and d[2]>1.:
+            rwhy="each pass heated the device more than the one before (thermal loop gain above 1)"; runaway=True
+            log("self-heating: each pass heats the device more than the one before - thermal runaway, stopped"); break
+        if len(hist)>=2 and hist[-1][0]!=hist[-2][0]:
+            k=(hist[-1][3]-hist[-2][3])/(hist[-1][0]-hist[-2][0])
+            if k<0.: Tn=T+(Tn-T)/(1.-k)                 # (negative feedback: the secant step, no swinging)
         T=Tn
-    info=dict(hm or {}); info.update(T_dev=T,its=len(hist),history=hist,feedback=feedback,runaway=runaway)
+    gain=float("nan")
+    if len(hist)>=2 and hist[-1][0]!=hist[-2][0]:
+        gain=(hist[-1][3]-hist[-2][3])/(hist[-1][0]-hist[-2][0])
+    info=dict(hm or {}); info.update(T_dev=T,its=len(hist),history=hist,feedback=feedback,runaway=runaway,
+                                    runaway_why=rwhy,gain=gain,P_iso=hist[0][1] if hist else float("nan"),
+                                    sink_Rth={str(k):float(v) for k,v in (sinks or {}).items()})
+    if not why and not settled and not runaway:
+        why=(f"the device temperature did not settle in {maxit} passes (the last moved it by "
+             f"{hist[-1][3]-hist[-1][0]:+.2f} K)" if hist else "no pass")
     if why: info.update(why=why,ok=False)     # (a heat map of an earlier pass may be in it)
     return ok,Vx,info
 
@@ -9080,6 +9292,7 @@ def help_topics():
 - Press `▶ Run` (F5) to solve the device at the voltages listed in the editor's `Contacts` page.
 - Press `↔ Sweep` (F6) to run the I-V sweep defined in the `Sweep` page. The curve builds up live in the `I-V` tab.
 - Press `■ Stop` (Esc) at any time. The solver keeps the last converged bias point, so all plots stay valid.
+- A run that does not converge turns the status bar red and opens a red strip above the plots: the voltage asked for, the one reached (the last solved state, which every tab shows), the likely reason and what to try. With impact ionisation on, its `Trace breakdown` button runs a current-driven sweep through the breakdown. ✕ closes the strip.
 - Open or close the editor panel with `☰` ({MOD}+E). With the panel closed the plots use the whole window.
 - F11 makes the window fill the screen (and back). On WSL use F11 rather than the window's maximise button - WSLg mis-routes clicks in maximised windows (the maximise button is turned into F11 automatically).
 - Every panel scrolls both ways. Use the scroll bars, the mouse wheel, or Shift + wheel for sideways scrolling.
@@ -9419,7 +9632,7 @@ Drift-diffusion: Poisson's equation plus electron and hole continuity with Schar
 - Refine the mesh where fields are high (increase Nx/Ny, keep `Graded mesh` on).
 - Increase `Gummel its/step` in the Solver page.
 - Try the other solver (Solver page: `gummel` where `auto` struggles, `auto` where the Gummel loop does): a step where Newton fails is already retried by the Gummel loop in `auto`.
-- Very high injection (IGBT on-state far above rating) and floating high-voltage regions converge slowly. The status bar says so, and the last converged point is kept.
+- Very high injection (IGBT on-state far above rating) and floating high-voltage regions converge slowly. The status bar and the red strip over the plots say so, and the last fully solved state is kept.
 - IGBT forward blocking (gate off, collector positive) does not converge yet: the n- base floats between two junctions with almost no current (the open-base case) and both solvers stall below 1 V (the Gummel iteration, and Newton's nearly singular Jacobian there). Its on-state works, and so do the blocking sweeps of the VDMOS and the superjunction MOSFET; take an IGBT's blocking voltage from the same drift region in a diode or a MOSFET.
 - Breakdown sweeps: use steps small against the breakdown voltage (a few per cent of it); a coarse step can stop the sweep at a numerical failure that the BV rule takes for the runaway.
 ## Performance
@@ -9599,7 +9812,7 @@ Solver page → `Fermi-Dirac statistics` (device files: `solver.fermi_dirac`; of
 Solver page → `Self-heating of the bias point (Run)` and `Heat sinks`: the contacts that sit on a heat sink, each with its thermal resistance per area to the ambient in K·cm²/W (`Drain=0` holds the drain at the ambient; `Drain=0.5, Gate=20` adds a package and a weak path through the gate). The ambient is the Solver page's temperature. Device files: `solver.selfheat = {"on": true, "sinks": {"Drain": 0}}`; agent: `run DEVICE --selfheat "Drain=0"`.
 - After the bias point converges, the lattice heat equation −∇·(κ(T)∇T) = H is solved on the device's mesh. H is the Joule heat of the electron and hole currents along their quasi-Fermi levels plus the recombination heat q·U·(φ_p − φ_n) - together exactly the power ΣV·I the contacts deliver (Wachutka 1990, without the Peltier and Thomson terms). κ(T) = κ_300 (T/300)^−α per material: Si 148 W/m·K and α 1.3 (Glassbrenner & Slack), 4H-SiC 370, GaN 130, GaAs 55, SiO2 1.4 W/m·K.
 - Then the whole device is solved again at the ambient plus the power-weighted mean temperature rise, until that temperature settles (usually 2-4 solves). This is a lumped feedback: every electrical model sees one temperature, not yet the map itself. Above T_amb + 600 K the run stops as a thermal runaway.
-- Results: the log line gives P, T_max, the device temperature and R_th = (T_max − T_amb)/P per simulated cell; the map is in the Slices tab (`lattice T`).
+- Results: the log line gives P, T_max, the device temperature and R_th = (T_max − T_amb)/P per simulated cell; the map is in the 3D Slicer (quantity `lattice T`); the Results tab adds the thermal loop gain (below 1: stable). Devices → Self-heating (bias point) holds five examples.
 - The cell is a slice of the die: lateral heat spreading across the die and the package are not in it - put them into the sinks' R_th (an R_th per area of the whole die's value works when the cell is a representative piece of it). A tiny cell with a package-sized R_th per area runs away: its power density is that of the cell, not of a die with spacing between devices.
 - Sweeps, transients and snapback stay isothermal; thermal transients (Z_th), a temperature map in the electrical models and the coupled electro-thermal Newton are phase 2.
 - validate.py section 40: uniform Joule heating of a bar against the exact parabola, a slab's thermal resistance, a heat sink's R_th, κ(T) against the Kirchhoff-transform solution, the energy balance of a diode and an NMOS, and the feedback (the self-heated current is the isothermal current at the device temperature).
@@ -10138,7 +10351,7 @@ class App(tk.Tk):
             except Exception: pass
         self._refigure()
         self._settings_put(theme=name)
-        self.sv.set(f"Theme: {name}")
+        self.sv.set(f"Theme: {name}"); self._status_state(None)
     def _refigure(self):
         """Redraw every plot in the present palette and plot colours."""
         for f in list(getattr(self,"_figs",[]))+[getattr(self,"_sce_fig",None),getattr(self,"_cmp_fig",None)]:
@@ -10431,7 +10644,7 @@ class App(tk.Tk):
         # the same point size would come out 25 % smaller there
         k=1.25 if _aqua(self) else 1.0
         mk=lambda fam,sz,**kw: tkfont.Font(self,family=fam,size=int(round(sz*k)),**kw)
-        self.F={"ui":mk(ui,9),"uib":mk(ui,9,weight="bold"),"small":mk(ui,8),
+        self.F={"ui":mk(ui,9),"uib":mk(ui,9,weight="bold"),"small":mk(ui,8),"smallb":mk(ui,8,weight="bold"),
                 "head":mk(ui,10,weight="bold"),"big":mk(ui,12,weight="bold"),
                 "mono":mk(mono,9),"monos":mk(mono,8),"tab":mk(ui,9)}
         self._fbase={k:f.cget("size") for k,f in self.F.items()}
@@ -10616,13 +10829,16 @@ class App(tk.Tk):
     def _build_ui(self):
         self._menus()
         self._toolbar()
-        sb=tk.Frame(self,bg=C["status"]); sb.pack(fill=tk.X,side=tk.BOTTOM)
+        sb=tk.Frame(self,bg=C["status"]); sb.pack(fill=tk.X,side=tk.BOTTOM); self.sb=sb
         self.sv=tk.StringVar(value="Ready")
         self.sv_lbl=tk.Label(sb,textvariable=self.sv,bg=C["status"],fg=C["sub"],font=self.F["small"],
                              anchor="w",padx=8)
         self.sv_lbl.pack(side=tk.LEFT,fill=tk.X,expand=True)
         self.cv2=tk.StringVar(value="")
-        tk.Label(sb,textvariable=self.cv2,bg=C["status"],fg=C["green"],font=self.F["small"],padx=8).pack(side=tk.RIGHT)
+        self.cv2_lbl=tk.Label(sb,textvariable=self.cv2,bg=C["status"],fg=C["green"],font=self.F["small"],padx=8)
+        self.cv2_lbl.pack(side=tk.RIGHT)
+        self._st_kind=None; self._st_text=""; self._nc_text=""
+        self.sv.trace_add("write",lambda *a:self._sv_changed())
         self.pw=ttk.PanedWindow(self,orient=tk.HORIZONTAL)
         self.pw.pack(fill=tk.BOTH,expand=True,padx=2,pady=(0,2))
         self.drawer=tk.Frame(self.pw,bg=C["panel"],width=440)
@@ -11591,7 +11807,7 @@ class App(tk.Tk):
                       "as heat sinks (R_th per unit area to the ambient; 0 = held at the ambient), adiabatic "
                       "elsewhere, κ(T) per material. Then the whole device is solved again at the ambient plus the "
                       "power-weighted mean temperature rise, until it settles (a lumped feedback: one temperature "
-                      "for the electrical models, not yet the map itself). The map: Slices → 'lattice T'. The cell "
+                      "for the electrical models, not yet the map itself). The map: 3D Slicer → 'lattice T'. The cell "
                       "is a slice of the die: lateral spreading across the die and the package are not modelled - "
                       "put them into the sink's R_th. Sweeps and transients stay isothermal. Off: isothermal.")
         self._hint(fr,"4H-SiC c-axis: the hexagonal crystal conducts electrons about 20 % better along its "
@@ -11742,11 +11958,118 @@ class App(tk.Tk):
 
     # ─── PLOT TABS ─────────────────────────────────────────────
     def _right(self,p):
+        self._build_banner(p)
         nb=ttk.Notebook(p); nb.pack(fill=tk.BOTH,expand=True); self.nb=nb
         for name,attr in self._TABS:
             f=tk.Frame(nb,bg=C["bg"]); nb.add(f,text=f" {name} "); setattr(self,attr,f)
         self._init_device_tab(); self._init_slicer_tab(); self._init_band_tab()
         self._init_curr_tab(); self._init_fi_tab(); self._init_iv_tab(); self._init_tr_tab(); self._init_ac_tab(); self._init_results_tab()
+
+    # ─── FAILED RUNS: status bar, banner, plot badge (0.3.0) ────
+    ST_BG={"fail":"#b91c1c","warn":"#b45309"}
+    def _status_state(self,kind=None):
+        """Colour the status bar: None (normal), 'warn' (amber: stopped,
+        some sweep points failed) or 'fail' (red: not converged).  The colour
+        belongs to the present status text and goes when the text changes."""
+        bg=self.ST_BG.get(kind)
+        try:
+            self._st_kind=kind; self._st_text=self.sv.get()
+            self.sb.configure(bg=bg or C["status"])
+            self.sv_lbl.configure(bg=bg or C["status"],fg="#ffffff" if bg else C["sub"],
+                                  font=self.F["uib"] if bg else self.F["small"])
+            self.cv2_lbl.configure(bg=bg or C["status"],fg="#ffffff" if bg else C["green"],
+                                   font=self.F["uib"] if bg else self.F["small"])
+        except Exception: pass
+    def _sv_changed(self):
+        if self._st_kind and self.sv.get()!=self._st_text: self._status_state(None)
+    def _build_banner(self,p):
+        bg=self.ST_BG["fail"]
+        self.banner=tk.Frame(p,bg=bg)
+        self.ban_lbl=tk.Label(self.banner,text="",bg=bg,fg="#ffffff",font=self.F["ui"],anchor="w",justify="left",
+                              padx=8,pady=5)
+        self.ban_x=self._btn(self.banner,"✕",self._banner_hide,bg=bg,fg="#ffffff",font=self.F["uib"])
+        self.ban_x.pack(side=tk.RIGHT,padx=(2,6),pady=3)
+        self.ban_act=self._btn(self.banner,"",lambda:None,bg="#ffffff",fg=bg,font=self.F["uib"])
+        self.ban_lbl.pack(side=tk.LEFT,fill=tk.X,expand=True)
+        def wrap(e=None):
+            w=self.banner.winfo_width()-(self.ban_x.winfo_reqwidth()+24)
+            if self.ban_act.winfo_ismapped(): w-=self.ban_act.winfo_reqwidth()+8
+            self.ban_lbl.configure(wraplength=max(200,w))
+        self.banner.bind("<Configure>",wrap,add="+"); self._ban_wrap=wrap
+    def _banner_show(self,text,kind="fail",action=None):
+        """The strip above the plot tabs: a failed or stopped run - what was
+        reached, why, what to try.  action: (label, callback) for a button."""
+        bg=self.ST_BG.get(kind,self.ST_BG["fail"])
+        for w in (self.banner,self.ban_lbl): w.configure(bg=bg)
+        self.ban_x.configure(bg=bg,activebackground=bg)
+        self.ban_lbl.configure(text=text)
+        if action:
+            lab,cb=action
+            self.ban_act.configure(text=lab,command=lambda:(self._banner_hide(),cb()),fg=bg)
+            self.ban_act.pack(side=tk.RIGHT,padx=4,pady=3,before=self.ban_x)
+        else: self.ban_act.pack_forget()
+        if not self.banner.winfo_ismapped(): self.banner.pack(fill=tk.X,padx=2,pady=(2,0),before=self.nb)
+        self.after_idle(self._ban_wrap)
+    def _banner_hide(self):
+        try: self.banner.pack_forget()
+        except Exception: pass
+    def _nc_mark(self,fig):
+        """A red badge on a solution plot whose state did not converge."""
+        s=self.sol
+        if s is None or s.get("conv",True): return
+        fig.text(0.995,0.995,self._nc_text or "NOT converged",ha="right",va="top",fontsize=8,color="#ffffff",
+                 fontweight="bold",zorder=50,bbox=dict(boxstyle="square,pad=0.3",fc=self.ST_BG["fail"],ec="none"))
+    def _reached(self,s,cons,vapp,flt=()):
+        """[(contact index, asked V, reached V)] of the contacts whose voltage the solver did not reach."""
+        out=[]
+        Vs=list((s or {}).get("Vs") if (s or {}).get("Vs") is not None else [])
+        for k,c in enumerate(cons):
+            if k in (flt or ()) or k>=len(Vs) or k>=len(vapp): continue
+            if abs(Vs[k]-vapp[k])>1e-9: out.append((k,float(vapp[k]),float(Vs[k])))
+        return out
+    def _fail_banner_run(self,r):
+        """Banner and badge text of a bias point (Run) that failed or was stopped."""
+        s=r["s"] or {}; cons=r["cons"]; shi=r.get("sh") or {}
+        miss=self._reached(s,cons,r["vapp"],r["flt"])
+        lab=lambda k:cons[k].label or f"C{k}"
+        asked=", ".join(f"{lab(k)} = {va:.4g} V" for k,va,vr in miss[:3]) or "this bias"
+        reach=", ".join(f"{lab(k)} = {vr:.4g} V" for k,va,vr in miss[:3])
+        stop=r["stopped"]
+        txt=(("Stopped" if stop else "Not converged")+f" at {asked}. "
+             +(f"The last solved state, {reach}, is what every tab shows." if reach else
+               "Every tab shows the last solved state."))
+        act=None; models=s.get("models",0) or 0
+        if stop: pass
+        elif shi.get("why") and r["ok"] is False and str(shi.get("why","")).startswith("the bias point"):
+            txt+=f" Self-heating: {shi['why']}."
+        elif models&(M_II|M_BTB) and len(miss)==1 and cons[miss[0][0]].bc!=2:
+            k,va,vr=miss[0]
+            txt+=(" Impact ionisation is on, so this is most likely avalanche breakdown: past it a fixed voltage "
+                  "has no steady state, because only the carriers' own space charge limits the current. "
+                  "A current sweep traces the breakdown.")
+            Ia=list(s.get("I") if s.get("I") is not None else []); Aa=list(s.get("A") if s.get("A") is not None else [])
+            I0=float(Ia[k]) if k<len(Ia) else 0.; A0=float(Aa[k]) if k<len(Aa) else 0.
+            act=("Trace breakdown",lambda:self._trace_breakdown(k,va,I0,A0))
+        else:
+            txt+=(" Try: reach this bias with a sweep in smaller steps (Sweep page), switch models off one at a time "
+                  "(Solver page), refine the mesh at junctions and channels, or run the agent's diagnose on the "
+                  "saved device (python3 semiagent.py diagnose device.json).")
+        self._nc_text=("STOPPED" if stop else "NOT converged")+(f" · reached {reach}" if reach else "")
+        self._banner_show(txt,"warn" if stop else "fail",act)
+    def _trace_breakdown(self,k,Vt,I0,A0):
+        """Banner action: a current-driven sweep of contact k from its leakage
+        towards 10 A/cm² (or 1e4 x the leakage), voltage limit |Vt|."""
+        if self.busy: return
+        key=next((d for d,kk in self._gmap.items() if k in group_of(self.cons,kk)),None)
+        if key is None: return
+        sg=-1. if (I0<0 or (I0==0 and Vt<0)) else 1.
+        a=max(abs(I0)*2.,1e-18); b=max(a*1e4,(A0*1e4 if A0>0 else 1e-8)*10.)
+        self.run_mode.set("sweep"); self._run_mode_changed()
+        self.iv_tgt.set(key); self.iv_flt.set("(none)"); self.iv_cap.set(False)
+        self.iv_drive.set("current"); self.iv_I0.set(float(f"{sg*a:.3g}")); self.iv_I1.set(float(f"{sg*b:.3g}"))
+        self.ivS.set(0.); self.ivE.set(round(Vt,6)); self.ivN.set(29)
+        self._log(f"Trace breakdown: {key} driven by current {sg*a:.3g} → {sg*b:.3g} A (voltage limit {abs(Vt):g} V)")
+        self._sweep()
 
     def _strip(self,parent):
         f=tk.Frame(parent,bg=C["panel"]); f.pack(fill=tk.X,padx=4,pady=(3,1)); return f
@@ -12391,6 +12714,13 @@ class App(tk.Tk):
         self.sv.set(f"Transient {state}: {st['steps']} steps ({st['rejected']} repeated for accuracy, "
                     f"{st['failed']} for convergence), {r['dt']:.1f} s"+("" if st.get("newton") else " (Gummel path)"))
         self._log(f"Transient {state}: {st['steps']} steps, {st['its']} iterations, {r['dt']:.1f} s; "+tr_summary(mt))
+        self._nc_text=""
+        if r["stopped"]: self._status_state("warn")
+        elif not st.get("done"):
+            self._status_state("fail")
+            self._banner_show(f"The transient stopped at t = {fmt_time(st.get('t_end',0.))}: its time steps did not "
+                              "converge. Try a gentler edge (a longer rise), a looser tolerance, or damping for an "
+                              "undamped L-C (a snubber); the waveforms up to that time are kept.","fail")
         if r["s"] is not None:
             self.sol=r["s"]; self._c_sol=r["s"]
             self._sol_ctx=dict(vapp=list(np.asarray(R["V"])[-1]) if len(R["t"]) else r["vapp"],flt=[],Vx=None,
@@ -12460,12 +12790,18 @@ class App(tk.Tk):
             why=("stopped" if r["stopped"] else "the DC point did not converge" if not r["dcok"]
                  else "no coupled Newton for this device (unstructured mesh, or too large for a direct solver)")
             self.sv.set(f"Small-signal AC: no result - {why}"); self._log(f"AC: no result - {why}")
+            if not r["stopped"]:
+                self._status_state("fail")
+                self._banner_show(f"Small-signal AC: no result - {why}."+(" Run the bias point first (Run) and make it "
+                                  "converge." if not r["dcok"] else ""),"fail")
+            else: self._status_state("warn")
             self.acd=None; self._plot_ac(); return
         self.acd=dict(R=R,inkey=r["inkey"],outkey=r["outkey"],vapp=r["vapp"],labels=[c.label for c in r["cons"]],
                       tname=self.tname,dt=r["dt"])
         self.cv2.set(f"AC {len(R['f'])} frequencies · {r['dt']:.1f} s")
         self.sv.set(f"Small-signal AC done: {len(R['f'])} frequencies in {r['dt']:.1f} s · "+ac_summary(R)
                     +("" if R["ok"] else " (some frequencies did not converge)"))
+        if not R["ok"]: self._status_state("warn")
         self._log("AC: "+ac_summary(R)+f" ({r['dt']:.1f} s)")
         self._plot_ac(); self.nb.select(self.ta)
     def _init_ac_tab(self):
@@ -12831,6 +13167,8 @@ class App(tk.Tk):
                                 font=self.F["head"],anchor="w",justify="left")
         self.res_title.pack(fill=tk.X,padx=8,pady=(6,2))
         self.res_title.bind("<Configure>",lambda e:self.res_title.configure(wraplength=max(200,e.width-10)))
+        self.res_sh=tk.Label(top,text="",bg=C["panel"],fg=C["text"],font=self.F["ui"],anchor="w",justify="left")
+        self.res_sh.bind("<Configure>",lambda e:self.res_sh.configure(wraplength=max(200,e.width-10)))
         cols=("Terminal","Net","BC","V applied","V solved","I (A)","J (A/cm²)","Resolution (A)","Area (cm²)","Note")
         tf,self.res_tree=self._tree(top,cols,[170,70,60,80,80,110,110,110,100,220],height=7,fixed=False)
         for c2 in cols[3:9]: self.res_tree.column(c2,anchor="e")
@@ -12915,6 +13253,9 @@ class App(tk.Tk):
                     (self.m_lb,M_LB),(self.m_tun,M_TUN),(self.m_te,M_TE),(self.m_sbt,M_SBT),
                     (self.m_ii,M_II),(self.m_inc,M_INC),(self.m_btb,M_BTB),(self.m_trd,M_TRD),(self.m_fd,M_FD)): v.set(bool(mdl&b))
         self._light_set(t.get("light"))
+        _sh=t.get("selfheat") or {}
+        self.sh_on.set(bool(_sh.get("on",False)))
+        self.sh_sinks.set(", ".join(f"{k}={float(v):g}" for k,v in (_sh.get("sinks") or {}).items()))
         groups=con_groups(self.cons)
         tgt=t.get("ivnet")
         if not tgt:
@@ -12934,7 +13275,7 @@ class App(tk.Tk):
         cat=next((c for c,ns in template_groups() if base in ns),"")
         self.t_name.config(text=name); self.t_cat.config(text=cat)
         self.t_doc.configure(state="normal"); self.t_doc.delete("1.0","end")
-        self.t_doc.insert("end",template_doc(base)); self.t_doc.configure(state="disabled")
+        self._doc_insert(self.t_doc,template_doc(base)); self.t_doc.configure(state="disabled")
         self.tmpl_btn.config(text=name if len(name)<=30 else name[:29]+"…")
         self.sol=None; self.ivd=None
         view=self.tmeta.get("view")
@@ -13555,6 +13896,7 @@ class App(tk.Tk):
         """Run work(job) in a thread; progress and results come back through
         a queue polled from the Tk main loop."""
         self.job=job; api_unstop(); self._q=queue.Queue(); self._set_busy(True)
+        self._banner_hide(); self._status_state(None)
         def W():
             try: res=work(job); self._q.put(("done",res))
             except MemoryError as e: self._q.put(("error",str(e)))
@@ -13693,20 +14035,33 @@ class App(tk.Tk):
         elif self.amr_on.get() and self.mesh_type.get()=="tri":
             self._log("Adaptive mesh refinement works on the rectangular mesh only - skipped")
         ok=r["ok"]; dt=r["dt"]
-        state="STOPPED" if r["stopped"] else ("CONVERGED" if ok else "NOT CONVERGED (last converged bias kept)")
+        state="STOPPED" if r["stopped"] else ("CONVERGED" if ok else "NOT CONVERGED (the last solved state is shown)")
         extra=""
         if r["flt"] and r["Vx"] is not None:
             extra=f" · floating {r['cons'][r['flt'][0]].net or r['cons'][r['flt'][0]].label} = {r['Vx']:.4f} V"
         self.cv2.set(f"{'✓' if ok else '✗'} {dt:.1f} s · Gummel {r['its']}"+(" · from equilibrium" if r["fresh"] else " · continued"))
         self.sv.set(f"{self.tname}: {state} in {dt:.1f} s{extra}")
         self._log(f"Run {self.tname}: {state}, {dt:.1f} s, Gummel its {r['its']}"+extra)
-        self._fill_results(s,r["cons"],r["vapp"],r["flt"],r.get("Vx"))
+        self._nc_text=""
+        if r["stopped"] or not ok:
+            self._status_state("warn" if r["stopped"] else "fail")
+            self._fail_banner_run(r)
+        self._fill_results(s,r["cons"],r["vapp"],r["flt"],r.get("Vx"),sh=r.get("sh"))
         shi=r.get("sh")
         if shi:
             self._log(selfheat_text(shi))
-            if shi.get("runaway"): messagebox.showwarning("Self-heating","The temperature runs away (above T_amb + 600 K): "
-                                                          "thermal runaway at this bias, or the sinks' R_th is too large for "
-                                                          "the power of this small cell.")
+            if ok and not r["stopped"]:
+                if shi.get("runaway"):
+                    self._status_state("fail")
+                    self._banner_show(f"Thermal runaway: {shi.get('runaway_why') or 'the temperature ran away'} - there "
+                                      "is no stable temperature at this bias. The plots show the last pass. Either the "
+                                      "device runs away here (its current grows with temperature faster than the heat "
+                                      "sink takes the heat away), or the sinks' R_th is too large for the power of this "
+                                      "small cell (Solver page).","fail")
+                elif not shi.get("ok",True):
+                    self._status_state("warn")
+                    self._banner_show(f"Self-heating did not finish: {shi.get('why') or 'the heat equation'}. "
+                                      "The bias point is solved at the last temperature reached.","warn")
         if s:
             self._new_solution_views()
             self.nb.select(self.tb)
@@ -13822,8 +14177,25 @@ class App(tk.Tk):
             self._log(f"Sweep ended early at V = {sf:g} V: the last points did not converge"
                       +(" (breakdown)" if (m.get("models") or 0)&(M_II|M_BTB) else ""))
         self.cv2.set(f"sweep {nc}/{n} converged · {r['dt']:.1f} s")
-        self.sv.set(f"Sweep {state}: {nc}/{n} points converged in {r['dt']:.1f} s (fields show the last point)")
+        self.sv.set(f"Sweep {state}: {nc} of {n} points converged in {r['dt']:.1f} s (fields show the last point)")
         self._log(f"Sweep {state}: {nc}/{n} converged, {r['dt']:.1f} s")
+        bd=bool((m.get("models") or 0)&(M_II|M_BTB))
+        last_ok=bool(R["conv"][-1]) if n else False
+        self._nc_text="" if last_ok else "Last sweep point NOT converged"
+        if r["stopped"]: self._status_state("warn")
+        elif n and nc==0:
+            self._status_state("fail")
+            self._banner_show("No sweep point converged. Run the bias point at the sweep's start first (Run), then sweep "
+                              "in smaller steps; switch models off one at a time (Solver page) to find the one that stalls.",
+                              "fail")
+        elif nc<n:
+            self._status_state("warn")
+            if sf==sf:
+                self._banner_show(f"The sweep stopped at {sf:.4g} V: the last points did not converge. "
+                                  +("Impact ionisation is on, so this is most likely the breakdown: the I-V tab reads "
+                                    "BV from the converged points before it, and a current drive (Drive: current) "
+                                    "traces the curve past it." if bd else
+                                    "Try more points (smaller steps) towards that voltage."),"warn")
         if r["s"] is not None:
             self.sol=r["s"]; self.ivd["s"]=r["s"]; self._c_sol=r["s"]
             self._sol_ctx=dict(vapp=r["vapp"],flt=r["flt"],Vx=None,note="last sweep point")
@@ -14152,10 +14524,12 @@ class App(tk.Tk):
         self._plot_iv(); self._pins_fill(); self.nb.select(self.ti)
 
     # ─── RESULTS TABLE ─────────────────────────────────────────
-    def _fill_results(self,s,cons=None,vapp=None,flt=None,Vx=None,note=""):
+    def _fill_results(self,s,cons=None,vapp=None,flt=None,Vx=None,note="",sh=None):
         for it in self.res_tree.get_children(): self.res_tree.delete(it)
+        self._res_sh_line(s,cons,sh)
         if s is None:
-            self.res_title.config(text="No solution yet - press ▶ Run (F5)"); return
+            self.res_title.config(text="No solution yet - press ▶ Run (F5)",fg=C["accent"])
+            self._banner_hide(); self._nc_text=""; return
         cons=cons or self.cons; flt=flt or []
         nconv=s.get("conv",True)
         raw=s.get("Iraw") or []
@@ -14168,7 +14542,8 @@ class App(tk.Tk):
         eox=(f" · max field in insulators {Ei*1e-8:.3g} MV/cm at ({Ep[0]:.0f}, {Ep[1]:.0f}, {Ep[2]:.0f}) nm"
              if Ei==Ei and Ep is not None and Ei>1e3 else "")
         self.res_title.config(text=f"{self.tname} - {'converged' if nconv else 'NOT converged'}"
-                                   f"{' ('+note+')' if note else ''} · {_mesh_desc(s)}{kir}{eox}")
+                                   f"{' ('+note+')' if note else ''} · {_mesh_desc(s)}{kir}{eox}",
+                              fg=C["accent"] if nconv else C["red"])
         for k,c in enumerate(cons):
             if k>=len(s["I"]): break
             I_=s["I"][k]; A_=s["A"][k]; fl=s["Ifl"][k]; Vs_=s["Vs"][k]
@@ -14188,6 +14563,20 @@ class App(tk.Tk):
                 "-" if insul else f"{I_:+.4e}","-" if insul or J_!=J_ else f"{J_:+.4e}",
                 "-" if insul else f"{fl:.1e}",f"{A_*1e4:.3e}" if A_>0 else "-","; ".join(nt)))
 
+
+    def _res_sh_line(self,s,cons,sh):
+        """The self-heating line under the Results title (hidden without one)."""
+        try:
+            if not sh or s is None: self.res_sh.pack_forget(); return
+            cons=cons or self.cons; A=0.
+            for nm in (sh.get("sink_Rth") or {}):
+                for k,c in enumerate(cons):
+                    if (c.label==nm or (c.net and c.net==nm)) and k<len(s.get("A") or []): A+=s["A"][k]*1e4
+            bad=sh.get("runaway") or not sh.get("ok",True)
+            self.res_sh.configure(text=selfheat_results_line(sh,A or None),
+                                  fg=C["red"] if sh.get("runaway") else (C["orange"] if bad else C["text"]))
+            self.res_sh.pack(fill=tk.X,padx=8,pady=(0,2),after=self.res_title)
+        except Exception: pass
 
     # ─── PLOT HELPERS ──────────────────────────────────────────
     def _debounce(self,attr_name,callback,delay_ms=120):
@@ -15004,6 +15393,7 @@ class App(tk.Tk):
             sax3(ax3,xl,"","E (eV)",f"Band ribbon along {A}"); ax3.set_yticks([])
         try: fig.tight_layout(pad=1.)
         except Exception: pass
+        self._nc_mark(fig)
         self.cvb.draw_idle()
 
     # ─── CURRENT ───────────────────────────────────────────────
@@ -15178,7 +15568,7 @@ class App(tk.Tk):
             self._anim3_build(aQ3,FX,FY,FZ,s["x"],s["y"],s["z"],thr)
         try: fig.tight_layout(pad=1.)
         except Exception: pass
-        self._flush_labels(fig)
+        self._flush_labels(fig); self._nc_mark(fig)
         self.cvc.draw_idle()
 
     def _plane_faces(self,s,xy,idx):
@@ -15458,6 +15848,7 @@ class App(tk.Tk):
         self._ov_line(aE,cx,ownl,regs); self._ov_line(aM,cx,ownl,regs)
         try: fig.tight_layout(pad=1.)
         except Exception: pass
+        self._nc_mark(fig)
         self.cvf.draw_idle()
 
     # ─── 3-D SLICER ────────────────────────────────────────────
@@ -15614,7 +16005,7 @@ class App(tk.Tk):
         if axz is not None:
             pmap(axz,x,z,Zxz,f"XZ @ y = {y[sy]:.1f} nm","x (nm)","z (nm)",x[sx],z[sz],False,
                  own[:,sy,:] if own is not None else None,("x","z","y"),y[sy])
-        self._flush_labels(fig)
+        self._flush_labels(fig); self._nc_mark(fig)
         self.cvsl.draw_idle()
 
 
@@ -18113,8 +18504,8 @@ class App(tk.Tk):
         self.t_name.config(text=self.tname); self.t_cat.config(text=label or f"from {os.path.basename(p)}")
         self.t_doc.configure(state="normal"); self.t_doc.delete("1.0","end")
         base=self.tname.split(" [")[0]
-        self.t_doc.insert("end",template_doc(base) if base in TEMPLATES else
-                          (self.tdesc+f"\n\n(loaded from {p})" if self.tdesc else f"Device loaded from {p}"))
+        if base in TEMPLATES: self._doc_insert(self.t_doc,template_doc(base))
+        else: self._doc_insert(self.t_doc,self.tdesc+f"\n\n(loaded from {p})" if self.tdesc else f"Device loaded from {p}")
         self.t_doc.configure(state="disabled"); self.tmpl_btn.config(text=self.tname[:30])
         self.sol=None; self.ivd=None; self._clear_solution_plots(); self._fill_results(None)
         self._fresh_cuts=True
@@ -18133,6 +18524,18 @@ class App(tk.Tk):
         top.minsize(420,300); top.transient(self)
         top.bind("<Escape>",lambda e:top.destroy())
         return top
+    def _doc_insert(self,t,doc,bold="smallb"):
+        """A device description into a Text widget: its first line and the
+        labels of its parts (Device:, Run: ...) in bold."""
+        t.tag_configure("dlab",font=self.F[bold],foreground=C["accent"],spacing1=4)
+        t.tag_configure("dfirst",font=self.F[bold],spacing3=2)
+        lines=str(doc or "").split("\n")
+        for i,ln in enumerate(lines):
+            lab=doc_label(ln)
+            if lab: t.insert("end",lab+":","dlab"); t.insert("end",ln[len(lab)+1:])
+            elif i==0 and len(lines)>1: t.insert("end",ln,"dfirst")
+            else: t.insert("end",ln)
+            if i<len(lines)-1: t.insert("end","\n")
     def _styled_text(self,parent):
         fr=tk.Frame(parent,bg=C["panel"])
         t=tk.Text(fr,wrap="word",bg=C["field"],fg=C["text"],relief="flat",font=self.F["ui"],padx=14,pady=10,
@@ -18263,7 +18666,7 @@ class App(tk.Tk):
             if not v: return
             n=v[0]; sel["n"]=n
             t.configure(state="normal"); t.delete("1.0","end")
-            t.insert("end",n+"\n","h1"); t.insert("end",template_doc(n)); t.configure(state="disabled")
+            t.insert("end",n+"\n","h1"); self._doc_insert(t,template_doc(n),"uib"); t.configure(state="disabled")
         def load(_=None):
             if sel["n"]: self._load(sel["n"])
         tv.bind("<<TreeviewSelect>>",show); tv.bind("<Double-1>",load)

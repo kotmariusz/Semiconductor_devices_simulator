@@ -2571,7 +2571,12 @@ def run_device(spec, out=None, sweep=True, point=True, amr=False, threads=None, 
             bp["self_heating"] = {k: (float(v) if isinstance(v, (int, float, np.floating)) and not isinstance(v, bool) else v)
                                   for k, v in shi.items()
                                   if k in ("P_VI", "P_joule", "P_rec", "P_out", "Tmax", "T_dev", "Tamb", "Rth", "its",
-                                           "runaway", "sinks", "feedback", "ok", "why")}
+                                           "runaway", "runaway_why", "gain", "P_iso", "sink_Rth", "sinks", "feedback",
+                                           "ok", "why")}
+            for k in ("gain", "P_iso"):                 # (NaN: not estimated - null in params.json)
+                v = bp["self_heating"].get(k)
+                if isinstance(v, float) and v != v:
+                    bp["self_heating"][k] = None
             log(M.selfheat_text(shi))
             if sweep and sw.get("tgt"):                  # sweeps stay isothermal (phase 1): back to the set temperature
                 M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
@@ -2829,9 +2834,14 @@ def run_text(P):
         if sh and sh.get("Tmax") is None:
             out.append(f"  self-heating: no heat map ({sh.get('why') or 'no solution'})")
         elif sh:
-            out.append(f"  self-heating: P = {sh['P_VI']:.4g} W, T_max = {sh['Tmax']:.2f} K, device T = {sh['T_dev']:.2f} K "
+            g, P0 = sh.get("gain"), sh.get("P_iso")
+            out.append(f"  self-heating: P = {sh['P_VI']:.4g} W"
+                       + (f" ({(sh['P_VI'] / P0 - 1) * 100:+.1f} % against {P0:.4g} W isothermal)"
+                          if P0 and P0 == P0 and sh.get("its", 0) > 1 else "")
+                       + f", T_max = {sh['Tmax']:.2f} K, device T = {sh['T_dev']:.2f} K "
                        f"(ambient {sh['Tamb']:.1f} K), R_th = {sh['Rth']:.4g} K/W per cell, sinks {', '.join(sh['sinks'])}"
-                       + (" - THERMAL RUNAWAY" if sh.get("runaway") else "")
+                       + (f", thermal loop gain {g:+.2f}" if g is not None and g == g else "")
+                       + (" - THERMAL RUNAWAY: " + (sh.get("runaway_why") or "") if sh.get("runaway") else "")
                        + ("" if sh.get("ok", True) else f" - NOT CONVERGED ({sh.get('why') or 'the heat equation'})"))
     swp = P.get("sweep")
     if swp:
@@ -5111,7 +5121,7 @@ def list_templates(search=None, group=None):
                 sweep = dict(Vs=t["ivS"], Ve=t["ivE"], N=t["ivN"])
             except Exception:
                 desc, sweep = "", {}
-            out.append(dict(name=n, group=cat, desc=desc, sweep=sweep, doc=doc.split("\\n")[0][:200]))
+            out.append(dict(name=n, group=cat, desc=desc, sweep=sweep, doc=doc.split("\n")[0][:200]))
     return out
 
 
