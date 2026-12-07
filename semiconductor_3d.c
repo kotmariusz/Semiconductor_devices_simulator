@@ -277,6 +277,7 @@ typedef struct {
     double *ilu, *wk[7];
     double *h1[3], *h2[3];        /* continuation: last converged / previous */
     double *e2[3];                /* sweep predictor: the state the last solve started from */
+    double *hv[3];                /* continuation: the last state solved to the full tolerance */
     double Ve1[NC_MAX], Ve2[NC_MAX]; /* ... the voltages after / before the last solve */
     int    e_n;                   /* completed solves in that history (0..2) */
     double *sc, *rhs, *sol;
@@ -1125,9 +1126,9 @@ static double bgn_half(const Mat *m, double N){       /* dEg/(2 VT) */
     &d->A.c,&d->A.xm,&d->A.xp,&d->A.ym,&d->A.yp,&d->A.zm,&d->A.zp,&d->ilu, \
     &d->wk[0],&d->wk[1],&d->wk[2],&d->wk[3],&d->wk[4],&d->wk[5],&d->wk[6], \
     &d->h1[0],&d->h1[1],&d->h1[2],&d->h2[0],&d->h2[1],&d->h2[2], \
-    &d->e2[0],&d->e2[1],&d->e2[2], \
+    &d->e2[0],&d->e2[1],&d->e2[2],&d->hv[0],&d->hv[1],&d->hv[2], \
     &d->sc,&d->rhs,&d->sol,&d->dsc,&d->xsave }
-#define N_NODE_D 54
+#define N_NODE_D 57
 
 static void mg_free(Dev *d);
 static int  mg_alloc(Dev *d);
@@ -3116,17 +3117,27 @@ static int poisson_newton(Dev *d, const double *Vapp, double ntol, int maxit){
             for(size_t k=0;k<N;k++) d->phi[k]+=dx[k];
             return 1;
         }
-        double lam=1.;
+        double lam=1.; int lsok=0;
         for(int ls=0;ls<40;ls++){
             #pragma omp parallel for schedule(static) if(N>PAR_MIN)
             for(size_t k=0;k<N;k++) tr[k]=d->phi[k]+lam*dx[k];
             double f1=poisson_eval(d,tr,Vapp,0,Ft);
-            if(f1<=(1.-1e-4*lam)*f0) break;
+            if(f1<=(1.-1e-4*lam)*f0){ lsok=1; break; }
             lam*=0.5;
+        }
+        /* No real decrease along the Newton direction: the residual is at
+           round-off, or the Jacobian disagrees with it (a density at its
+           overflow cap, where the true derivative is 0; a linear solve that
+           failed).  Only the first is convergence: a collapsed step (lam ~
+           1e-12, passed on round-off) met the lam*dm test below and let a
+           4H-SiC PiN back from -1200 V "converge" with p = 1e59. */
+        if(!lsok){
+            if(d->verbose>4) fprintf(stderr,"      newton it=%d f0=%.3e dm=%.3e: no descent\n",it,f0,dm);
+            return f0<=ntol;
         }
         memcpy(d->phi,tr,N*sizeof(double));
         if(d->verbose>4) fprintf(stderr,"      newton it=%d f0=%.3e dm=%.3e lam=%.3e\n",it,f0,dm,lam);
-        if(lam*dm<ntol) return 1;
+        if(lam*dm<ntol) return lam>=1e-6 || f0<=ntol;
     }
     return 0;
 }
@@ -4271,7 +4282,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
         }
         double ntol=fmax(nt0,d->ntol_fac*fmin(prev,1.));
         double t3=wtime();
-        poisson_newton(d,Va,ntol,100);
+        int pok=poisson_newton(d,Va,ntol,100);
         d->t_pois+=wtime()-t3;
         dpsi=0.;
         #pragma omp parallel for reduction(max:dpsi) schedule(static) if(N>PAR_MIN)
@@ -4281,8 +4292,14 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
         if(dpsi!=dpsi || dq!=dq) break;
         double r=fmax(dpsi,dq);
         g_prog[1]=it; g_prog[2]=r; g_prog[5]=(double)(d->gummel_its+it);
-        if(dq<gtol && dpsi<gtol && icv && iiok){   /* accept psi_k + its carriers */
+        if(dq<gtol && dpsi<gtol && icv && iiok && pok){   /* accept psi_k + its carriers */
             memcpy(d->phi,xk,N*sizeof(double)); conv=1; break;
+        }
+        /* Poisson failed and nothing moved: the next iteration would repeat
+           this one (an overflowed density after a quasi-Fermi clamp) */
+        if(!pok && dq<gtol && dpsi<gtol){
+            if(d->verbose) fprintf(stderr,"semisim: Poisson solve failed with nothing moving - not converged\n");
+            break;
         }
         /* metal contacts: potentials converged but a terminal current keeps
            moving - the current is carried by a trace carrier (the reverse
@@ -4300,7 +4317,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
                     stall=0; ntight++; best_mark=1e300; it_mark=it;
                     if(d->verbose) fprintf(stderr,"semisim: terminal current not settling - continuity tolerance %.0e, floor %.0e\n",
                                            d->bicg_rtol,CONT_ATOL*d->cont_atol_f);
-                } else if(d->n_te>0 && loose>=8 && iiok){
+                } else if(d->n_te>0 && loose>=8 && iiok && pok){
                     /* nothing left to tighten: the reverse current of a metal
                        contact is carried by trace electrons across a depletion
                        region (tens of kT per mesh step) whose density settles
@@ -4321,7 +4338,7 @@ static int gummel(Dev *d, const double *Va, int maxit, double gtol, int *iters, 
            quasi-Fermi level double precision cannot pin any tighter. */
         if(r<0.5*best_mark){ best_mark=r; it_mark=it; }
         if(iion && ii_rel<0.5*ii_best){ ii_best=ii_rel; it_mark=it; }   /* slow multiplication is progress */
-        if(it-it_mark>20 && r<=1e3*gtol && icv && iiok){
+        if(it-it_mark>20 && r<=1e3*gtol && icv && iiok && pok){
             memcpy(d->phi,xk,N*sizeof(double)); conv=1;
             if(d->verbose) fprintf(stderr,"semisim: accepted at noise floor (res %.2e)\n",r);
             break;
@@ -4397,7 +4414,7 @@ static void region_shift(Dev *d, const double *dV){
                 if(d->con_mask[kb] && d->con_mask[kb]!=c+1) continue;
                 double D=d->Nd[kb]-d->Na[kb]; if(D*type<=0.) continue;
                 double maj = type>0 ? d->n[kb] : d->p[kb];
-                if(maj<0.5*fabs(D)) continue;
+                if(maj<0.5*dnet_ion(d,kb)) continue;   /* (the ionised doping: p+ 4H-SiC holds ~6 %) */
                 mark[kb]=(unsigned char)(c+1); q[tail++]=kb;
             }
         }
@@ -4465,6 +4482,37 @@ static int cont_path(Dev *d){
     size_t N=NN(d);
     mob0_init(d); upd_mob(d);
     save_state(d,d->h1);
+    /* The last state solved to the full tolerance (and its voltages): the
+       start, then every sub-step solved that far.  A failed continuation
+       ends there unless its last sub-step can be solved fully. */
+    double Vv[NC_MAX]; int h1_full=1;
+    save_state(d,d->hv); for(int c=0;c<nc;c++) Vv[c]=Vf[c];
+    /* With impact ionisation or band-to-band tunnelling, on the way out -
+       when the step widens the span of the carrier terminals' voltages,
+       towards breakdown - every sub-step is solved to the full tolerance
+       with settled terminal currents: near and past breakdown a loosely
+       solved sub-step can pass for converged with its avalanche current
+       orders of magnitude off (the Newton update is tiny along the nearly
+       singular direction) - a PN diode asked for -20 V reported -17.2 V
+       reached, 1 V past its breakdown, with the current of 16.2 V.  On the
+       way back the sub-steps stay loose (the end is solved fully, and a
+       failure keeps only a fully solved state): a loose sub-step can cross
+       a fold, where the branch it is on ends - solved fully, the sub-steps
+       from a snapback's high-current branch at 41 V back to 0 V stalled at
+       its holding point (31.9 V). */
+    int strict=0;
+    if(d->models&(256|1024)){
+        double flo=0.,fhi=0.,tlo=0.,thi=0.; int any=0;
+        for(int c=0;c<nc;c++){
+            if(d->cons[c].bc==2 && !d->cons[c].ntp) continue;   /* (as set_vrange) */
+            if(!any){ flo=fhi=Vf[c]; tlo=thi=Vt[c]; any=1; continue; }
+            if(Vf[c]<flo) flo=Vf[c];
+            if(Vf[c]>fhi) fhi=Vf[c];
+            if(Vt[c]<tlo) tlo=Vt[c];
+            if(Vt[c]>thi) thi=Vt[c];
+        }
+        strict = thi-tlo > fhi-flo+1e-9;
+    }
     /* Sweep predictor: when this bias change continues the previous one in
        the same direction (the next point of a sweep), the first step starts
        from the secant extrapolation x1 + r (x1 - x2) of the states after and
@@ -4532,10 +4580,30 @@ static int cont_path(Dev *d){
             for(int a=0;a<3;a++) memcpy(d->e2[a],d->h1[a],N*sizeof(double));
             first=0;
         }
-        clamp_qf(d); apply_bc(d,Va); rebuild_np(d);
+        /* The start's quasi-Fermi potentials are clamped to the span of its
+           own voltages and the step's together.  Clamped to the step's alone,
+           a level left at a bias the step comes back from lands far above (or
+           below) a potential the step has not moved yet - psi in a depletion
+           layer - and the density overflows: p = 1e59 across a 4H-SiC PiN on
+           its way back from -1200 V, which the Gummel loop then took for
+           converged.  The solve's first Poisson step moves psi; its own
+           iterations clamp to the step's range. */
+        {
+            double vlo=d->vlo, vhi=d->vhi;
+            for(int c=0;c<nc;c++){
+                if(d->cons[c].bc==2 && !d->cons[c].ntp) continue;   /* (as set_vrange) */
+                double v=Vf[c]+t*(Vt[c]-Vf[c]);
+                if(v<d->vlo) d->vlo=v;
+                if(v>d->vhi) d->vhi=v;
+            }
+            clamp_qf(d);
+            d->vlo=vlo; d->vhi=vhi;
+        }
+        apply_bc(d,Va); rebuild_np(d);
         /* (with avalanche a failure counts against max_cfail: the Gummel
            loop at once) */
-        int ok=dc_step(d,Va,maxg,gtol,tn>=1.,cfail>0||dt*span<=0.02||(d->models&(256|1024)),&its,&res);
+        const int fullstep = tn>=1. || strict;
+        int ok=dc_step(d,Va,maxg,gtol,fullstep,cfail>0||dt*span<=0.02||(d->models&(256|1024)),&its,&res);
         d->conv_iter=its; d->conv_res=res;
         if(d->verbose)
             fprintf(stderr,"semisim: step t=%.4f (V0=%.4f) %s its=%d res=%.2e\n",
@@ -4544,6 +4612,8 @@ static int cont_path(Dev *d){
             double *tmp[3]={d->h2[0],d->h2[1],d->h2[2]};
             for(int a=0;a<3;a++){ d->h2[a]=d->h1[a]; d->h1[a]=tmp[a]; }
             save_state(d,d->h1);
+            h1_full = fullstep || d->dc_used!=1;      /* (the Gummel loop always solves to gtol) */
+            if(h1_full){ save_state(d,d->hv); for(int c=0;c<nc;c++) Vv[c]=Va[c]; }
             tp=t; t=tn; steps++;
             g_prog[0]=t; g_prog[3]=steps;
             for(int c=0;c<nc;c++) d->cons[c].Vprev=Va[c];
@@ -4572,11 +4642,26 @@ static int cont_path(Dev *d){
         d->e_n = d->e_n<2 ? d->e_n+1 : 2;
     } else if(!ok_all) d->e_n=0;
     if(!ok_all && (span>0. || g_stop)){
-        /* keep the last converged state (partial bias) */
+        /* keep the last converged state (partial bias): the last sub-step if
+           it was solved to the full tolerance or can be now, else the last
+           state that was (at worst the start) */
         load_state(d,d->h1);
         for(int c=0;c<nc;c++) Va[c]=d->cons[c].Vprev;
         set_vrange(d,Va); apply_bc(d,Va); rebuild_np(d); upd_mob(d);
-        if(d->verbose) fprintf(stderr,"semisim: continuation stopped at t=%.4f\n",t);
+        int full=h1_full;
+        if(!full && !g_stop){
+            int it2=0; double r2=0.;
+            clamp_qf(d); apply_bc(d,Va); rebuild_np(d);
+            full=dc_step(d,Va,maxg,gtol,1,!nw_dc_on(d),&it2,&r2);   /* (Newton alone where it fits: quick) */
+            if(d->verbose) fprintf(stderr,"semisim: the kept sub-step solved to the full tolerance: %s (%d its)\n",
+                                   full?"ok":"FAIL",it2);
+        }
+        if(!full){
+            load_state(d,d->hv);
+            for(int c=0;c<nc;c++){ Va[c]=Vv[c]; d->cons[c].Vprev=Vv[c]; }
+            set_vrange(d,Va); apply_bc(d,Va); rebuild_np(d); upd_mob(d);
+        }
+        if(d->verbose) fprintf(stderr,"semisim: continuation stopped at t=%.4f, kept V0=%.4f\n",t,nc?Va[0]:0.);
     }
     return ok_all;
 }
@@ -5296,7 +5381,7 @@ static void region_shift_g(Dev *d, const double *dV){
                 if(d->con_mask[kb] && d->con_mask[kb]!=c+1) continue;
                 double D=d->Nd[kb]-d->Na[kb]; if(D*type<=0.) continue;
                 double maj = type>0 ? d->n[kb] : d->p[kb];
-                if(maj<0.5*fabs(D)) continue;
+                if(maj<0.5*dnet_ion(d,kb)) continue;   /* (the ionised doping: p+ 4H-SiC holds ~6 %) */
                 mark[kb]=(unsigned char)(c+1); q[tail++]=kb;
             }
         }
