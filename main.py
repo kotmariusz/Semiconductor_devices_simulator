@@ -10680,7 +10680,7 @@ def _mesh_desc(s):
 
 def device_signature(t,solver,models,T,graded):
     """Everything that requires a fresh setup_device (not the voltages)."""
-    regs=[(r.mat,r.x0,r.y0,r.z0,r.x1,r.y1,r.z1,r.dtype,r.doping,_shape_key(r)) for r in t["regs"]]
+    regs=[(r.mat,r.x0,r.y0,r.z0,r.x1,r.y1,r.z1,r.dtype,r.doping,_shape_key(r),getattr(r,"xge",0.)) for r in t["regs"]]
     cons=[(c.face,c.i0p,c.i1p,c.j0p,c.j1p,c.k0p,c.k1p,c.bc,c.pm,c.tox,c.nox,repr(c.stack),_shape_key(c),
            getattr(c,"metal","")) for c in t["cons"]]
     shs=[(s.axis,s.pos,s.a0,s.a1,s.b0,s.b1,s.sigma) for s in t.get("sheets",[])]
@@ -10691,7 +10691,8 @@ def device_signature(t,solver,models,T,graded):
                  t.get("mesh","rect"),t.get("prism"),t.get("extrude"),
                  [d.key() for d in (t.get("defects") or [])],t.get("tau0"),caxis_of(t),
                  repr(sorted((k,sorted(v)) for k,v in (t.get("amr") or {}).items())),
-                 repr(sorted(SO.light_settings(t["light"]).items())) if (t.get("light") or {}).get("on") else ""))
+                 repr(sorted(SO.light_settings(t["light"]).items())) if (t.get("light") or {}).get("on") else "",
+                 repr([layer_dict(l) for l in (t.get("layers") or [])]),repr(t.get("strain"))))
 
 # ══════════════════════════════════════════════════════════════
 #  GUI TOOLKIT: fonts, two-way scrolling pages, tooltips, help text
@@ -10700,7 +10701,7 @@ import queue, json, copy, textwrap
 import tkinter.font as tkfont
 from matplotlib.ticker import FuncFormatter
 
-VERSION="0.3.0"
+VERSION="0.3.1"
 # the settings file: SEMISIM_SETTINGS (a file path) wins - the tests use it;
 # on Windows os.path.expanduser ignores HOME, so HOME cannot redirect it there
 SETTINGS_FILE=os.environ.get("SEMISIM_SETTINGS") or os.path.join(os.path.expanduser("~"),".semisim3d.json")
@@ -12881,6 +12882,7 @@ class App(tk.Tk):
         an.add_separator()
         an.add_command(label="Capacitances at this bias…",command=self._cap_here)
         an.add_command(label="On-resistance by region…",command=self._ron_here)
+        an.add_command(label="Hot carriers: gate current and ageing…",command=self._hot_win)
         an.add_separator()
         an.add_command(label="Short-channel effects: planar, FinFET, GAA…",command=self._cmp_sce_open)
         an.add_command(label="BJT design: crowding, Kirk, Early, breakdown…",command=self._cmp_bjt_open)
@@ -13334,7 +13336,7 @@ class App(tk.Tk):
         tk.Label(sf,text="Strain",bg=C["panel"],fg=C["sub"],font=self.F["uib"]).pack(side=tk.LEFT,padx=(2,6))
         for v,t2 in (("computed","computed"),("typed","typed σxx, σyy, σzz (GPa)"),("off","off")):
             ttk.Radiobutton(sf,text=t2,variable=self.strain_mode,value=v).pack(side=tk.LEFT,padx=3)
-        e=self._E(sf,self.strain_typed,0,0,14); e.grid_forget(); e.pack(side=tk.LEFT,padx=4)
+        ef=tk.Frame(sf,bg=C["panel"]); ef.pack(side=tk.LEFT,padx=2); self._E(ef,self.strain_typed,0,0,14)
         self._hint(fr,"Layers above the silicon (y < 0, heights measured up from the surface) are mechanical "
                       "only: they are not meshed for the electrical solve, but the stress solver includes them "
                       "with the regions - SiGe (a Si region with a Ge fraction) pushes on the channel, a stressed "
@@ -16018,6 +16020,144 @@ class App(tk.Tk):
         self._log(f"Capacitances at this bias: {r['nsolve']} solves, meeting edges {r['meet']}")
         self.sv.set("Capacitances at this bias: see the window")
         self._report("Capacitances at this bias (quasi-static)","\n".join(lines))
+    # ─── hot carriers (semihot) ─────────────────────────────────
+    def _hot_win(self):
+        """Analysis → Hot carriers: the lucky-electron gate current of the
+        present solution, and hot-carrier ageing (stress, interface traps at
+        the drain end, monitor transfer curves, lifetime)."""
+        import semihot as HC
+        if getattr(self,"_hot_top",None) is not None and self._hot_top.winfo_exists():
+            self._hot_top.lift(); return
+        top=tk.Toplevel(self); top.title("Hot carriers: gate current and ageing"); top.configure(bg=C["panel"])
+        sw,sh=self.winfo_screenwidth(),self.winfo_screenheight()
+        top.geometry(f"{min(1100,sw-60)}x{min(760,sh-100)}+{self.winfo_rootx()+40}+{self.winfo_rooty()+30}")
+        top.minsize(640,480); top.bind("<Escape>",lambda e:top.destroy()); self._hot_top=top
+        keys=[k for k,_ in con_groups(self.cons)]
+        gates=[k for k,idx in con_groups(self.cons) if all(self.cons[c].bc==2 and self.cons[c].face==2 for c in idx)]
+        ohm=[k for k,idx in con_groups(self.cons) if all(self.cons[c].bc!=2 and self.cons[c].face!=3 for c in idx)]
+        def gv(k):
+            idx=group_of(self.cons,k); return float(np.mean([self.cons[c].V for c in idx])) if idx else 0.
+        drain=max(ohm,key=lambda k:abs(gv(k))) if ohm else (keys[0] if keys else "")
+        v=self._hot_vars=getattr(self,"_hot_vars",None) or dict(
+            gate=tk.StringVar(),drain=tk.StringVar(),VG=tk.StringVar(value="1.2"),VD=tk.StringVar(value="1.8"),
+            times=tk.StringVar(value="100, 1000, 1e4, 1e5"),mVD=tk.StringVar(value="0.05"),
+            mV0=tk.StringVar(value="0"),mV1=tk.StringVar(value="1.2"),mN=tk.StringVar(value="13"),
+            rev=tk.BooleanVar(value=True),K=tk.StringVar(value=f"{HC.K_IT:g}"),n=tk.StringVar(value=f"{HC.N_IT:g}"),
+            cv=tk.StringVar(value="50"),cg=tk.StringVar(value="10"))
+        if v["gate"].get() not in keys: v["gate"].set(gates[0] if gates else (keys[0] if keys else ""))
+        if v["drain"].get() not in keys: v["drain"].set(drain)
+        if gates and drain:
+            pm=gv(drain)<0
+            if abs(float(v["VD"].get() or 0))>0 and (float(v["VD"].get())<0)!=pm:
+                for k in ("VG","VD","mVD","mV1"): v[k].set(f"{-float(v[k].get()):g}")
+        F=self.F["ui"]
+        fm=tk.Frame(top,bg=C["panel"]); fm.pack(fill=tk.X,padx=8,pady=(8,2))
+        def lab(t,r,c,**kw): tk.Label(fm,text=t,bg=C["panel"],fg=C["text"],font=F).grid(row=r,column=c,sticky="e",padx=(8,2),**kw)
+        def ent(var,r,c,w=8):
+            e=tk.Entry(fm,textvariable=var,width=w,bg=C["field"],fg=C["text"],insertbackground=C["text"],font=F)
+            e.grid(row=r,column=c,sticky="w",padx=2,pady=2); return e
+        lab("Gate",0,0); self._CB(fm,v["gate"],keys,0,1,w=12)
+        lab("Drain",0,2); self._CB(fm,v["drain"],keys,0,3,w=12)
+        lab("Stress V_G (V)",0,4); ent(v["VG"],0,5); lab("V_D (V)",0,6); ent(v["VD"],0,7)
+        lab("Stress times (s)",1,0); ent(v["times"],1,1,w=24).grid(columnspan=3)
+        lab("Monitor V_D (V)",1,4); ent(v["mVD"],1,5)
+        lab("V_G from",1,6); ent(v["mV0"],1,7); lab("to",1,8); ent(v["mV1"],1,9,w=6); lab("points",1,10); ent(v["mN"],1,11,w=4)
+        lab("Damage K (cm⁻²)",2,0); ent(v["K"],2,1); lab("n",2,2); ent(v["n"],2,3,w=5)
+        lab("Lifetime at |ΔV_th| (mV)",2,4); ent(v["cv"],2,5); lab("|Δg_m| (%)",2,6); ent(v["cg"],2,7)
+        tk.Checkbutton(fm,text="Reverse monitor (source and drain swapped)",variable=v["rev"],bg=C["panel"],fg=C["text"],
+                       selectcolor=C["field"],activebackground=C["panel"],font=F).grid(row=2,column=8,columnspan=4,sticky="w")
+        tk.Label(top,text="Lucky-electron model (Tam, Ko, Hu 1984) on the drift-diffusion field, capped by the potential drop "
+                 "the carriers have crossed; ageing: Hu's interface-trap law dN_it = K [t I_D/W exp(-3.7 eV/qλE)]^n, the traps "
+                 "placed under the gate and the monitor curve solved again. K and n are process numbers: fit them to "
+                 "your measured ΔV_th.",bg=C["panel"],fg=C["sub"],font=self.F["small"],justify="left",wraplength=1000
+                 ).pack(anchor="w",padx=10)
+        bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=4)
+        pf=tk.Frame(top,bg=C["bg"]); pf.pack(fill=tk.BOTH,expand=True,padx=6,pady=(0,6))
+        self._hot_fig,self._hot_cv=mfig(pf)
+        self._btn(bf,"Gate current at this bias",self._hot_now).pack(side=tk.LEFT,padx=3)
+        self._btn(bf,"Run ageing",self._hot_age).pack(side=tk.LEFT,padx=3)
+        self._btn(bf,"Close",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=3)
+        self._hot_draw(getattr(self,"_hot_last",None))
+    def _hot_draw(self,res):
+        """Along the channel: the heating field, the gate-current density and
+        the interface traps; the degradation against the stress time."""
+        fig=self._hot_fig; fig.clear()
+        if not res:
+            ax=fig.add_subplot(111); ax.set_axis_off()
+            ax.text(0.5,0.5,"Solve a planar MOSFET at a hot-carrier bias (high V_D), then 'Gate current at this bias';\n"
+                    "or set the stress and monitor and 'Run ageing'.",ha="center",va="center",color=C["sub"],fontsize=10)
+            self._hot_cv.draw_idle(); return
+        r=res["lucky"]; A=res.get("age")
+        ax=fig.add_subplot(121 if A else 111); sax(ax,"x (nm)","E_eff (V/cm)","Along the channel (the surface under the gate)")
+        ax.plot(r["x"],r["Epar"],color=C["accent"],lw=1.6,label="heating field E_eff")
+        ax2=ax.twinx(); ax2.set_yscale("log"); ax2.tick_params(labelsize=7,colors=C["sub"])
+        ax2.set_ylabel("relative to its peak",fontsize=8)
+        g=np.where(r["dIg"]>0,r["dIg"],np.nan)
+        if np.isfinite(g).any():
+            ax2.plot(r["x"],g/np.nanmax(g),color=C["red"],lw=1.3,label=f"gate current density (peak {np.nanmax(g):.2e} A/cm)")
+        if A and A["rows"]:
+            q=A["rows"][-1]; d=np.where(q["dN"]>0,q["dN"],np.nan)
+            if np.isfinite(d).any():
+                ax2.plot(r["x"],d/np.nanmax(d),color=C["green"],lw=1.3,ls="--",
+                         label=f"N_it after {q['t']:g} s (peak {np.nanmax(d):.2e} cm⁻²)")
+        ax2.set_ylim(1e-8,2.)
+        h1,l1=ax.get_legend_handles_labels(); h2,l2=ax2.get_legend_handles_labels()
+        ax.legend(h1+h2,l1+l2,fontsize=7,loc="upper left")
+        if A:
+            bx=fig.add_subplot(122); sax(bx,"stress time (s)","|ΔV_th| (mV), |Δg_m| (%)","Degradation against the stress time")
+            tt=[q["t"] for q in A["rows"]]
+            if tt:
+                bx.loglog(tt,[max(abs(1e3*q["dVth"]),1e-4) for q in A["rows"]],"o-",color=C["accent"],label="|ΔV_th| (mV)")
+                bx.loglog(tt,[max(abs(100*q["dgm"]),1e-4) for q in A["rows"]],"s-",color=C["red"],label="|Δg_m| (%)")
+                bx.axhline(1e3*A["crit"],color=C["accent"],ls=":",lw=1); bx.axhline(100*A["crit_gm"],color=C["red"],ls=":",lw=1)
+                bx.legend(fontsize=7,loc="upper left")
+        fig.tight_layout(); self._hot_cv.draw_idle()
+    def _hot_now(self):
+        import semihot as HC
+        if self.busy: return
+        s=self._solved_here("Hot carriers")
+        if s is None: return
+        cons=s["dev"]["cons"]; v=self._hot_vars
+        try:
+            gi=group_of(cons,v["gate"].get())
+            r=HC.lucky(s,cons,drain=v["drain"].get() or None,gate=gi[0] if gi else None)
+        except Exception as e:
+            messagebox.showinfo("Hot carriers",str(e),parent=self._hot_top); return
+        self._hot_last=dict(lucky=r); self._hot_draw(self._hot_last)
+        W=(s["dev"].get("L") or (0,0,0))[2]
+        self._log("Hot carriers: "+HC.lucky_text(r,W).splitlines()[0])
+        self._report("Hot carriers at this bias",HC.lucky_text(r,W)+
+                     "\n\nPer the simulated width; a 2-D device (one cell along z) scales with its width.")
+    def _hot_age(self):
+        import semihot as HC
+        if self.busy: return
+        v=self._hot_vars
+        try:
+            t,solver,models,T,graded=self._snapshot()
+            num=lambda k: float(v[k].get())
+            times=sorted(float(x) for x in re.split(r"[,;\s]+",v["times"].get().strip()) if x)
+            if not times or times[0]<=0: raise ValueError("Stress times: positive numbers in seconds, e.g. 100, 1000, 1e4")
+            stress=(num("VG"),num("VD")); mon=(num("mVD"),num("mV0"),num("mV1"),int(num("mN")))
+            if mon[3]<4: raise ValueError("The monitor curve needs 4 points at least.")
+            K,n,cv,cg=num("K"),num("n"),num("cv")*1e-3,num("cg")*1e-2
+            gate,drain,rev=v["gate"].get(),v["drain"].get(),bool(v["rev"].get())
+        except ValueError as e:
+            messagebox.showerror("Hot-carrier ageing",str(e) or "The fields must be numbers.",parent=self._hot_top); return
+        job=Job("age",len(times)+2); job.nthreads=self._nthreads()
+        self.sv.set(f"Hot-carrier ageing: stress, then {len(times)+1} monitor curves…")
+        def log(m): self._q.put(("call",lambda m=m: self._log("Ageing: "+m.splitlines()[0])))
+        def work(job):
+            A=HC.ageing(t,solver,models,T,graded,gate,drain,stress,mon,times,K=K,n=n,crit=cv,crit_gm=cg,
+                        reverse=rev,job=job,log=log)
+            return dict(A=A,W=t["Lz"])
+        self._start(job,work,self._hot_age_done)
+    def _hot_age_done(self,res):
+        import semihot as HC
+        self._c_sig=None; self._c_ok=False                 # the solver now holds the last aged device
+        A=res["A"]; self._hot_last=dict(lucky=A["lucky"],age=A)
+        if getattr(self,"_hot_top",None) is not None and self._hot_top.winfo_exists(): self._hot_draw(self._hot_last)
+        self.sv.set("Hot-carrier ageing: see the window")
+        self._report("Hot-carrier ageing",HC.ageing_text(A)+"\n\n"+HC.lucky_text(A["lucky"],res["W"]))
     def _ron_here(self):
         s=self._solved_here("On-resistance by region")
         if s is None: return
