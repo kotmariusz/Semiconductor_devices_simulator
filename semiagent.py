@@ -5220,6 +5220,90 @@ def _parse_points(txt):
     return pts
 
 
+def hot_device(spec, gate=None, drain=None, bias=None, age=None, monitor=None, K=None, n=None, reverse=True,
+               out=None, threads=None, log=None):
+    """0.3.1: hot carriers of a planar MOSFET (semihot): the lucky-electron
+    gate current and substrate-current estimate at the device's bias (or
+    --bias), and with age='t1,t2,...' (s) hot-carrier ageing at that bias as
+    the stress: interface traps at the drain end, the monitor transfer curve
+    (monitor 'V_D,V_G0,V_G1,N') solved again after each time, dV_th, dg_m
+    and the lifetime.  out: a CSV of the degradation (with age)."""
+    import semihot as HC
+    log = log or (lambda *a: None)
+    d, src = load_device(spec)
+    t, solver, models, T, graded = unpack(d)
+    cons = t["cons"]
+    if bias:
+        groups = [k for k, _ in M.con_groups(cons)]
+        for pair in bias.split(","):
+            k, v = [x.strip() for x in pair.split("=")]
+            hit = [c for c in cons if c.label == k or (c.net and c.net == k)]
+            if not hit:
+                raise AgentError(f"no contact or net '{k}' ({', '.join(groups)})")
+            for c in hit:
+                c.V = float(v)
+    groups = M.con_groups(cons)
+    if gate is None:
+        g = [k for k, idx in groups if all(cons[c].bc == 2 and cons[c].face == 2 for c in idx)]
+        if not g:
+            raise AgentError("no gate on the top face (y = 0): the hot-carrier model needs a planar MOSFET")
+        gate = g[0]
+    if drain is None:
+        o = [(k, idx) for k, idx in groups if all(cons[c].bc != 2 and cons[c].face != 3 for c in idx)]
+        if not o:
+            raise AgentError("no drain contact on the device")
+        drain = max(o, key=lambda q: abs(np.mean([cons[c].V for c in q[1]])))[0]
+    gi = M.group_of(cons, gate); di = M.group_of(cons, drain)
+    if not gi or not di:
+        raise AgentError(f"gate '{gate}' or drain '{drain}' is not a contact or net ({', '.join(k for k, _ in groups)})")
+    if threads:
+        M.api_threads(int(threads))
+    VG = float(np.mean([cons[c].V for c in gi])); VD = float(np.mean([cons[c].V for c in di]))
+    L3 = (t["Lx"], t["Ly"], t["Lz"])
+    res = dict(device=d.get("name"), source=src, gate=gate, drain=drain, VG=VG, VD=VD)
+    if not age:
+        log(f"solving the bias point of {d.get('name') or 'device'} ...")
+        M.api_unstop()
+        M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+        ok, _ = M.run_point(cons, [], None, [float(c.V) for c in cons])
+        s = M.pull(); s["dev"] = dict(regs=t["regs"], cons=cons, L=L3)
+        r = HC.lucky(s, cons, drain=drain, gate=gi[0])
+        res.update(converged=bool(ok), Ig_A=r["Ig"], ID_A=r["ID"], Isub_est_A=r["Isub"],
+                   Isub_bulk_A=None if r["Isub_sim"] != r["Isub_sim"] else r["Isub_sim"], Em_Vcm=r["Em"],
+                   x_Em_nm=r["x_Em"], dV_max=r["dVm"], below_barrier=r["below"], carrier=r["carrier"],
+                   text=HC.lucky_text(r, t["Lz"]))
+        return res
+    times = sorted(float(x) for x in re.split(r"[,;\s]+", str(age).strip()) if x)
+    if not times or times[0] <= 0:
+        raise AgentError("--age: stress times in seconds, e.g. 100,1000,1e4")
+    if monitor:
+        mv = [float(x) for x in re.split(r"[,;\s]+", monitor.strip()) if x]
+        if len(mv) != 4:
+            raise AgentError("--monitor: V_D,V_G0,V_G1,N, e.g. 0.05,0,1.2,13")
+        mon = (mv[0], mv[1], mv[2], int(mv[3]))
+    else:
+        sg = -1. if VD < 0 else 1.
+        mon = (0.05 * sg, 0., sg * max(abs(VG), 1.), 13)
+    A = HC.ageing(t, solver, models, T, graded, gate, drain, (VG, VD), mon, times,
+                  K=HC.K_IT if K is None else float(K), n=HC.N_IT if n is None else float(n), reverse=reverse,
+                  log=lambda m: log(m.splitlines()[0]))
+    r = A["lucky"]
+    rows = [dict(t_s=q["t"], Nit_max_cm2=q["Nit_max"], dVth_V=q["dVth"], dgm_rel=q["dgm"]) for q in A["rows"]]
+    if out:
+        with open(out, "w", encoding="utf-8", newline="") as f:
+            f.write(f"# SemiSim 3D hot-carrier ageing: {d.get('name') or 'device'}, stress V_G={VG:g} V V_D={VD:g} V, "
+                    f"monitor {mon}, K={A['K']:g} n={A['n']:g}\n")
+            f.write("t_s,Nit_max_cm2,dVth_V,dgm_rel\n")
+            for q in rows:
+                f.write(f"{q['t_s']:.6g},{q['Nit_max_cm2']:.6g},{q['dVth_V']:.6g},{q['dgm_rel']:.6g}\n")
+    res.update(converged=bool(r.get("stress_ok", True)), Ig_A=r["Ig"], ID_A=r["ID"], Isub_est_A=r["Isub"],
+               Em_Vcm=r["Em"], monitor=list(mon), reverse=bool(reverse), Vth0_V=A["fresh"]["Vth"],
+               gm0_S=A["fresh"]["gm"], rows=rows, lifetime_s=None if A["lifetime"] != A["lifetime"] else A["lifetime"],
+               lifetime_gm_s=None if A["lifetime_gm"] != A["lifetime_gm"] else A["lifetime_gm"],
+               csv=os.path.abspath(out) if out else None, text=HC.ageing_text(A) + "\n\n" + HC.lucky_text(r, t["Lz"]))
+    return res
+
+
 def cut_device(spec, path=None, name=None, straight=False, bias=None, out=None, threads=None, log=None):
     """0.3.1: solve a device's bias point and sample it along a path (a
     polyline or a smooth curve through points, nm) - the Bands tab's Path mode
@@ -5397,6 +5481,16 @@ def main(argv=None):
     s.add_argument("--straight", action="store_true", help="straight segments (default: a smooth curve)")
     s.add_argument("--bias", metavar="TERMINAL=V[,...]"); s.add_argument("--out", metavar="FILE.csv")
     s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("hot", help="hot carriers of a planar MOSFET: lucky-electron gate current, substrate "
+                                   "current; with --age, ageing (interface traps, dV_th, dg_m, lifetime)")
+    s.add_argument("device"); s.add_argument("--bias", metavar="TERMINAL=V[,...]",
+                                             help="the bias (the stress with --age); default: the device's")
+    s.add_argument("--gate"); s.add_argument("--drain")
+    s.add_argument("--age", metavar="T1,T2,...", help="stress times in s: run the ageing")
+    s.add_argument("--monitor", metavar="VD,VG0,VG1,N", help="the monitor transfer curve (default 0.05,0,V_G,13)")
+    s.add_argument("--forward", action="store_true", help="forward monitor (default: source and drain swapped)")
+    s.add_argument("--K", type=float, help="damage prefactor (default 4e11)"); s.add_argument("--n", type=float)
+    s.add_argument("--out", metavar="FILE.csv"); s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
     s = sub.add_parser("assess", help="judge a run against theory and typical values")
     s.add_argument("run"); s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true")
     s = sub.add_parser("diagnose", help="why a device does not converge, and a fix")
@@ -5557,6 +5651,11 @@ def main(argv=None):
         elif args.cmd == "cut":
             R = cut_device(args.device, args.path, args.name, args.straight, args.bias, args.out, args.threads, log=say)
             _emit(R, args.json, cut_text(R))
+            return 0 if R["converged"] else 1
+        elif args.cmd == "hot":
+            R = hot_device(args.device, args.gate, args.drain, args.bias, args.age, args.monitor, args.K, args.n,
+                           not args.forward, args.out, args.threads, log=say)
+            _emit(R, args.json, R["text"])
             return 0 if R["converged"] else 1
         elif args.cmd == "assess":
             Ra = assess(args.run); _emit(Ra.as_dict(), args.json, Ra.text(show_ok=not args.quiet))
