@@ -2259,8 +2259,12 @@ def s29_circuits():
     check(29, "PiN recovery through a series R: the netlist = the built-in circuit (max |dI| / I_peak)",
           np.max(np.abs(np.interp(tt, R1["t"], R1["I"][:, ia] * m) - I0)) / pk, 0., 1e-6, "range")
     R2 = run(src + f"R1 in a {Rs / 2}\nR2 k 0 {Rs / 2}\ndevice Anode=a Cathode=k")
+    # two ports take their own Newton path (the ports coupled, a Norton reduction): the runs agree to the
+    # solver's tolerance, not to round-off - 1.8e-7 on one CPU, 1.1e-4 on another (-march=native, fast
+    # math). The limit is half the transient's step tolerance (rtol 1e-3); a wrong coupling is ~1e-2.
+    tol2 = 0.5 * s["rtol"]
     check(29, "... R split between anode and cathode: two ports, the same current",
-          np.max(np.abs(np.interp(tt, R2["t"], R2["I"][:, ia] * m) - I0)) / pk, 0., 1e-5, "range")
+          np.max(np.abs(np.interp(tt, R2["t"], R2["I"][:, ia] * m) - I0)) / pk, 0., tol2, "range")
     # a resistor across the device couples the two ports (off-diagonal Norton terms): its Thevenin equivalent
     Rp = 50.; Ra, Rb = 1.0, 0.9
     R3 = run(src + f"R1 in a {Ra}\nR2 k 0 {Rb}\nRp a k {Rp}\ndevice Anode=a Cathode=k")
@@ -2268,7 +2272,7 @@ def s29_circuits():
     R4 = run(f"V1 in 0 step({w['v0'] * f} {w['v1'] * f} {w['td']} {w['tr']})\nR1 in a {Rth}\ndevice Anode=a")
     I3 = np.interp(tt, R3["t"], R3["I"][:, ia] * m); I4 = np.interp(tt, R4["t"], R4["I"][:, ia] * m)
     check(29, "... a resistor across it (ports coupled) = its one-port Thevenin equivalent",
-          np.max(np.abs(I3 - I4)) / np.max(np.abs(I4)), 0., 1e-5, "range")
+          np.max(np.abs(I3 - I4)) / np.max(np.abs(I4)), 0., tol2, "range")
     check(29, "... energy balance of that run (Tellegen: sum of absorbed energies / sum of their sizes)",
           abs(M.nl_metrics(R3, M.parse_netlist(src + f"R1 in a {Ra}\nR2 k 0 {Rb}\nRp a k {Rp}\ndevice Anode=a Cathode=k"))
               ["Ebal"]), 0., 1e-9, "range")
