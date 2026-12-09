@@ -1,0 +1,3225 @@
+{
+ "format": "semisim3d-comparison",
+ "version": 1,
+ "title": "Halo: V_th roll-off, 65 nm NMOS",
+ "program": "0.3.1",
+ "created": "2026-12-09 17:41:53",
+ "rows": [
+  "halo B 7 keV 4e13 30\u00b0 \u00d74",
+  "no halo"
+ ],
+ "cols": [
+  "L = 30 nm",
+  "L = 45 nm",
+  "L = 65 nm",
+  "L = 90 nm",
+  "L = 130 nm"
+ ],
+ "cells": {
+  "0,0": {
+   "id": "c001",
+   "name": "L 30 nm, halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 30 nm",
+    "Lx": 260.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     145.0,
+     180.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 3.3333333333333335,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 260.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.2692307692307692,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.7307692307692307,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.4423076923076923,
+      "i1p": 0.5576923076923077,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "p",
+      "peak": 9.968429556550183e+18,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 22.639055845141886,
+      "Rp": 23.348175645115663,
+      "lat": 0.8,
+      "species": "B",
+      "energy": 7.0,
+      "dose": 40000000000000.0,
+      "tilt": 30.0,
+      "nrot": 4,
+      "masks": [
+       [
+        110.0,
+        150.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "halo B 7 keV 4e13 30\u00b0 \u00d74"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        150.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        180.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 145.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 145.0,
+      "x1": 180.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  },
+  "0,1": {
+   "id": "c002",
+   "name": "L 45 nm, halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 45 nm",
+    "Lx": 275.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     160.0,
+     195.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 2.2222222222222223,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 275.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.2545454545454545,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.7454545454545455,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.41818181818181815,
+      "i1p": 0.5818181818181818,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "p",
+      "peak": 9.968429556550183e+18,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 22.639055845141886,
+      "Rp": 23.348175645115663,
+      "lat": 0.8,
+      "species": "B",
+      "energy": 7.0,
+      "dose": 40000000000000.0,
+      "tilt": 30.0,
+      "nrot": 4,
+      "masks": [
+       [
+        110.0,
+        165.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "halo B 7 keV 4e13 30\u00b0 \u00d74"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        165.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        195.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 160.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 160.0,
+      "x1": 195.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  },
+  "0,2": {
+   "id": "c003",
+   "name": "L 65 nm, halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 65 nm",
+    "Lx": 295.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     180.0,
+     215.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 1.5384615384615385,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 295.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.23728813559322035,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.7627118644067796,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.3898305084745763,
+      "i1p": 0.6101694915254238,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "p",
+      "peak": 9.968429556550183e+18,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 22.639055845141886,
+      "Rp": 23.348175645115663,
+      "lat": 0.8,
+      "species": "B",
+      "energy": 7.0,
+      "dose": 40000000000000.0,
+      "tilt": 30.0,
+      "nrot": 4,
+      "masks": [
+       [
+        110.0,
+        185.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "halo B 7 keV 4e13 30\u00b0 \u00d74"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        185.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        215.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 180.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 180.0,
+      "x1": 215.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  },
+  "0,3": {
+   "id": "c004",
+   "name": "L 90 nm, halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 90 nm",
+    "Lx": 320.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     205.0,
+     240.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 1.1111111111111112,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 320.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.21875,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.78125,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.359375,
+      "i1p": 0.640625,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "p",
+      "peak": 9.968429556550183e+18,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 22.639055845141886,
+      "Rp": 23.348175645115663,
+      "lat": 0.8,
+      "species": "B",
+      "energy": 7.0,
+      "dose": 40000000000000.0,
+      "tilt": 30.0,
+      "nrot": 4,
+      "masks": [
+       [
+        110.0,
+        210.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "halo B 7 keV 4e13 30\u00b0 \u00d74"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        210.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        240.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 205.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 205.0,
+      "x1": 240.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  },
+  "0,4": {
+   "id": "c005",
+   "name": "L 130 nm, halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 130 nm",
+    "Lx": 360.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     245.0,
+     280.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 0.7692307692307693,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 360.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.19444444444444445,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.8055555555555556,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.3194444444444444,
+      "i1p": 0.6805555555555556,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "p",
+      "peak": 9.968429556550183e+18,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 22.639055845141886,
+      "Rp": 23.348175645115663,
+      "lat": 0.8,
+      "species": "B",
+      "energy": 7.0,
+      "dose": 40000000000000.0,
+      "tilt": 30.0,
+      "nrot": 4,
+      "masks": [
+       [
+        110.0,
+        250.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "halo B 7 keV 4e13 30\u00b0 \u00d74"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        250.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        280.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 245.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 245.0,
+      "x1": 280.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  },
+  "1,0": {
+   "id": "c006",
+   "name": "L 30 nm, no halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 30 nm, no halo",
+    "Lx": 260.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     145.0,
+     180.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 3.3333333333333335,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 260.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.2692307692307692,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.7307692307692307,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.4423076923076923,
+      "i1p": 0.5576923076923077,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        150.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        180.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 145.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 145.0,
+      "x1": 180.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  },
+  "1,1": {
+   "id": "c007",
+   "name": "L 45 nm, no halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 45 nm, no halo",
+    "Lx": 275.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     160.0,
+     195.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 2.2222222222222223,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 275.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.2545454545454545,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.7454545454545455,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.41818181818181815,
+      "i1p": 0.5818181818181818,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        165.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        195.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 160.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 160.0,
+      "x1": 195.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  },
+  "1,2": {
+   "id": "c008",
+   "name": "L 65 nm, no halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 65 nm, no halo",
+    "Lx": 295.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     180.0,
+     215.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 1.5384615384615385,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 295.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.23728813559322035,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.7627118644067796,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.3898305084745763,
+      "i1p": 0.6101694915254238,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        185.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        215.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 180.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 180.0,
+      "x1": 215.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  },
+  "1,3": {
+   "id": "c009",
+   "name": "L 90 nm, no halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 90 nm, no halo",
+    "Lx": 320.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     205.0,
+     240.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 1.1111111111111112,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 320.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.21875,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.78125,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.359375,
+      "i1p": 0.640625,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        210.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        240.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 205.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 205.0,
+      "x1": 240.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  },
+  "1,4": {
+   "id": "c010",
+   "name": "L 130 nm, no halo",
+   "device": {
+    "format": "semisim3d-device",
+    "version": 2,
+    "name": "65nm NMOS L = 130 nm, no halo",
+    "Lx": 360.0,
+    "Ly": 150.0,
+    "Lz": 100.0,
+    "Nx": 56,
+    "Ny": 36,
+    "Nz": 3,
+    "graded": true,
+    "dense_x": [
+     80.0,
+     115.0,
+     245.0,
+     280.0
+    ],
+    "dense_y": [
+     0.0,
+     20.0,
+     60.0
+    ],
+    "dense_z": [],
+    "meta": {
+     "nodes": null,
+     "clear": null,
+     "refine": null,
+     "view": null,
+     "ivnet": null,
+     "ivfloat": null,
+     "ivout": null,
+     "wl": 0.7692307692307693,
+     "extrude": null
+    },
+    "regs": [
+     {
+      "mat": "Si",
+      "x0": 0,
+      "y0": 0,
+      "z0": 0,
+      "x1": 360.0,
+      "y1": 150.0,
+      "z1": 100.0,
+      "dtype": "p",
+      "doping": 3e+17,
+      "label": "p-well",
+      "shape": null
+     }
+    ],
+    "cons": [
+     {
+      "face": 2,
+      "i0p": 0.0,
+      "i1p": 0.19444444444444445,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Source",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.8055555555555556,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.05,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Drain",
+      "net": ""
+     },
+     {
+      "face": 2,
+      "i0p": 0.3194444444444444,
+      "i1p": 0.6805555555555556,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 2,
+      "V": 1.2,
+      "pm": 4.05,
+      "tox": 1.9,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Gate (n+ poly)",
+      "net": ""
+     },
+     {
+      "face": 3,
+      "i0p": 0.0,
+      "i1p": 1.0,
+      "j0p": 0.0,
+      "j1p": 1.0,
+      "metal": "",
+      "k0p": 0.0,
+      "k1p": 1.0,
+      "shape": null,
+      "bc": 0,
+      "V": 0.0,
+      "pm": 4.05,
+      "tox": 10.0,
+      "nox": 0.0,
+      "stack": null,
+      "label": "Bulk",
+      "net": ""
+     }
+    ],
+    "sheets": [],
+    "defects": [],
+    "mesh": {
+     "type": "rect",
+     "prism_axis": "auto",
+     "amr": {}
+    },
+    "sweep": {
+     "tgt": "Gate (n+ poly)",
+     "flt": null,
+     "out": null,
+     "Vs": 0.0,
+     "Ve": 1.2,
+     "N": 25,
+     "bv": 0.0,
+     "cap": false
+    },
+    "run": "sweep",
+    "transient": {
+     "tgt": "Gate (n+ poly)",
+     "wave": {
+      "kind": "sine",
+      "v0": -10.0,
+      "v1": 10.0,
+      "f": 100000.0,
+      "duty": 0.5,
+      "tr": 0.0,
+      "tf": 0.0,
+      "td": 0.0,
+      "tw": 0.0,
+      "pts": []
+     },
+     "circ": {
+      "kind": "RL",
+      "R": 1.0,
+      "L": 0.0,
+      "C": 0.0,
+      "Rp": 0.0
+     },
+     "periods": 3.0,
+     "t_end": 0.0,
+     "rtol": 0.001,
+     "dtmax": 0.0,
+     "steady": {
+      "on": false,
+      "tol": 0.001,
+      "max": 100,
+      "out": 1,
+      "acc": true
+     },
+     "netlist": ""
+    },
+    "power": {
+     "area": 0.0,
+     "rsp": 0.0,
+     "rpkg": 0.0
+    },
+    "solver": {
+     "T": 300.0,
+     "max_p": 2000,
+     "max_c": 1000,
+     "max_g": 500,
+     "tol_p": 1e-08,
+     "tol_c": 1e-06,
+     "bgn": true,
+     "tau": true,
+     "vsat": true,
+     "qc": true,
+     "lombardi": true,
+     "tunnel": true,
+     "metal_te": true,
+     "metal_tunnel": true,
+     "avalanche": false,
+     "ionisation": false,
+     "btbt": false,
+     "trapdyn": false,
+     "fermi_dirac": false,
+     "tau0": "",
+     "caxis": "y"
+    },
+    "implants": [
+     {
+      "dtype": "n",
+      "peak": 1.9485764666819595e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 2.8953936024304947,
+      "Rp": 3.7999999999999994,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 2.0,
+      "dose": 1000000000000000.0,
+      "masks": [
+       [
+        110.0,
+        250.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "extension As 2 keV 1e15"
+     },
+     {
+      "dtype": "n",
+      "peak": 1.8272346086723664e+21,
+      "face": "y0",
+      "a0": 0.0,
+      "a1": 1000000000.0,
+      "b0": 0.0,
+      "b1": 1000000000.0,
+      "kind": "gauss",
+      "Lv": 9.26300729315245,
+      "Rp": 17.0,
+      "lat": 0.8,
+      "species": "As",
+      "energy": 20.0,
+      "dose": 3000000000000000.0,
+      "masks": [
+       [
+        80.0,
+        280.0,
+        0.0,
+        1000000000.0,
+        100.0
+       ]
+      ],
+      "ann_T": 1050.0,
+      "ann_t": 1.0,
+      "label": "deep S/D As 20 keV 3e15"
+     }
+    ],
+    "layers": [
+     {
+      "mat": "poly-Si",
+      "x0": 115.0,
+      "x1": 245.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "poly gate"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 80.0,
+      "x1": 115.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     },
+     {
+      "mat": "Si3N4",
+      "x0": 245.0,
+      "x1": 280.0,
+      "z0": 0.0,
+      "z1": 1000000000.0,
+      "h0": 0.0,
+      "h1": 100.0,
+      "stress": 0.0,
+      "label": "spacer"
+     }
+    ]
+   }
+  }
+ },
+ "next_id": 11,
+ "plane": "auto",
+ "pos": 0.5,
+ "note": "The 65 nm NMOS at five gate lengths with and without its halo, each swept along its transfer curve at V_D = 0.05 V. Without the halo V_th falls as the gate shortens (the source and drain depletion take over the channel); the halo pockets at the gate edges add more doping the shorter the channel, so V_th first rises (reverse short-channel effect) and the roll-off moves to shorter gates. Run missing computes the cells (~10 s each).",
+ "bundled": "halo_vth_rolloff_65nm_results"
+}

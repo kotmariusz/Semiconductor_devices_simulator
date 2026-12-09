@@ -1021,7 +1021,8 @@ class Implant:
               or 4 rotations (rot + k 360/nrot, each a share of the dose) - a
               tilted ion stopping at depth d entered the face d tan(tilt) back
               along the beam, so a halo reaches under the gate edge
-      masks   blocking boxes on the face [(a0, a1, b0, b1, h)] - the gate stack
+      masks   blocking boxes on the face [(a0, a1, b0, b1, h)] - the gate stack (an edge on or
+              beyond the domain boundary is no edge: the gate runs on)
               (h its height, nm); a tilted beam is shadowed over h tan(tilt)
       sig_l   lateral straggle (nm; 0: lat Lv / sqrt 2 or the table's)
       ann_T, ann_t, ann_f   an anneal (deg C, s, diffusion enhancement): every
@@ -1118,6 +1119,10 @@ class Implant:
                 return (0.25*(_erf((ua-B[0])/sa)-_erf((ua-B[1])/sa))*(_erf((ub-B[2])/sb)-_erf((ub-B[3])/sb)))
             f=box(W)
             for (m0,m1,n0,n1,h) in self.masks:                   # the shadow of each mask box
+                # a mask edge on or beyond the domain boundary is no edge (the gate runs on: the
+                # device repeats there) - else it would let half the dose in along that face
+                m0=-inf if m0<=0. else m0; m1=inf if m1>=L3[ia] else m1
+                n0=-inf if n0<=0. else n0; n1=inf if n1>=L3[ib] else n1
                 ea=h*tt*ca; eb=h*tt*cb
                 S=(m0+min(ea,0.),m1+max(ea,0.),n0+min(eb,0.),n1+max(eb,0.))
                 X=(max(W[0],S[0]),min(W[1],S[1]),max(W[2],S[2]),min(W[3],S[3]))
@@ -1151,13 +1156,30 @@ def _ufunc(f,x):
     u,inv=np.unique(x,return_inverse=True)
     return np.array([f(v) for v in u])[inv].reshape(x.shape)
 
-def implant_conc(implants, P, L3):
-    """(donors, acceptors) of the implants at points P (n x 3, nm), cm^-3."""
+# Electrically active limit after a spike / RTA anneal (cm^-3): above it the dopant clusters or
+# precipitates and adds no carriers.  As 3e20 (clustering), P 5e20, B 2e20, Sb 1e20 (Plummer, Deal
+# and Griffin 2000, ch. 7; Fair 1981); In 8e17 (its solid solubility, Trumbore 1960) - an indium halo
+# is mostly inactive above that.  Applied to recipe implants (species, energy, dose), per species.
+ACTIVE_SI={"B":2e20,"BF2":2e20,"In":8e17,"P":5e20,"As":3e20,"Sb":1e20}
+
+def implant_conc(implants, P, L3, active=True):
+    """(donors, acceptors) of the implants at points P (n x 3, nm), cm^-3.
+    Recipe implants of one species add up and are capped at its electrically
+    active limit (ACTIVE_SI); a profile typed by its peak is taken as given."""
     P=np.asarray(P,float).reshape(-1,3); nd=np.zeros(len(P)); na=np.zeros(len(P))
+    spc={}
     for im in implants or []:
         if not (im.peak>0.): continue
-        if im.dtype=="n": nd+=im.conc(P,L3)
-        else: na+=im.conc(P,L3)
+        c=im.conc(P,L3)
+        if active and im.recipe():
+            key=("B" if im.species=="BF2" else im.species)
+            spc[key]=spc.get(key,0.)+c; continue
+        if im.dtype=="n": nd+=c
+        else: na+=c
+    for key,c in spc.items():
+        c=np.minimum(c,ACTIVE_SI.get(key,1e21))
+        if SPECIES[key]=="n": nd+=c
+        else: na+=c
     return nd,na
 
 def _region_net(regs, P):
@@ -5221,6 +5243,248 @@ def _bjt_template(row,col):
     return T
 BJT_TEMPLATES={BJT_DESIGNS[k][0]:_bjt_template(*k) for r in BJT_ROWS for k in [(r,0),(r,1),(r,2)]}
 
+# ── 65 nm planar CMOS (0.3.1): process implants, halo, spacers, strain ─────
+# One process for both transistors: SiON 1.9 nm, poly gates 100 nm tall, L = 45 nm printed, 1.2 V.
+# NMOS: offset spacer 5 nm, nitride spacer 35 nm; PMOS: 12 and 45 nm (boron's lateral straggle is
+# larger, so its source/drain stay further out - the usual asymmetric spacers).  Every implant goes
+# through one spike anneal (1050 °C, 1 s) and is capped at its active limit (ACTIVE_SI).
+N65 = dict(L=45., sd=80., h=100., tox=1.9, Ly=150., well=3e17, VDD=1.2, T_ann=1050., t_ann=1.,
+           off_n=5., sp_n=35., off_p=12., sp_p=45.)
+IMP65 = {"n": [("B", 7., 4e13, 30., 4, "off", "halo B 7 keV 4e13 30° ×4"),
+               ("As", 2., 1e15, 0., 1, "off", "extension As 2 keV 1e15"),
+               ("As", 20., 3e15, 0., 1, "sp", "deep S/D As 20 keV 3e15")],
+         "p": [("P", 10., 7e13, 30., 4, "off", "halo P 10 keV 7e13 30° ×4"),
+               ("BF2", 2., 1e15, 0., 1, "off", "extension BF2 2 keV 1e15"),
+               ("B", 2., 3e15, 0., 1, "sp", "deep S/D B 2 keV 3e15")]}
+
+def _imp65(pol, x0g, x1g, win=(0., 1e9), halo=True, p=N65, tag=""):
+    """The implant sequence of a 65 nm transistor whose gate runs x0g..x1g
+    (nm), through the window win (x): halo (tilted 30°, four rotations,
+    shadowed by the gate stack), source/drain extension (offset spacer),
+    deep source/drain (main spacer), one spike anneal.  pol: the channel."""
+    off, sp, h = p["off_" + pol], p["sp_" + pol], p["h"]
+    mk = dict(off=[(x0g - off, x1g + off, 0., 1e9, h)], sp=[(x0g - sp, x1g + sp, 0., 1e9, h)])
+    out = []
+    for spc, E, D, tilt, nr, m, lbl in IMP65[pol]:
+        if not halo and lbl.startswith("halo"):
+            continue
+        out.append(Implant(face="y0", a0=win[0], a1=win[1], species=spc, energy=E, dose=D, tilt=tilt, rot=0.,
+                           nrot=nr, masks=mk[m], label=lbl + tag, ann_T=p["T_ann"], ann_t=p["t_ann"]))
+    return out
+
+def _lay65(pol, x0g, x1g, liner=0., p=N65, x_lo=0., x_hi=1e9, tag=""):
+    """Poly gate and nitride spacers above the surface, and a contact-etch-stop
+    liner 60 nm thick (stress in GPa, + tensile) over the source/drain and the gate."""
+    import semistrain as ST
+    sp, h = p["sp_" + pol], p["h"]
+    L = [ST.Layer("poly-Si", x0g, x1g, 0., 1e9, 0., h, 0., "poly gate" + tag),
+         ST.Layer("Si3N4", x0g - sp, x0g, 0., 1e9, 0., h, 0., "spacer" + tag),
+         ST.Layer("Si3N4", x1g, x1g + sp, 0., 1e9, 0., h, 0., "spacer" + tag)]
+    if liner:
+        t = 60.; nm = ("tensile" if liner > 0 else "compressive") + " liner" + tag
+        L += [ST.Layer("Si3N4", x_lo, x0g - sp, 0., 1e9, 0., t, liner, nm),
+              ST.Layer("Si3N4", x1g + sp, x_hi, 0., 1e9, 0., t, liner, nm),
+              ST.Layer("Si3N4", x0g - sp, x1g + sp, 0., 1e9, h, h + t, liner, nm + " (over the gate)")]
+    return L
+
+def _sige65(x_s1, x_d0, x_d1, Lz, xge=0.25, x_s0=0., tag=""):
+    """In-situ boron-doped SiGe (2e20) in recessed source/drain cavities 35 nm
+    deep that stop 5 nm inside the p+ (no hetero-barrier on the holes' path)."""
+    return [Reg("Si", x_s0, 0, 0, x_s1 - 5., 35., Lz, "p", 2e20, f"SiGe {xge * 100:g}% source" + tag, xge=xge),
+            Reg("Si", x_d0 + 5., 0, 0, x_d1, 35., Lz, "p", 2e20, f"SiGe {xge * 100:g}% drain" + tag, xge=xge)]
+
+def _mos65(pol="n", halo=True, sige=0., liner=0., L=None, p=N65, well=None, vd=None):
+    """A 65 nm planar MOSFET in one 2-D section (100 nm deep along z):
+    source/drain 80 nm, spacers, the gate; the bulk contact at the bottom."""
+    L = p["L"] if L is None else float(L)
+    sd, sp = p["sd"], p["sp_" + pol]
+    x0g = sd + sp; x1g = x0g + L; Lx = x1g + sp + sd
+    Ly, Lz = p["Ly"], 100.
+    sub = "p" if pol == "n" else "n"
+    regs = [Reg("Si", 0, 0, 0, Lx, Ly, Lz, sub, p["well"] if well is None else well, f"{sub}-well")]
+    if sige:
+        regs += _sige65(x0g - sp, x1g + sp, Lx, Lz, sige)
+    sg = 1. if pol == "n" else -1.
+    V = sg * p["VDD"]
+    cons = [con_part(2, 0., (sd - 10.) / Lx, 0., 1., 0, 0., "Source"),
+            con_part(2, (Lx - sd + 10.) / Lx, 1., 0., 1., 0, V if vd is None else sg * vd, "Drain"),
+            con_part(2, x0g / Lx, x1g / Lx, 0., 1., 2, V, "Gate " + ("(n+ poly)" if pol == "n" else "(p+ poly)"),
+                     4.05 if pol == "n" else 5.17, tox=p["tox"]),
+            con_full(3, 0, 0., "Bulk")]
+    t = dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=56, Ny=36, Nz=3, regs=regs, cons=cons,
+             implants=_imp65(pol, x0g, x1g, halo=halo, p=p), layers=_lay65(pol, x0g, x1g, liner, p),
+             ivc=2, ivS=0., ivE=V, ivN=25, wl=Lz / L, models=255,
+             dense_x=[x0g - sp, x0g, x1g, x1g + sp], dense_y=[0., 20., 60.], dense_z=[],
+             desc=f"65 nm planar {'N' if pol == 'n' else 'P'}MOSFET, L = {L:g} nm, SiON 1.9 nm"
+                  + (", halo" if halo else ", no halo") + (f", SiGe {sige * 100:g}%" if sige else "")
+                  + (f", liner {liner:+g} GPa" if liner else ""))
+    if sige or liner:
+        t["strain"] = dict(on=True, typed=None)
+    return t
+
+def _inv65(strain=False, p=N65):
+    """A 65 nm CMOS inverter in one section: NMOS | STI | PMOS + n-well tap."""
+    sd, h = p["sd"], p["h"]; spn, spp = p["sp_n"], p["sp_p"]; L = p["L"]
+    n0g = sd + spn; n1g = n0g + L; nE = n1g + spn + sd            # NMOS 0..nE
+    sti = (nE, nE + 80.)
+    pD0 = sti[1]; p0g = pD0 + sd + spp; p1g = p0g + L; pS1 = p1g + spp + sd
+    tap = (pS1, pS1 + 50.); Lx = tap[1]; xm = 0.5 * (sti[0] + sti[1])
+    Ly, Lz, well = 400., 100., 300.
+    regs = [Reg("Si", 0, 0, 0, Lx, Ly, Lz, "p", 1e16, "p substrate"),
+            Reg("Si", 0, 0, 0, xm, Ly, Lz, "p", p["well"], "p-well"),
+            Reg("Si", xm, 0, 0, Lx, well, Lz, "n", p["well"], "n-well"),
+            Reg("Si", tap[0], 0, 0, tap[1], 40., Lz, "n", 2e20, "n+ well tap"),
+            Reg("SiO2", sti[0], 0, 0, sti[1], 150., Lz, "i", 0., "shallow trench isolation")]
+    if strain:
+        regs += _sige65(p0g - spp, p1g + spp, pS1, Lz, 0.25, x_s0=pD0, tag=" (PMOS)")
+    fx = lambda a, b: (a / Lx, b / Lx)
+    VDD = p["VDD"]
+    cons = [con_part(2, *fx(0., sd - 10.), 0., 1., 0, 0., "GND", net="GND"),
+            con_part(2, *fx(n0g, n1g), 0., 1., 2, 0., "Gate N (n+ poly)", 4.05, tox=p["tox"], net="Vin"),
+            con_part(2, *fx(nE - sd + 10., nE), 0., 1., 0, VDD, "Out N", net="Out"),
+            con_part(2, *fx(pD0, pD0 + sd - 10.), 0., 1., 0, VDD, "Out P", net="Out"),
+            con_part(2, *fx(p0g, p1g), 0., 1., 2, 0., "Gate P (p+ poly)", 5.17, tox=p["tox"], net="Vin"),
+            con_part(2, *fx(pS1 - sd + 10., tap[1]), 0., 1., 0, VDD, "VDD"),
+            con_full(3, 0, 0., "Substrate", net="GND")]
+    ims = _imp65("n", n0g, n1g, win=(0., xm), p=p, tag=" (NMOS)") + _imp65("p", p0g, p1g, win=(xm, tap[0]), p=p, tag=" (PMOS)")
+    lay = (_lay65("n", n0g, n1g, 1.5 if strain else 0., p, 0., sti[0], " (NMOS)") +
+           _lay65("p", p0g, p1g, -2.0 if strain else 0., p, sti[1], tap[1], " (PMOS)"))
+    t = dict(Lx=Lx, Ly=Ly, Lz=Lz, Nx=110, Ny=40, Nz=3, regs=regs, cons=cons, implants=ims, layers=lay,
+             ivc=1, ivS=0., ivE=VDD, ivN=25, ivnet="Vin", ivfloat="Out", ivout="VDD", models=255,
+             dense_x=[n0g - spn, n0g, n1g, n1g + spn, sti[0], sti[1], p0g - spp, p0g, p1g, p1g + spp, tap[0]],
+             dense_y=[0., 20., 60., 150., well], dense_z=[],
+             desc="65 nm CMOS inverter (1.2 V) - halo, extensions, spacers" +
+                  (", dual stress liners + eSiGe" if strain else "") + "; transfer curve, floating output")
+    if strain:
+        t["strain"] = dict(on=True, typed=None)
+    return t
+
+
+def T_nmos65():
+    """65nm NMOS - a 65 nm node planar n-MOSFET built from its process implants: halo, extensions, deep S/D.
+
+    Device: n+ poly gate, L = 45 nm, on 1.9 nm SiON (as SiO2) over a 3e17 cm-3 p-well. Implants:
+    halo B 7 keV 4e13 tilted 30° in four rotations (shadowed by the 100 nm gate stack), extension As
+    2 keV 1e15 (5 nm offset spacer), deep S/D As 20 keV 3e15 (35 nm nitride spacers), one spike
+    anneal 1050 °C 1 s; As capped at its 3e20 active limit. A 275 x 150 nm section, 100 nm deep.
+    Run: V_G = V_D = 1.2 V; Sweep is the transfer curve I_D(V_G), 0 to 1.2 V at V_D = 1.2 V.
+    Look at: Structure (the doping map: the halo pockets at the gate edges, the junction lines),
+    Bands along the channel, I-V.
+    Expect: 517 uA/um on and 1.2 nA/um off at 1.2 V; V_th 0.37 V (V_D = 0.05 V, max g_m), SS 86
+    mV/dec, DIBL 51 mV/V.
+    Variants: A/B without the halo - V_th 0.04 V and 41 uA/um off (punch-through).
+    Try: Analysis → Halo: V_th roll-off (L 30 to 130 nm, with and without the halo); Regions page →
+    Implants: the halo dose.
+    Limits: drift-diffusion; the implant range table is approximate (~15-20 %); no poly depletion.
+    Sources: ITRS 2005; Taur and Ning 2009; Plummer, Deal and Griffin 2000."""
+    return _mos65("n")
+
+def T_pmos65():
+    """65nm PMOS - the planar p-MOSFET of the same 65 nm process: halo, extensions, wider spacers.
+
+    Device: p+ poly gate (5.17 eV), L = 45 nm, on 1.9 nm SiON over a 3e17 cm-3 n-well. Implants:
+    halo P 10 keV 7e13 tilted 30° in four rotations, extension BF2 2 keV 1e15 (12 nm offset
+    spacer), deep S/D B 2 keV 3e15 (45 nm spacers - boron straggles further sideways), one spike
+    anneal 1050 °C 1 s; B capped at 2e20 active. A 295 x 150 nm section, 100 nm deep.
+    Run: V_G = V_D = -1.2 V; Sweep is the transfer curve, V_G 0 to -1.2 V at V_D = -1.2 V.
+    Look at: Structure (doping map and junctions), Current (the hole channel), I-V.
+    Expect: 356 uA/um on and 24 nA/um off at -1.2 V; |V_th| 0.25 V (|V_D| = 0.05 V, max g_m), SS 86
+    mV/dec, DIBL 72 mV/V.
+    Variants: A/B without the halo - |V_th| 0.05 V and 14 uA/um off.
+    Try: the eSiGe template (+18 % on-current); Regions page → Implants: the halo dose or the
+    deep S/D energy (2 → 3 keV: a shorter effective channel, more leakage).
+    Limits: drift-diffusion; approximate range table; no poly depletion or boron penetration.
+    Sources: ITRS 2005; Taur and Ning 2009; Plummer, Deal and Griffin 2000."""
+    return _mos65("p")
+
+def T_nmos65_cesl():
+    """65nm NMOS, tensile liner - the 65 nm NMOS under a tensile nitride contact-etch-stop liner.
+
+    Device: the 65 nm NMOS with a 60 nm Si3N4 liner of +1.5 GPa intrinsic stress over the source,
+    the drain and the gate (Regions page → Layers). The elastic solver gives the channel's stress:
+    +0.32 GPa along it, -0.14 GPa vertically; piezoresistance raises the electron mobility x1.16.
+    Run: V_G = V_D = 1.2 V; Sweep is the transfer curve at V_D = 1.2 V.
+    Look at: 3D Slicer → σxx, σyy and μn factor (x); I-V against the variant.
+    Expect: 542 uA/um on (+5 % against no liner), the linear current +13 % (velocity saturation
+    takes most of the mobility gain at high V_D); V_th unchanged (0.36 V).
+    Variants: A/B without the liner (517 uA/um).
+    Try: liner stress 2.5 GPa or 100 nm thick; Strain: typed σxx = 0.5 GPa (the same in every node).
+    Limits: plane strain (a 2-D section); mobility gain saturates (x1.8 at most for electrons); no
+    stress memorisation or dual-liner boundary.
+    Sources: Ito et al., IEDM 2000; Thompson et al., IEEE TED 51, 1790 (2004); Smith 1954."""
+    return _mos65("n", liner=1.5)
+
+def T_pmos65_esige():
+    """65nm PMOS, embedded SiGe - the 65 nm PMOS with SiGe in recessed source/drain cavities.
+
+    Device: the 65 nm PMOS with Si0.75Ge0.25 (in-situ boron 2e20) filling 35 nm deep cavities that
+    end 5 nm inside the p+ (the SiGe valence-band step then stays off the holes' path). The larger
+    SiGe lattice squeezes the channel: -0.35 GPa along it, +0.13 GPa vertically; hole mobility x1.26.
+    Run: V_G = V_D = -1.2 V; Sweep is the transfer curve at V_D = -1.2 V.
+    Look at: 3D Slicer → σxx and μp factor (x); Structure (the SiGe regions); I-V against the variant.
+    Expect: 421 uA/um on (+18 % against plain Si), the linear current +35 %; |V_th| 0.24 V.
+    Variants: A/B with plain Si source/drain (356 uA/um).
+    Try: Ge fraction 0.35 (Regions page); move the SiGe to the gate edge (the band step in the
+    channel cuts the current - why the cavities stay inside the p+).
+    Limits: plane strain; no SiGe relaxation or facets; ΔEv = 0.74 x eV only, no SiGe mobility.
+    Sources: Thompson et al., IEDM 2002 and IEEE TED 51, 1790 (2004); People and Bean 1985."""
+    return _mos65("p", sige=0.25)
+
+def T_inv65():
+    """65nm CMOS inverter - the 65 nm NMOS and PMOS side by side as an inverter (V_DD = 1.2 V).
+
+    Device: the 65 nm NMOS (p-well) and PMOS (n-well) process in one section, 80 nm of shallow-trench
+    isolation between them, an n+ tap for the n-well; both 100 nm wide. Nets: the gates = Vin, the
+    drains = Out, the NMOS source and the substrate = GND, the PMOS source and tap = VDD.
+    Run: V_in = 0 (output high); Sweep is V_in 0 to 1.2 V with Out floating (refined where it falls).
+    Look at: I-V (V_out(V_in), the gain, V_M, the noise margins, the supply-current peak), Structure
+    (the doping map of both transistors).
+    Expect: V_M = 0.60 V, a peak gain of ~11, a short-circuit peak of 97 uA/um (9.7 uA per 100 nm
+    cell) at V_in = 0.62 V; V_OL < 0.1 mV at V_in = 1.2 V.
+    Variants: A/B with dual stress liners and eSiGe (V_M 0.61 V, 10.4 uA peak).
+    Try: Regions page → Implants: the NMOS halo dose (V_M moves); Sweep points 49.
+    Limits: an unloaded output (no delays); 2-D section; a sweep takes about a minute.
+    Sources: Taur and Ning 2009; ITRS 2005."""
+    return _inv65()
+
+def T_inv65_strained():
+    """65nm CMOS inverter, strained - the 65 nm inverter with dual stress liners and eSiGe PMOS.
+
+    Device: the 65 nm inverter with a tensile (+1.5 GPa) nitride liner over the NMOS, a compressive
+    (-2.0 GPa) one over the PMOS (the dual stress liner process) and Si0.75Ge0.25 in the PMOS
+    source/drain cavities; the elastic solver computes both channels' stress in one solve.
+    Run: V_in = 0; Sweep is V_in 0 to 1.2 V with Out floating.
+    Look at: 3D Slicer → σxx (tensile over the NMOS, compressive over the PMOS), μn and μp factors;
+    I-V against the plain inverter.
+    Expect: V_M = 0.61 V (the PMOS gains more, so V_M moves up), a supply-current peak of 10.4 uA per
+    100 nm cell (104 uA/um, +7 %).
+    Variants: A/B without the strain (V_M 0.60 V, 9.7 uA).
+    Try: liner stresses 0 / -2.0 (PMOS only) to see each one's share.
+    Limits: plane strain; no relaxation at the liner boundary over the STI; an unloaded output.
+    Sources: Yang et al., IEDM 2004 (dual stress liner); Thompson et al., IEEE TED 51, 1790 (2004)."""
+    return _inv65(strain=True)
+
+HALO_L = (30., 45., 65., 90., 130.)
+HALO_CMP_TITLE = "Halo: V_th roll-off, 65 nm NMOS"
+def halo_comparison():
+    """The halo grid: the 65 nm NMOS at five gate lengths (columns), with and
+    without its halo (rows); each cell sweeps its transfer curve at V_D =
+    0.05 V - the V_th column of the table is the roll-off (Run missing)."""
+    cmp = cmp_new(rows=2, cols=len(HALO_L), title=HALO_CMP_TITLE)
+    cmp.update(rows=["halo B 7 keV 4e13 30° ×4", "no halo"], cols=[f"L = {L:g} nm" for L in HALO_L],
+               note=("The 65 nm NMOS at five gate lengths with and without its halo, each swept along its "
+                     "transfer curve at V_D = 0.05 V. Without the halo V_th falls as the gate shortens (the "
+                     "source and drain depletion take over the channel); the halo pockets at the gate edges add "
+                     "more doping the shorter the channel, so V_th first rises (reverse short-channel effect) "
+                     "and the roll-off moves to shorter gates. Run missing computes the cells (~10 s each)."))
+    for r, h in enumerate((True, False)):
+        for c, L in enumerate(HALO_L):
+            nm = f"L {L:g} nm, " + ("halo" if h else "no halo")
+            t = _mos65("n", halo=h, L=L, vd=0.05)
+            cmp_put(cmp, r, c, template_device_json(nm, t), nm)
+    return cmp
+
+
 TEMPLATES = {
     # ── textbook / idealised structures ──────────────────────────
     "PN Diode":T_pn,"PIN Diode":T_pin,"Schottky":T_schottky,
@@ -5260,6 +5524,13 @@ TEMPLATES = {
     "RW: Si thyristor 800V (BT151)":   T_rw_thyristor_800v,
     # ── CMOS logic ───────────────────────────────────────────────
     "CMOS Inverter (0.25um)":          T_cmos_inverter,
+    # ── 65 nm planar CMOS from process implants (0.3.1) ──────────
+    "65nm NMOS (halo, LDD, spacers)":  T_nmos65,
+    "65nm PMOS (halo, LDD, spacers)":  T_pmos65,
+    "65nm CMOS inverter":              T_inv65,
+    "65nm NMOS, tensile nitride liner": T_nmos65_cesl,
+    "65nm PMOS, embedded SiGe source/drain": T_pmos65_esige,
+    "65nm CMOS inverter, dual stress liners + eSiGe": T_inv65_strained,
     "FinFET (bulk tri-gate)":          T_finfet,
     "FinFET (tapered, rounded fin)":   T_finfet_rounded,
     "GAA nanowire FET (round)":        T_gaa_nanowire,
@@ -5301,6 +5572,18 @@ TEMPLATE_VARIANTS = {
     "RW: Si MOSFET 55V (IRLZ44N), diffused": [
         ("diffused p-body and n+ source",      lambda:T_rw_mosfet_irlz44n_diffused()),
         ("box p-body and n+ source (as drawn)",lambda:T_rw_mosfet_irlz44n())],
+    "65nm NMOS (halo, LDD, spacers)": [
+        ("with the halo",lambda:_mos65("n")),("without the halo",lambda:_mos65("n",halo=False))],
+    "65nm PMOS (halo, LDD, spacers)": [
+        ("with the halo",lambda:_mos65("p")),("without the halo",lambda:_mos65("p",halo=False))],
+    "65nm NMOS, tensile nitride liner": [
+        ("tensile liner +1.5 GPa",lambda:_mos65("n",liner=1.5)),("no liner",lambda:_mos65("n"))],
+    "65nm PMOS, embedded SiGe source/drain": [
+        ("SiGe 25 % source/drain",lambda:_mos65("p",sige=0.25)),("plain Si source/drain",lambda:_mos65("p"))],
+    "65nm CMOS inverter": [
+        ("plain",lambda:_inv65()),("dual stress liners + eSiGe",lambda:_inv65(strain=True))],
+    "65nm CMOS inverter, dual stress liners + eSiGe": [
+        ("dual stress liners + eSiGe",lambda:_inv65(strain=True)),("plain",lambda:_inv65())],
     "BJT effects: Kirk effect (f_T vs I_C)": [
         ("collector 1e16 (early Kirk)",lambda:_kirk_bjt(1e16)),
         ("collector 1e17 (late Kirk)", lambda:_kirk_bjt(1e17))],
@@ -5327,6 +5610,9 @@ TEMPLATE_GROUPS = [
     ("MOSFETs, CMOS & FinFET", ["NMOS","PMOS","CMOS Inverter (0.25um)","FinFET (bulk tri-gate)",
         "FinFET (tapered, rounded fin)","GAA nanowire FET (round)",
         "n-JFET"]),
+    ("65 nm planar CMOS (implants, halo, strain)", ["65nm NMOS (halo, LDD, spacers)","65nm PMOS (halo, LDD, spacers)",
+        "65nm CMOS inverter","65nm NMOS, tensile nitride liner","65nm PMOS, embedded SiGe source/drain",
+        "65nm CMOS inverter, dual stress liners + eSiGe"]),
     ("Short-channel effects (planar / FinFET / GAA)", list(SCE_TEMPLATES)),
     ("BJT design grid (crowding / Kirk / Early / breakdown)", list(BJT_TEMPLATES)),
     ("Gate dielectrics & tunnelling", ["Gate leakage: 1.2nm SiO2 NMOS","Gate leakage: HfO2 high-k NMOS",
@@ -12886,6 +13172,7 @@ class App(tk.Tk):
         an.add_separator()
         an.add_command(label="Short-channel effects: planar, FinFET, GAA…",command=self._cmp_sce_open)
         an.add_command(label="BJT design: crowding, Kirk, Early, breakdown…",command=self._cmp_bjt_open)
+        an.add_command(label="Halo: V_th roll-off (65 nm NMOS)…",command=self._cmp_halo_open)
         an.add_command(label="Compare devices (your own grid)…",command=self._cmp_win)
         mb.add_cascade(label="Analysis",menu=an)
         vm=tk.Menu(mb,**mkw)
@@ -20138,6 +20425,14 @@ class App(tk.Tk):
         "transfer":("Transfer curves: I_D(V_G) at V_D = 0.05 and 0.7 V, with the verdict of each device.")}
     SCE_VERDICT=("Verdict: works = SS ≤ 80 mV/dec and DIBL ≤ 100 mV/V.  λ: natural length (how far the source and "
                  "drain reach into the channel).")
+    def _cmp_halo_open(self):
+        """Analysis → Halo: V_th roll-off - Compare devices with the 65 nm NMOS
+        halo grid (computed on Run missing, ~10 s a cell)."""
+        self._cmp_win()
+        if self._cmp.get("title")==HALO_CMP_TITLE: return
+        p=os.path.join(CMP_EXAMPLES,"halo_vth_rolloff_65nm.json")
+        if os.path.isfile(p): self._cmp_example(p)
+        elif self._cmp_keep_going(): self._cmp_set(halo_comparison())
     def _cmp_sce_open(self):
         """Analysis → Short-channel effects: Compare devices with the planar /
         FinFET / GAA grid (its results come with the program)."""
