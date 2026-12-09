@@ -46,6 +46,8 @@ without solving).
 | `calibrate DEVICE --data v_i.csv --fit PATH=LO:HI[:log] [--terminal T] [--scale log|lin]` | fit parameters to a measured I-V (Levenberg-Marquardt on log|I|): values, standard errors, fitted.json |
 | `transient DEVICE [--shape … --freq … --R … --L … --C … --Rload … --stabilize --netlist FILE --light-pulse "td,tr,tw,tf" --tau … --area …] [-o DIR] [--assess]` | time-domain run (the core's transient solver): reverse recovery, switching, rectification, stabilized cycles, the device in a circuit netlist, a photodiode's response to a light pulse | `results.npz`, `transient.csv`, `transient.png`, `device.json`, `params.json` |
 | `waveform DEVICE --terminal T --shape sine …` | quasi-static response to V(t) (a quick sketch) | `waveform.csv`, `.png`, `.json` |
+| `cut DEVICE [--path 'x,y,z; x,y,z; …'] [--name P] [--straight] [--bias T=V,…] [--out FILE.csv]` | the bias point sampled along a path (a smooth curve through the points, or straight segments; default: the device's saved path): the bands, densities, net doping, \|E\|, the field along the path and the critical field, per sample's region; the field-line breakdown estimate | `*_cut.csv` |
+| `hot DEVICE [--bias T=V,…] [--gate G] [--drain D] [--age T1,T2,…] [--monitor VD,VG0,VG1,N] [--forward] [--K K] [--n N] [--out FILE.csv]` | hot carriers of a planar MOSFET: the lucky-electron gate current, the substrate-current estimate; with `--age`, ageing at that bias (interface traps at the drain end, the monitor curve again after each time: ΔV_th, Δg_m, the lifetime) | `FILE.csv` (with `--age`) |
 
 `DEVICE` is a device file (`.json`), a results file (`.npz`), a run folder or a template
 name (exact or a unique part of it: `"IRLZ44N), diffused"`).
@@ -280,6 +282,26 @@ their theory comparison and caveats, and never changes the program's source.
   `Self-heating: ...` are ready-made cases (a MOSFET, a PiN, an NPN stable and in runaway, an
   SOI LDMOS). `check` errors: `selfheat.nosink`, `selfheat.sink` (a name that is no
   contact); `selfheat.phase1` says what the model does not do.
+
+## New in 0.3.1: paths, implants, strain, hot carriers
+
+- `cut "PN Diode" --path "10,20,100; 500,120,100; 990,180,100"` solves the bias point and samples
+  it along a Catmull-Rom curve through the points (`--straight`: segments); without `--path` it
+  uses the first path saved with the device (`--name` picks another). JSON: `samples`,
+  `length_nm`, `Ec_min_eV`/`Ec_max_eV`, the breakdown estimate.
+- Device files: `implants[]` take `species`, `energy` (keV), `dose` (cm^-2), `tilt`, `rot`,
+  `nrot` (1, 2, 4), `masks` ([a0, a1, b0, b1, h] nm), `sig_l`, `ann_T` (°C), `ann_t` (s), `ann_f`;
+  `regs[].xge` (Ge fraction of a Si region); `layers[]` (`mat` of Si3N4, SiO2, poly-Si, HfO2,
+  Al2O3, TiN, W; `x0, x1, z0, z1, h0, h1` nm with h above the surface; `stress` GPa, + tensile);
+  `strain` ({"on": true, "typed": null} computed, {"typed": [sxx, syy, szz]}, {"on": false}).
+  `derive` edits them by path (`implants.0.dose=6e13`, `layers.3.stress=2.0`).
+- `hot "65nm NMOS (halo, LDD, spacers)" --bias Drain=1.5` reports `Ig_A`, `ID_A`, `Isub_est_A`,
+  `Isub_bulk_A` (with impact ionisation on), `Em_Vcm`, `x_Em_nm`, `dV_max`, `below_barrier`.
+  `--age 100,1000,1e4` adds `Vth0_V`, `gm0_S`, `rows` (`t_s`, `Nit_max_cm2`, `dVth_V`, `dgm_rel`),
+  `lifetime_s` (50 mV) and `lifetime_gm_s` (10 %); the monitor reads the curve with source and
+  drain swapped unless `--forward`.
+- The six `65nm …` templates and the halo grid (`data/comparisons/halo_vth_rolloff_65nm.json`,
+  results included; `grid-run` recomputes it).
 
 ## For developers
 

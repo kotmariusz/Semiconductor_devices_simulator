@@ -469,6 +469,88 @@ which sums exactly to $`\sum V_c I_c`$ (Wachutka 1990, without the Peltier
 and Thomson terms). The device is then solved again at the ambient plus the
 power-weighted mean rise until that temperature settles.
 
+### Fields, critical fields and breakdown from one solution (0.3.1)
+
+The field $`\mathbf E = -\nabla\psi`$ is differenced only between nodes of
+one material (one-sided at a material boundary), so an oxide keeps its own
+field. Each semiconductor node's critical field is the peak field of a
+one-sided abrupt junction on its doping at breakdown, where the ionisation
+integral (the solver's impact-ionisation coefficients) reaches one; an
+insulator's is its dielectric strength (McPherson 2003). The Results tab follows the field line
+through the peak field, integrates the ionisation along it and estimates the
+breakdown voltage by scaling that line's field like an abrupt junction's
+depletion layer ($`E \to kE(x/k)`$, the drop $`\to k^2`$ times) until the
+integral is one.
+
+### Process implants (0.3.1)
+
+A recipe (ion, energy $`E`$, dose $`\Phi`$) takes the projected range
+$`R_p`$, its straggle $`\Delta R_p`$ and the lateral straggle
+$`\Delta R_\perp`$ from a range table (interpolated in $`\log E`$;
+approximate, within ~15-20 % of SRIM; BF2 is boron at 11/49 of the energy).
+A beam tilted by $`\theta`$ stops at the depth $`R_p\cos\theta`$ with the
+vertical variance $`(\Delta R_p\cos\theta)^2 + (\Delta R_\perp\sin\theta)^2`$;
+an ion found at depth $`d`$ entered the surface $`d\tan\theta`$ back along
+the beam, so the mask window and each mask box (height $`h`$, shadow
+$`h\tan\theta`$) are applied at the entry point with Gaussian edges of the
+lateral straggle (products of error functions). Rotations (1, 2 or 4) share
+the dose. An anneal at $`T`$ for $`t`$ adds $`2Dt`$ to every variance
+(Fair's intrinsic diffusivities, an enhancement factor for transient
+enhanced diffusion) and reflects the profile at the surface (an image
+term); as implanted, the Gaussian is renormalised so that the whole dose
+stays in the silicon. Recipe implants of one species add up and are capped
+at the species' electrically active concentration.
+
+### Strain (0.3.1)
+
+Linear elasticity on a tensor grid of hexahedra (trilinear, $`2\times2\times2`$
+Gauss points), the silicon and SiGe cubic with the crystal rotated into the
+device's axes ($`x = [110]`$, $`y = [001]`$, $`z = [1\bar10]`$), the films
+isotropic. The loads are eigenstrains: a SiGe region's lattice mismatch
+$`(0.20x + 0.027x^2)/5.431`$ (Dismukes 1964) and a film's intrinsic stress
+$`\sigma_0`$ ($`\varepsilon_0 = -\sigma_0(1-2\nu)/E`$, isotropic). Symmetry
+planes at the $`x`$ and $`z`$ faces (the device repeats mirrored), the bottom
+held; a device uniform along $`z`$ is solved in plane strain. Matrix-free
+conjugate gradients with a Jacobi preconditioner, the element matrices
+summed per material as Kronecker products. The stress at the nodes sets
+
+- each axis' low-field mobility by piezoresistance,
+  $`\mu_i/\mu_{i,0} = 1 - \sum_j \pi_{ij}\sigma_{jj}`$ with Smith's
+  coefficients rotated to $`[110]`$, saturating (at most ×1.8 for
+  electrons, ×3 for holes, at least ×0.4);
+- the band edges by deformation potentials: the six $`\Delta`$ valleys
+  shift by $`\Xi_d\,\mathrm{tr}\,\varepsilon + \Xi_u\varepsilon_{ii}`$ and
+  $`E_c`$ moves by their Boltzmann average; the two top valence bands by
+  $`a_v\,\mathrm{tr}\,\varepsilon \pm \sqrt{b^2/2\,\sum(\varepsilon_{ii}-\varepsilon_{jj})^2 + d^2\sum\varepsilon_{ij}^2}`$,
+  $`E_v`$ their average. A SiGe node takes its valence-band offset
+  $`0.74x`$ eV instead. The shifts enter the core as changes of the band
+  parameters, so the densities, the barriers and the currents see them.
+
+### Hot carriers (0.3.1)
+
+The lucky-electron gate current (Tam, Ko and Hu 1984) over the
+semiconductor under a top-face gate:
+
+```math
+I_g = W \iint \frac{|J|}{\lambda_r}\, e^{-\Phi_b/w}\, e^{-y/\lambda}\, P_\text{ox}\, F_V \,dx\,dy ,
+```
+
+with $`\lambda = 9.2`$ nm, $`\lambda_r = 61.6`$ nm,
+$`\Phi_b = 3.2 - \beta\sqrt{E_\text{ox}} - \alpha E_\text{ox}^{2/3}`$ eV where
+the oxide field attracts the carrier (plus the oxide drop where it repels
+it), $`P_\text{ox} = e^{-y_0/3.2\,\text{nm}}`$. The mean energy $`w`$ relaxes
+along the channel, $`dw/dx = qE_J - w/\lambda`$ ($`E_J`$ the field along the
+current where it accelerates the carrier), and is capped at the potential
+drop crossed since the source barrier; $`F_V`$ lets only a 0.1 eV tail
+beyond that drop over the barrier. Holes: $`\Phi_b = 4.6`$ eV,
+$`\lambda = 5`$ nm (assumed). The substrate current estimate is Hu's
+$`I_\text{sub} = 2 I_D (\lambda E_m/\Phi_i) e^{-\Phi_i/\lambda E_m}`$,
+$`\Phi_i = 1.3`$ eV, with the same cap. Ageing: interface traps
+$`\Delta N_{it} = K[t\,(I_D/W)\,e^{-3.7\,\text{eV}/w}]^n`$ (Hu et al. 1985)
+along the channel become interface-trap defects under the gate (a constant
+$`D_{it} = \Delta N_{it}/1.12`$ eV across the gap, acceptor-like above
+midgap); the monitor transfer curve is solved again after each stress time.
+
 ## 6. Numbers from a solution
 
 | Number | How it is computed |
@@ -479,7 +561,7 @@ power-weighted mean rise until that temperature settles.
 | Subthreshold swing | the steepest decade of the transfer curve above the current floor |
 | Capacitances | quasi-static: the electrode charges (Gauss's law) of two solves at $`V \pm \delta V`$, as a matrix; or at a frequency: $`\text{Im}\,Y/\omega`$ from small-signal AC |
 | Transit frequency $`f_T`$ | AC tab: where $`|h_{21}| = 1`$; I-V tab (BJT sweeps): quasi-static, $`g_m / (2\pi\,C_\text{in})`$ with $`C_\text{in}`$ from the stored charge |
-| Breakdown voltage | where the current runs away with impact ionisation on |
+| Breakdown voltage | where the current runs away with impact ionisation on; from one solution: the field-line estimate (above) |
 | $`R_\text{DS(on)}`$, $`R_\text{on,sp}`$ | 1 / slope of the output curve near $`V_{DS} = 0`$; times the cell's area |
 | $`t_\text{rr}`$, $`Q_\text{rr}`$, $`I_\text{RM}`$ | IEC 60747-2: from the zero crossing to where the line through 90 % and 25 % of $`I_\text{RM}`$ reaches zero |
 | Rectification $`\eta`$, ripple, load voltage | over the last (stabilized) period |

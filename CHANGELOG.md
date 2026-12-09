@@ -1,5 +1,83 @@
 # Changelog
 
+## 0.3.1 (2026-12-09) - plots you can zoom; fields on planes and along paths; process implants, strain and hot carriers; 65 nm planar CMOS
+
+- Plots: the face-contact bars on the maps stay inside the plot after a zoom
+  (up to 0.3.0 they were drawn unclipped and floated over or under the next
+  plot). The electric field is computed per material (an oxide keeps its own
+  field, eps_Si/eps_ox times the silicon's) and every material's critical
+  field is known: from the ionisation integral of the solver's own
+  coefficients for the semiconductors (it depends on the doping), from
+  McPherson's thermochemical field for the insulators.
+- Field & Mobility tab: an in-plane map (|E|, log10|E|, E / E_crit, the
+  mobilities) with arrows and field lines, the field's components and the
+  dashed critical field on the line plot; the 3D Slicer shows |E|, its
+  components and E / E_crit.
+- Contour lines on every map (the Lines menu): junctions, depletion edges
+  (n + p = |N_net| / 2), equipotentials, iso-lines of the quantity shown -
+  on the Structure, Current, Field, Bands and Slicer maps.
+- Cuts along a path: the Bands, Current and Field tabs take a path you click
+  on a map (or type, Points…) - straight segments or a smooth Catmull-Rom
+  curve through the points - and plot along its length; the path is saved
+  with the device. `semiagent.py cut DEVICE --path 'x,y,z; ...'` writes the
+  bands, densities and the field along a path to a CSV.
+- Structure tab: the net doping as a map (implants included) with the
+  junction lines; hover reads the doping. Results tab: one line with the peak
+  field, its share of the critical field, the ionisation integral along its
+  field line and a breakdown estimate from that one solution (the line's
+  field scaled like an abrupt junction's depletion layer: 19.7 V from 5 V
+  reverse on the PN Diode, 20.8 V simulated).
+- Process implants (Regions page → Implants; device files: `implants[]`
+  with `species, energy, dose, tilt, rot, nrot, masks, sig_l, ann_T, ann_t,
+  ann_f`): an ion (B, BF2, In, P, As, Sb), its energy and dose give the
+  projected range and straggles (a range table, approximate: within ~15-20 %
+  of SRIM - type the profile by its peak and depth for exact numbers); the
+  beam tilts (a tilted ion that stops at depth d entered d tan(tilt) back),
+  turns in 1, 2 or 4 rotations, and is shadowed by mask boxes such as the
+  gate stack (h tan(tilt)) - a halo reaches under the gate edge, the far
+  side stays in the gate's shadow. An anneal adds 2 D t to every variance
+  (Fair's diffusivities) with a reflecting surface; recipe implants of one
+  species are capped at its electrically active limit (As 3e20, B 2e20,
+  P 5e20, Sb 1e20, In 8e17 cm-3). A mask edge on the cell boundary is open
+  (the gate runs on).
+- Strain: process layers above the silicon (Regions page → Layers: nitride
+  liners, spacers, the poly gate; mechanical only) and SiGe regions (a Si
+  region with a Ge fraction: its valence-band offset 0.74 x eV and its
+  lattice mismatch). An elastic solver (cubic Si rotated to the device's
+  [110] channel, isotropic films, plane strain for a 2-D section; about a
+  second) gives the stress at every node; typed stress (σxx, σyy, σzz) is
+  the override. The stress sets each axis' low-field mobility
+  (piezoresistance, Smith 1954, saturating: x1.8 electrons, x3 holes at
+  most) and shifts the bands (deformation potentials: the six Δ valleys,
+  the two top valence bands, Boltzmann averages). The 3D Slicer shows the
+  stresses, the mobility factors and the band shifts.
+- Hot carriers (Analysis → Hot carriers: gate current and ageing;
+  `semiagent.py hot DEVICE [--age T1,T2,..]`): the lucky-electron gate
+  current (Tam, Ko and Hu 1984: image-force and oxide-field lowered
+  barrier, the energy-relaxation length, redirection, the oxide's
+  scattering) over the channel, with the carriers' energy relaxing along
+  it and capped at the potential drop they crossed; a substrate-current
+  estimate; hot-carrier ageing (Hu et al. 1985: interface traps
+  dN_it = K [t I_D/W exp(-3.7 eV / q λ E)]^n placed under the gate, the
+  monitor transfer curve solved again after each stress time; ΔV_th, Δg_m
+  and the lifetime to 50 mV / 10 %). K and n are process numbers: fit them
+  to your measurements.
+- Six 65 nm planar CMOS templates built from their process (halo B or P
+  tilted 30° in four rotations, extensions, spacers, deep source/drain,
+  one spike anneal): NMOS (517 uA/um, V_th 0.37 V, DIBL 51 mV/V), PMOS
+  (356 uA/um), a CMOS inverter (V_M 0.60 V), an NMOS under a tensile
+  nitride liner (+5 % on-current), a PMOS with embedded SiGe (+18 %) and the
+  inverter with dual stress liners and eSiGe - each with an A/B variant
+  (without the halo, the liner, the SiGe, the strain). Analysis → Halo: V_th
+  roll-off - the NMOS at five gate lengths with and without its halo (the
+  reverse short-channel effect: V_th 0.29 → 0.40 V from 130 to 30 nm with
+  the halo, 0.12 → 0 V without), results included.
+- Fixed: the Layers page's strain row could not be laid out (Tk refused to
+  mix grid and pack).
+- validate.py sections 42 (fields, paths, implants) and 43 (strain, hot
+  carriers, the 65 nm templates): 439 checks in 42 sections, 536 with the
+  templates; the GUI smoke test and the agent test cover the new parts.
+
 ## 0.3.0 (2026-12-07) - small-signal AC and high-frequency C-V; Fermi-Dirac statistics; self-heating (phase 1); failed runs plain to see
 
 - Small-signal AC (Sweep page → `Small-signal AC`, the AC tab; device files:

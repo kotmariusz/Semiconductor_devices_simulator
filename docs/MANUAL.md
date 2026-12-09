@@ -1239,6 +1239,116 @@ its devices. Sweeps, transients and snapback stay isothermal. Phase 2 (not yet):
 temperature map inside the electrical models, thermal transients (Z_th), the coupled
 electro-thermal Newton for thermal runaway and current hogging.
 
+## Fields, contour lines and paths (0.3.1)
+
+- **Zoom**: the coloured bars that mark face contacts on the maps stay
+  inside the plot when you zoom (they are clipped with it); zoomed away from
+  an edge they are not drawn.
+- **Field & Mobility tab**: the *Map* box picks the in-plane map beside the
+  line plot - |E|, log10|E|, E / E_crit (the field as a share of each
+  material's critical field) or the mobilities; *Arrows* and *Field lines*
+  draw the field's direction; *Components* adds E_x, E_y, E_z to the line
+  plot and *Critical field* the dashed critical field of the materials along
+  the line. The field is taken per material, so an oxide shows its own
+  field. Hover reads the value under the mouse.
+- **Lines** (a menu on the Structure, Bands, Current and Field tabs and the
+  3D Slicer): junctions (N_net = 0, dashed), depletion edges (where
+  n + p = |N_net| / 2), equipotentials (a step you choose) and iso-lines of
+  the quantity shown.
+- **3D Slicer**: |E|, log10|E|, E_x, E_y, E_z, E / E_crit; with strain the
+  stresses σxx, σyy, σzz, the mobility factors and the band shifts.
+- **Paths**: on the Bands, Current or Field tab pick *Path* as the cut;
+  click points on the path map (the plane you choose: XY, XZ or YZ) or type
+  them (*Points…*). *Smooth* runs a Catmull-Rom curve through the points,
+  otherwise straight segments. The line plot is then along the path's
+  length: the bands, J along the path, E along the path. Paths are saved
+  with the device (*File → Save device*); `semiagent.py cut` does the same
+  without the window.
+- **Structure tab**: *doping* draws the net doping (implants included) with
+  the junctions; hover reads it.
+- **Results tab**: one line on the field - the peak field, where, its share
+  of the critical field, the ionisation integral along its field line (1 =
+  avalanche breakdown) and a breakdown estimate from this solution alone.
+  On the PN Diode solved at 5 V reverse it says about 19.7 V; the full
+  avalanche sweep gives 20.8 V.
+
+## Process implants, layers and strain (0.3.1)
+
+- **Implants by recipe** (Regions page → Implants): leave the peak and
+  depth empty and give the ion (B, BF2, In, P, As, Sb), the energy (keV) and
+  the dose (cm⁻², all rotations together); the range table gives the depth
+  and straggles (approximate, within ~15-20 %: for exact numbers type the
+  peak, depth and straggle instead). *Tilt* and *rotation* (azimuth on the
+  face) tilt the beam, *n* = 1, 2 or 4 rotations share the dose; *Masks*
+  are boxes on the face, `a0,a1,b0,b1,h; ...` (nm, h the height) - the gate
+  stack shadows a tilted beam over h·tan(tilt). A mask edge on or beyond
+  the cell's edge is no edge (the gate runs on). *Anneal* (°C, s, factor)
+  diffuses every profile (2Dt added to its variances). Recipe implants of
+  one ion are capped at its active limit (As 3e20, B 2e20, P 5e20, Sb 1e20,
+  In 8e17 cm⁻³). The table's *Process* column shows the recipe.
+- **SiGe**: a Si region with a *Ge fraction* (0-1) - its valence band rises
+  by 0.74 x eV and its lattice is larger. Keep a SiGe source/drain inside its
+  p+ region: SiGe touching the channel puts the band step on the holes'
+  path and cuts the current (by about ten times in a test with the SiGe at
+  the gate edge).
+- **Layers** (Regions page, under the regions): films above the silicon
+  (y < 0, heights measured up from the surface) - nitride liners, spacers,
+  the poly gate - each with its intrinsic stress (GPa, + tensile). They are
+  mechanical only: not meshed for the electrical solve, drawn hatched on the
+  Structure tab and in 3-D.
+- **Strain** (the row under the layers): *computed* - an elastic solve of
+  the silicon, SiGe and layers (about a second for a 2-D section; plane
+  strain when the device is uniform along z); *typed* - σxx, σyy, σzz in
+  every silicon node; *off*. The stress sets each axis' mobility
+  (piezoresistance, saturating) and shifts the band edges; the solution
+  carries the stresses for the Slicer.
+
+## Hot carriers (0.3.1)
+
+*Analysis → Hot carriers: gate current and ageing…* works on a planar
+MOSFET with its gate on the top face.
+
+- *Gate current at this bias*: from the solution on screen, the
+  lucky-electron gate current and its density along the channel, the
+  heating field, the barrier at the interface (lowered by the oxide field),
+  the substrate-current estimate (and the bulk contact's current when
+  impact ionisation is on). When the drain voltage is below the barrier
+  (3.2 eV for electrons) only the energy tail beyond it is injected; gate
+  tunnelling, if on, is then usually far larger.
+- *Run ageing*: the stress bias (V_G, V_D), the stress times, the monitor
+  transfer curve (V_D, V_G range, points; *Reverse monitor* swaps source and
+  drain, so damage at the stressed drain moves V_th), the damage law's K and
+  n and the lifetime criteria. The interface traps it predicts go under the
+  gate as interface-trap defects and the monitor curve is solved again
+  after each time: ΔV_th, Δg_m, N_it, the lifetime on the fitted power law.
+  K = 4e11 and n = 0.5 are typical, not your process: fit them to measured
+  ΔV_th. `semiagent.py hot DEVICE [--age …]` runs both without the window.
+- The solver's own impact ionisation is a local-field model: in channels
+  below ~100 nm it overrates the substrate current (the 65 nm NMOS at
+  1.5 V: I_sub / I_D ≈ 0.16 against ~5e-6 from the energy-capped estimate).
+
+## 65 nm planar CMOS (0.3.1)
+
+Six templates built from their process - halo (B for the NMOS, P for the
+PMOS, 30° in four rotations, shadowed by the 100 nm gate stack), extensions,
+nitride spacers (35 nm NMOS, 45 nm PMOS), deep source/drain, a spike anneal,
+1.9 nm SiON, L = 45 nm, 1.2 V:
+
+| Template | Numbers (V_D = 1.2 V; V_th at 0.05 V, max g_m) | A/B variant |
+|---|---|---|
+| 65nm NMOS (halo, LDD, spacers) | 517 µA/µm on, 1.2 nA/µm off, V_th 0.37 V, SS 86 mV/dec, DIBL 51 mV/V | without the halo: V_th 0.04 V, 41 µA/µm off |
+| 65nm PMOS (halo, LDD, spacers) | 356 µA/µm on, 24 nA/µm off, \|V_th\| 0.25 V, DIBL 72 mV/V | without the halo: \|V_th\| 0.05 V |
+| 65nm CMOS inverter | V_M 0.60 V, gain ~11, supply peak 97 µA/µm | dual stress liners + eSiGe |
+| 65nm NMOS, tensile nitride liner | +1.5 GPa liner: σxx +0.32 GPa in the channel, μn ×1.16, 542 µA/µm (+5 %), linear current +13 % | no liner |
+| 65nm PMOS, embedded SiGe source/drain | Si0.75Ge0.25: σxx −0.35 GPa, μp ×1.26, 421 µA/µm (+18 %), linear +35 % | plain Si |
+| 65nm CMOS inverter, dual stress liners + eSiGe | V_M 0.61 V, supply peak 104 µA/µm | plain |
+
+*Analysis → Halo: V_th roll-off (65 nm NMOS)* opens the NMOS at L = 30,
+45, 65, 90 and 130 nm with and without its halo in Compare devices
+(results included): with the halo V_th rises from 0.29 to 0.40 V as the gate
+shortens (the halo pockets take a larger share of a shorter channel: the
+reverse short-channel effect); without it V_th falls from 0.12 V to 0 V.
+
 ## Agent toolkit: design, check, run and judge devices without the window
 
 `semiagent.py` (next to `main.py`) does from a terminal what the editor, ▶ Run
@@ -1322,8 +1432,8 @@ sets the defaults and your choices override them.
 
 ## Validation
 
-`python3 validate.py` runs 413 checks against closed-form theory (about 32 min
-on two cores); `--templates` adds section 9: all 504 checks in about 35 min.
+`python3 validate.py` runs 439 checks against closed-form theory (about 34 min
+on two cores); `--templates` adds section 9: all 536 checks in about 38 min.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
@@ -1338,7 +1448,7 @@ example of driving the core without the interface. The references are in
 | 6 | MOS capacitor: flat band, ψₛ(V_T) = 2φ_F, inversion charge | 0.06 mV; dQ/dV = 0.96 C_ox |
 | 7 | Long-channel NMOS, linear region: I_D vs μQ_inv V_DS/L | +1.25 % |
 | 8 | 2-D BJT (band-gap narrowing, τ(N)): base current vs Gummel number | within 0.45 % |
-| 9 | (`--templates`) all 91 templates converge at their default bias | all converge |
+| 9 | (`--templates`) all 97 templates converge at their default bias | all converge |
 | 10 | CMOS inverter, FinFET | V_T ±0.48 vs ±0.46 V; V_M 1.14 V; SS 67 mV/dec, DIBL 28 mV/V |
 | 11 | Gate tunnelling: Tsu-Esaki kernel, thin SiO2, high-k, Fowler-Nordheim | kernel 0.01 %; 81 A/cm² at 1 V (1.2 nm); FN slope 2.25e10 V/m |
 | 12 | MLDA quantum confinement, Lombardi mobility | ΔV_th +57 mV, centroid 0.82 nm; universal curve within 18 % |
@@ -1371,6 +1481,8 @@ example of driving the core without the interface. The references are in
 | 39 | Fermi-Dirac statistics: F_1/2 and its derivative against quadrature, the inverse, Joyce-Dixon, the non-degenerate limit, an n++/n junction's built-in potential, a degenerate bar's current | 2e-14; 8e-15 kT; 4e-5; 6 µV; exact (1e-4 V); 1e-6 |
 | 40 | Self-heating: a bar's uniform Joule heating against the exact parabola, a slab's R_th, a heat sink's R_th, κ(T) against the Kirchhoff-transform solution, κ → ∞, the energy balance of a diode and an NMOS, the feedback | 2e-11; exact; 1e-6; 3e-6; 1.5e-7 K; 1e-9; the heated I_D = the isothermal I_D at T_dev (1e-6) |
 | 41 | Regressions of the 0.3.0 final round: the 4H-SiC PiN template swept from −1200 V into forward bias (no false convergence), the 1N4148 template's sweep to −113 V with impact ionisation, the self-heating templates' device temperatures and the runaway, runs back from past breakdown (the PN Diode from a failed −25 V to −5 V) and from a snapback's high-current branch (to 0 V) | every point converged (41 and 58 points); J(+4 V) 2.708e5 A/cm² (−0.001 %), rising from 2.5 V; leakage at −1200 V 9e-9 A/cm²; T_dev 384.3, 319.1, 303.2, 388.5 K (the descriptions' values), runaway reported; −5 V and 0 V reached |
+| 42 | Fields, paths, implants (0.3.1): a p-n junction's peak field against the depletion approximation, the breakdown estimate from one solution, a straight path cut against the nodal values, implant dose with tilt, rotations and an anneal, a gate's shadow, the active limit, an open mask edge | −6.9 % (tol 25 %); 19.7 V (simulated 20.8 V); 2e-15 eV; dose within 0.7 %; 0.2 % of the dose in the shadow, 100 % beyond; 3e20 |
+| 43 | Strain, hot carriers, 65 nm (0.3.1): a SiGe film's biaxial stress, piezoresistance at 100 MPa, the damage law and V_th extraction, the 65 nm NMOS / PMOS numbers, halo, liner and eSiGe, the energy-capped substrate current | σxx −1.621 GPa (exact), μ within 0.003 %; V_th 0.36 V, 517 µA/µm, halo +0.32 V, liner +4.7 %, eSiGe +18 %; I_sub/I_D 4.6e-6 |
 
 ## Device templates
 
@@ -1389,6 +1501,7 @@ through that terminal. y is depth: the top surface is y = 0 in every template.
 | **SOI lateral NPN** | Symmetric lateral NPN in a 60 nm SOI film (IBM-style CMOS-compatible bipolar), 100 nm base contacted through a p⁺ poly extrinsic base | V_CE 1 V | V_BE 0.5…1.0 V: ideal collector current, β 16-17 |
 | NMOS / PMOS | 7 nm oxide MOSFETs, L = 320 nm, V_th ≈ 0.6 / −0.52 V; MLDA + Lombardi on | V_GS = V_DS = ±1.5 V | Drain 0…±3 V |
 | **CMOS Inverter (0.25um)** | Twin-well NMOS + PMOS with STI; gates on net `Vin`, drains on net `Out` | Vin 0 V, Out floating | Vin 0…2.5 V with Out floating: transfer curve, gain ≈ 21, V_M ≈ 1.06 V |
+| **65nm NMOS / PMOS / CMOS inverter**, tensile-liner NMOS, eSiGe PMOS, strained inverter (0.3.1) | 65 nm planar CMOS from its process implants (halo, extensions, spacers, deep S/D, spike anneal), 1.9 nm SiON, L = 45 nm; strain from liners and SiGe (see *65 nm planar CMOS*) | V_G = V_D = ±1.2 V; inverters V_in = 0 | Transfer curve at V_D = ±1.2 V; inverters V_in 0…1.2 V, Out floating |
 | **FinFET (bulk tri-gate)** | 22 nm class: 10 nm fin, L_g 30 nm, 0.5 nm SiO2 + 2.5 nm HfO2, metal gate on three sides | V_G = V_D = 0.8 V | Gate 0…0.8 V: SS 67 mV/dec, I_on 48 µA/fin, I_on/I_off 3e6 |
 | **FinFET (tapered, rounded fin)** | The same FinFET with a tapered fin and rounded corners, on the triangular mesh | V_G = V_D = 0.8 V | Gate 0…0.8 V |
 | **GAA nanowire FET (round)** | 10 nm Si wire, gate all round, triangular mesh | V_G = V_D = 0.7 V | Gate 0…0.7 V: SS ≈ 65 mV/dec |
