@@ -716,6 +716,35 @@ def check_device_json(d):
         for a,b in (("a0","a1"),("b0","b1")):
             v0=num(im.get(a,0.),f"{w} {a}"); v1=num(im.get(b,0.),f"{w} {b}")
             if not v1>v0: raise ValueError(f"{w}: {b} = {v1} must be larger than {a} = {v0}")
+        sp=im.get("species","") or ""                   # 0.3.1: a process implant
+        if sp and sp not in SPECIES: raise ValueError(f"{w}: ion must be one of {', '.join(SPECIES)}")
+        if sp:
+            num(im.get("energy",0.),f"{w} energy (keV)",0.,1e4,strict_lo=True)
+            num(im.get("dose",0.),f"{w} dose (cm^-2)",0.,1e18,strict_lo=True)
+        num(im.get("tilt",0.),f"{w} tilt",0.,80.)
+        if int(im.get("nrot",1) or 1) not in (1,2,4): raise ValueError(f"{w}: rotations must be 1, 2 or 4")
+        for m in im.get("masks") or []:
+            if not (isinstance(m,(list,tuple)) and len(m)==5): raise ValueError(f"{w}: a mask is [a0, a1, b0, b1, h]")
+            for v in m: num(v,f"{w} mask")
+        num(im.get("ann_T",0.),f"{w} anneal temperature",0.,1500.); num(im.get("ann_t",0.),f"{w} anneal time",0.,1e7)
+        num(im.get("ann_f",1.),f"{w} anneal enhancement",0.,1e5)
+    lys=d.get("layers") or []                       # 0.3.1: process layers above the surface
+    if not isinstance(lys,list): raise ValueError("'layers' must be a list")
+    import semistrain as _ST
+    for i,l in enumerate(lys):
+        if not isinstance(l,dict): raise ValueError(f"layer {i+1}: not an object")
+        w=f"layer {i+1} ({l.get('label','')})"
+        if l.get("mat") not in _ST.ISO: raise ValueError(f"{w}: material must be one of {', '.join(_ST.LAYER_MATS)}")
+        for a,b in (("x0","x1"),("z0","z1"),("h0","h1")):
+            v0=num(l.get(a,0.),f"{w} {a}"); v1=num(l.get(b,0.),f"{w} {b}")
+            if not v1>v0: raise ValueError(f"{w}: {b} must be larger than {a}")
+        if num(l.get("h0",0.),f"{w} h0")<0.: raise ValueError(f"{w}: h0 (above the surface) must not be negative")
+        num(l.get("stress",0.),f"{w} stress (GPa)",-20.,20.)
+    if d.get("strain") is not None:
+        try: strain_settings(d["strain"])
+        except Exception as e: raise ValueError(f"strain: {e}")
+    for i,r in enumerate(d.get("regs") or []):
+        if "xge" in r: num(r.get("xge",0.),f"region {i+1} Ge fraction (xge)",0.,1.)
     so=d.get("solver") or {}
     if "T" in so: num(so["T"],"temperature (solver T)",20.,2000.)
     if "caxis" in so and str(so["caxis"]).lower() not in CAXIS_ID:
@@ -760,11 +789,14 @@ class Reg:
     """Region: a box (nm), optionally cut to a cross-section outline (shape,
     semimesh.Shape: the region is its box intersected with the outline, or
     its box minus the outline for a hole shape).  Later regions override."""
-    def __init__(self,mat,x0,y0,z0,x1,y1,z1,dtype,doping,label="",shape=None):
+    def __init__(self,mat,x0,y0,z0,x1,y1,z1,dtype,doping,label="",shape=None,xge=0.):
         self.mat=mat; self.x0=x0;self.y0=y0;self.z0=z0
         self.x1=x1;self.y1=y1;self.z1=z1; self.dtype=dtype
         self.doping=doping; self.label=label or f"{mat} {dtype} {doping:.0e}"
         self.shape=SM.Shape.from_dict(shape) if shape is not None else None
+        # 0.3.1: SiGe - a silicon region with this Ge fraction (0-1): its lattice
+        # mismatch stresses the silicon around it, its valence band sits 0.74 x eV higher
+        self.xge=max(0.,min(float(xge or 0.),1.)) if mat=="Si" else 0.
 class Con:
     FNAME=["X-Min","X-Max","Y-Min","Y-Max","Z-Min","Z-Max","Box"]
     BCNAME=["Ohmic","Schottky","Gate"]
@@ -860,10 +892,32 @@ def con_box(x0,y0,z0,x1,y1,z1,L,bc,V,lbl="",pm=4.05,net="",shape=None,metal=""):
     Lx,Ly,Lz=L
     return Con(6,x0/Lx,x1/Lx,y0/Ly,y1/Ly,bc,V,pm,lbl,10.,0.,z0/Lz,z1/Lz,net=net,shape=shape,metal=metal)
 
+def layer_dict(l):
+    """A process layer (semistrain.Layer or its dict) as a JSON-ready dict."""
+    return dict(l) if isinstance(l,dict) else dict(vars(l))
+def layers_load(lst):
+    """Process layers (0.3.1) of a device file / template: semistrain.Layer objects."""
+    if not lst: return []
+    import semistrain as ST
+    return ST.layers_from(lst)
+def strain_settings(st):
+    """The 'strain' setting of a device: {'on': bool, 'typed': None | [sxx, syy, szz] GPa}."""
+    st=dict(st or {})
+    ty=st.get("typed")
+    if ty is not None:
+        ty=[float(v) for v in list(ty)[:3]]
+        if len(ty)!=3: raise ValueError("strain 'typed' needs three stresses [sxx, syy, szz] (GPa)")
+    return dict(on=bool(st.get("on",True)),typed=ty)
 def obj_dict(o):
     """vars() of a Reg/Con/Sheet, JSON-ready (shapes as dicts)."""
     d=dict(vars(o))
     if d.get("shape") is not None: d["shape"]=d["shape"].to_dict()
+    if "xge" in d and not d["xge"]: del d["xge"]          # (a plain region's file stays as before)
+    if isinstance(o,Implant):                              # 0.3.1 process fields only when used
+        dflt=dict(species="",energy=0.,dose=0.,tilt=0.,rot=0.,nrot=1,masks=(),sig_l=0.,ann_T=0.,ann_t=0.,ann_f=1.)
+        for k,v in dflt.items():
+            if k in d and (d[k]==v or (k=="masks" and not d[k])): del d[k]
+        if "masks" in d: d["masks"]=[list(m) for m in d["masks"]]
     return d
 
 class Sheet:
@@ -874,6 +928,71 @@ class Sheet:
     def __init__(self,axis,pos,a0,a1,b0,b1,sigma,label=""):
         self.axis=axis; self.pos=pos; self.a0=a0; self.a1=a1; self.b0=b0; self.b1=b1
         self.sigma=sigma; self.label=label or f"sheet {sigma:+.2e} q/cm2 @{axis}={pos:.0f}nm"
+
+# ── 0.3.1: ion-implantation data (silicon) ──────────────────────────────
+# Approximate range statistics of ions in amorphous silicon (nm): energy (keV),
+# projected range Rp, its straggle dRp and the lateral straggle dRl - rounded
+# values of the kind SRIM gives (Ziegler, Biersack and Ziegler, SRIM 2008/2013);
+# within roughly 15-20 % of SRIM, channelling tails not included.  For exact
+# numbers type the profile by its peak, depth and straggle instead.
+RANGE_SI={
+    "B": ([0.5,1,2,5,10,20,30,50,80,100,150,200],
+          [3.0,5.3,9.5,20,37,70,102,165,255,310,440,560],
+          [2.4,4.0,6.6,12,19.5,30,38,51,64,71,84,93],
+          [2.6,4.4,7.3,13.5,22,34,43,57,70,77,90,99]),
+    "P": ([1,2,5,10,20,30,50,80,100,150,200],
+          [2.8,4.6,8.6,15,27,39,64,103,129,195,262],
+          [1.7,2.7,4.9,8.0,13.3,18.3,27,38,45,61,75],
+          [1.3,2.0,3.6,5.9,9.8,13.5,20,28,34,46,57]),
+    "As":([1,2,5,10,20,30,50,80,100,150,200],
+          [2.6,3.8,6.6,10.5,17,23,34,51,62,90,118],
+          [1.0,1.5,2.6,4.0,6.4,8.5,12.3,17.5,21,29,37],
+          [0.75,1.1,1.9,2.9,4.6,6.1,8.9,12.6,15,21,27]),
+    "Sb":([1,2,5,10,20,30,50,80,100,150,200],
+          [2.6,3.7,6.1,9.3,14.5,19,27,38,45,61,77],
+          [0.8,1.2,2.0,3.0,4.6,5.9,8.2,11.2,13,17,21],
+          [0.6,0.9,1.5,2.2,3.4,4.3,6.0,8.2,9.6,12.6,15.6]),
+    "In":([5,10,20,30,50,80,100,150,200],
+          [6.3,9.6,15,19.5,27.5,39,46,63,79],
+          [2.1,3.1,4.7,6.0,8.4,11.5,13.4,17.5,21.5],
+          [1.6,2.3,3.5,4.5,6.2,8.5,9.9,13,16]),
+}
+SPECIES={"B":"p","BF2":"p","In":"p","P":"n","As":"n","Sb":"n"}   # the dopant type each species gives
+# Intrinsic diffusivities in silicon, D = sum D0 exp(-Ea/kT) (cm^2/s, eV): B, P, As, Sb
+# from Fair's charge-state terms (Plummer, Deal and Griffin 2000, Table 7-5), In from
+# Fuller and Ditzenberger 1956.  An anneal adds 2 D t to every variance of a profile.
+DIFF_SI={"B":[(0.037,3.46),(0.72,3.46)],"P":[(3.85,3.66),(4.44,4.00),(44.2,4.37)],
+         "As":[(0.066,3.44),(12.0,4.05)],"Sb":[(0.214,3.65),(15.0,4.08)],"In":[(16.5,3.90)]}
+
+def implant_range(species,E):
+    """(Rp, dRp, dRl) nm of an ion of energy E (keV) in silicon (log-log
+    interpolation of RANGE_SI; BF2 = boron at 11/49 of the energy)."""
+    sp=str(species); E=float(E)
+    if sp=="BF2": sp,E="B",E*11./49.
+    if sp not in RANGE_SI or not (E>0.): raise ValueError(f"no range data for {species!r} at {E:g} keV")
+    Es,Rp,dR,dL=(np.asarray(v,float) for v in RANGE_SI[sp])
+    le=np.log(np.clip(E,Es[0]*0.5,Es[-1]*1.5))
+    f=lambda y:float(np.exp(np.interp(le,np.log(Es),np.log(y),left=None,right=None)
+                            +(0. if Es[0]<=np.exp(le)<=Es[-1] else
+                              (le-np.log(Es[0]))*(np.log(y[1])-np.log(y[0]))/(np.log(Es[1])-np.log(Es[0])) if np.exp(le)<Es[0]
+                              else (le-np.log(Es[-1]))*(np.log(y[-1])-np.log(y[-2]))/(np.log(Es[-1])-np.log(Es[-2])))))
+    return f(Rp),f(dR),f(dL)
+
+def implant_Dt(species,T_C,t_s,factor=1.):
+    """D t (nm^2) of an anneal at T_C (deg C) for t_s seconds; factor: an
+    enhancement (transient-enhanced diffusion, 1 = none)."""
+    if not (t_s>0. and T_C>0.): return 0.
+    sp="B" if species=="BF2" else species
+    kT=8.617333e-5*(T_C+273.15)
+    D=sum(D0*math.exp(-Ea/kT) for D0,Ea in DIFF_SI.get(sp,DIFF_SI["B"]))
+    return max(0.,float(factor))*D*t_s*1e14                 # cm^2 -> nm^2
+
+def _erf(x):
+    """Vectorised erf (Abramowitz and Stegun 7.1.26, |error| < 1.5e-7); +-1 at +-inf."""
+    x=np.asarray(x,float); sg=np.sign(x); a=np.abs(x)
+    t=1./(1.+0.3275911*a)
+    y=1.-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-0.284496736)*t+0.254829592)*t*np.exp(-np.minimum(a,40.)**2)
+    return sg*np.where(np.isfinite(a),y,1.)
 
 class Implant:
     """Graded doping profile ADDED to the regions' doping - an implant or a
@@ -892,17 +1011,70 @@ class Implant:
       lat     lateral spread under a mask edge as a fraction r of Lv: the
               profile is multiplied by 1/2 [erf((s-a)/(r Lv)) + erf((b-s)/(r Lv))]
               across a window [a, b] (the exact lateral diffusion through a
-              slit); 0 = a sharp mask (SiC implants: no diffusion)"""
+              slit); 0 = a sharp mask (SiC implants: no diffusion)
+    0.3.1 - a process implant (all optional; the defaults keep the profile above):
+      species, energy, dose   a recipe: ion (B, BF2, In, P, As, Sb), keV, cm^-2
+              (the total of all rotations); Rp, the straggles and the peak then
+              come from the range table (RANGE_SI), the beam tilted as below
+      tilt    beam tilt from the face normal (deg); rot its azimuth on the face
+              (deg, from the face's first axis towards the second); nrot 1, 2
+              or 4 rotations (rot + k 360/nrot, each a share of the dose) - a
+              tilted ion stopping at depth d entered the face d tan(tilt) back
+              along the beam, so a halo reaches under the gate edge
+      masks   blocking boxes on the face [(a0, a1, b0, b1, h)] - the gate stack
+              (h its height, nm); a tilted beam is shadowed over h tan(tilt)
+      sig_l   lateral straggle (nm; 0: lat Lv / sqrt 2 or the table's)
+      ann_T, ann_t, ann_f   an anneal (deg C, s, diffusion enhancement): every
+              variance grows by 2 D t, the dose kept (a reflecting surface)"""
     FACES=("y0","y1","x0","x1","z0","z1")
     KINDS=("gauss","erfc")
     def __init__(self,dtype="p",peak=1e17,face="y0",a0=0.,a1=1e9,b0=0.,b1=1e9,kind="gauss",
-                 Lv=100.,Rp=0.,lat=0.8,label=""):
+                 Lv=100.,Rp=0.,lat=0.8,label="",species="",energy=0.,dose=0.,tilt=0.,rot=0.,nrot=1,
+                 masks=(),sig_l=0.,ann_T=0.,ann_t=0.,ann_f=1.):
         self.dtype="n" if dtype=="n" else "p"; self.peak=float(peak)
         self.face=face if face in Implant.FACES else "y0"
         self.a0=float(a0); self.a1=float(a1); self.b0=float(b0); self.b1=float(b1)
         self.kind=kind if kind in Implant.KINDS else "gauss"
         self.Lv=float(Lv); self.Rp=float(Rp); self.lat=float(lat)
-        self.label=label or f"{self.dtype} {self.kind} {self.peak:.0e} @{self.face}"
+        self.species=str(species or "") if str(species or "") in SPECIES else ""
+        self.energy=float(energy or 0.); self.dose=float(dose or 0.)
+        self.tilt=max(0.,min(float(tilt or 0.),80.)); self.rot=float(rot or 0.)
+        self.nrot=int(nrot) if int(nrot or 1) in (1,2,4) else 1
+        self.masks=tuple(tuple(float(v) for v in m)[:5] for m in (masks or ()) if len(m)>=5)
+        self.sig_l=max(0.,float(sig_l or 0.))
+        self.ann_T=float(ann_T or 0.); self.ann_t=float(ann_t or 0.); self.ann_f=float(ann_f if ann_f is not None else 1.)
+        if self.recipe():
+            self.dtype=SPECIES[self.species]; self.kind="gauss"
+            g=self.geom(); self.peak=g["peak"]; self.Rp=g["Rv"]; self.Lv=math.sqrt(2.)*g["sv"]
+        self.label=label or (f"{self.species} {self.energy:g} keV {self.dose:.0e}" if self.recipe() else
+                             f"{self.dtype} {self.kind} {self.peak:.0e} @{self.face}")
+    def recipe(self):
+        return bool(self.species) and self.energy>0. and self.dose>0.
+    def simple(self):
+        """True for a profile of the 0.3.0 kind (no tilt, masks, recipe or anneal)."""
+        return not (self.recipe() or self.tilt>0. or self.masks or self.sig_l>0. or self.Dt()>0.)
+    def Dt(self):
+        sp=self.species or ("B" if self.dtype=="p" else "P")
+        return implant_Dt(sp,self.ann_T,self.ann_t,self.ann_f)
+    def geom(self):
+        """The profile's parameters: Rv (vertical depth of the peak), sv
+        (vertical sigma), st / sp (lateral sigma along / across the beam), peak
+        (cm^-3, after the anneal), Lerfc (erfc length), Dt (nm^2), img (a
+        reflecting surface term)."""
+        th=math.radians(self.tilt); c,s_=math.cos(th),math.sin(th); Dt=self.Dt()
+        if self.recipe():
+            Rp,dR,dL=implant_range(self.species,self.energy)
+            if self.sig_l>0.: dL=self.sig_l
+            Rv=Rp*c; sv0=math.sqrt((dR*c)**2+(dL*s_)**2)
+            st0=math.sqrt((dL*c)**2+(dR*s_)**2); sp0=dL
+            sv=math.sqrt(sv0**2+2.*Dt)
+            peak=self.dose/(math.sqrt(2.*math.pi)*sv*1e-7)
+        else:
+            Rv=self.Rp; sv0=max(self.Lv,1e-6)/math.sqrt(2.)
+            sl=self.sig_l if self.sig_l>0. else max(self.lat*self.Lv,1e-6)/math.sqrt(2.)
+            st0=sp0=sl; sv=math.sqrt(sv0**2+2.*Dt); peak=self.peak*sv0/sv
+        return dict(Rv=Rv,sv=sv,st=math.sqrt(st0**2+2.*Dt),sp=math.sqrt(sp0**2+2.*Dt),peak=peak,
+                    Lerfc=math.sqrt(max(self.Lv,1e-6)**2+4.*Dt),Dt=Dt,img=Dt>0.)
     def axes(self):
         """(normal axis, first in-plane axis, second in-plane axis) as 0..2."""
         q="xyz".index(self.face[0]); o=[a for a in range(3) if a!=q]
@@ -914,25 +1086,63 @@ class Implant:
         """Concentration (cm^-3) at the points P (n x 3, nm) of a domain L3 (nm)."""
         P=np.asarray(P,float).reshape(-1,3); q,ia,ib=self.axes()
         d=self.depth(P,L3); Lv=max(self.Lv,1e-6)
-        if self.kind=="erfc": v=self.peak*_ufunc(math.erfc,np.maximum(d,0.)/Lv)
-        else: v=self.peak*np.exp(-((d-self.Rp)/Lv)**2)
-        w=max(self.lat*Lv,1e-9)
-        for ax,lo,hi in ((ia,self.a0,self.a1),(ib,self.b0,self.b1)):
-            if lo<=0. and hi>=L3[ax]: continue                   # no edge in the domain
-            s_=P[:,ax]
-            fl=_ufunc(math.erf,(s_-lo)/w) if lo>0. else 1.
-            fh=_ufunc(math.erf,(hi-s_)/w) if hi<L3[ax] else 1.
-            v=v*0.5*(fl+fh)
-        return v
+        if self.simple():                                        # the 0.3.0 profile, exactly
+            if self.kind=="erfc": v=self.peak*_ufunc(math.erfc,np.maximum(d,0.)/Lv)
+            else: v=self.peak*np.exp(-((d-self.Rp)/Lv)**2)
+            w=max(self.lat*Lv,1e-9)
+            for ax,lo,hi in ((ia,self.a0,self.a1),(ib,self.b0,self.b1)):
+                if lo<=0. and hi>=L3[ax]: continue                   # no edge in the domain
+                s_=P[:,ax]
+                fl=_ufunc(math.erf,(s_-lo)/w) if lo>0. else 1.
+                fh=_ufunc(math.erf,(hi-s_)/w) if hi<L3[ax] else 1.
+                v=v*0.5*(fl+fh)
+            return v
+        g=self.geom(); dd=np.maximum(d,0.)
+        if self.kind=="erfc": v=self.peak*_ufunc(math.erfc,dd/g["Lerfc"])
+        else:
+            v=np.exp(-(dd-g["Rv"])**2/(2.*g["sv"]**2))
+            if g["img"]: v=v+np.exp(-(dd+g["Rv"])**2/(2.*g["sv"]**2))      # the surface reflects
+            v=g["peak"]*v
+        v=np.where(d>=0.,v,0.)
+        inf=float("inf")
+        W=(self.a0 if self.a0>0. else -inf,self.a1 if self.a1<L3[ia] else inf,
+           self.b0 if self.b0>0. else -inf,self.b1 if self.b1<L3[ib] else inf)
+        th=math.radians(self.tilt) if self.kind=="gauss" else 0.; tt=math.tan(th)
+        tot=np.zeros(len(P))
+        for k in range(self.nrot):
+            ph=math.radians(self.rot+360.*k/self.nrot); ca,cb=math.cos(ph),math.sin(ph)
+            ua=P[:,ia]-dd*tt*ca; ub=P[:,ib]-dd*tt*cb              # where the ion entered the face
+            sa=max(math.sqrt((g["st"]*ca)**2+(g["sp"]*cb)**2),1e-9)*math.sqrt(2.)
+            sb=max(math.sqrt((g["st"]*cb)**2+(g["sp"]*ca)**2),1e-9)*math.sqrt(2.)
+            def box(B):
+                return (0.25*(_erf((ua-B[0])/sa)-_erf((ua-B[1])/sa))*(_erf((ub-B[2])/sb)-_erf((ub-B[3])/sb)))
+            f=box(W)
+            for (m0,m1,n0,n1,h) in self.masks:                   # the shadow of each mask box
+                ea=h*tt*ca; eb=h*tt*cb
+                S=(m0+min(ea,0.),m1+max(ea,0.),n0+min(eb,0.),n1+max(eb,0.))
+                X=(max(W[0],S[0]),min(W[1],S[1]),max(W[2],S[2]),min(W[3],S[3]))
+                if X[1]>X[0] and X[3]>X[2]: f=f-box(X)
+            tot+=f
+        return v*np.clip(tot/self.nrot,0.,1.)
     def window(self,L3):
         """The mask window clipped to the domain: ((a0, a1), (b0, b1)) nm."""
         q,ia,ib=self.axes()
         return ((max(self.a0,0.),min(self.a1,L3[ia])),(max(self.b0,0.),min(self.b1,L3[ib])))
-    def dose(self):
+    def dose_cm2(self):
         """Implanted dose per area (cm^-2) of the vertical profile (wide window)."""
+        if self.recipe(): return self.dose
         Lc=self.Lv*1e-7
         if self.kind=="erfc": return self.peak*Lc/math.sqrt(math.pi)
         return self.peak*Lc*0.5*math.sqrt(math.pi)*(1.+math.erf(self.Rp/max(self.Lv,1e-6)))
+    def summary(self):
+        """One line: what the profile is (for the table and the hover text)."""
+        try: g=self.geom()
+        except Exception as e: return str(e)
+        t=(f"{self.species} {self.energy:g} keV {self.dose:.2g} cm⁻²: " if self.recipe() else "")
+        t+=f"peak {g['peak']:.2e} cm⁻³ at {g['Rv']:.1f} nm, σ {g['sv']:.1f} nm"
+        if self.tilt>0.: t+=f", tilt {self.tilt:g}°×{self.nrot}"
+        if g["Dt"]>0.: t+=f", anneal √(2Dt) {math.sqrt(2*g['Dt']):.1f} nm"
+        return t
 
 def _ufunc(f,x):
     """A scalar math function over an array, evaluated once per distinct value
@@ -5579,7 +5789,46 @@ def setup_device(t, solver=(2000,1000,500,1e-8,1e-6,1.,1.), models=7, T=300., gr
             if len(nodes): api_cnodes(cid,len(nodes),_ip(nodes),_dp(np.zeros(len(nodes))))
     _load_defects(dd); _apply_tau0(t,mids)
     _apply_light(t,xs,ys,zs)
+    _apply_strain(t,xs,ys,zs,T)
     return xs,ys,zs
+
+# 0.3.1: strain and SiGe (semistrain.py) - the stress of the device set up last,
+# its mobility factors and band shifts (pull() adds them to a solution)
+STRAIN_INFO={}
+_STRAIN_CACHE={}
+def _strain_key(t,xs,ys,zs,T):
+    import hashlib
+    h=hashlib.sha1()
+    for r in t["regs"]: h.update(repr(sorted((k,repr(v)) for k,v in obj_dict(r).items())).encode())
+    for l in t.get("layers") or []: h.update(repr(sorted(vars(l).items()) if not isinstance(l,dict) else sorted(l.items())).encode())
+    h.update(repr(t.get("strain")).encode()); h.update(repr((t["Lx"],t["Ly"],t["Lz"],round(float(T),3))).encode())
+    for a in (xs,ys,zs): h.update(np.asarray(a,float).tobytes())
+    return h.hexdigest()
+def strain_of(t,xs,ys,zs,T=300.,log=None):
+    """The strain effects of a tensor-mesh device (semistrain.strain_effects),
+    cached by its geometry; None without stress or SiGe."""
+    st=t.get("strain") or {}
+    if st.get("on") is False and st.get("typed") is None and not any(getattr(r,"xge",0.)>0. for r in t["regs"]):
+        return None
+    k=_strain_key(t,xs,ys,zs,T)
+    if k in _STRAIN_CACHE: return _STRAIN_CACHE[k]
+    import semistrain as ST
+    r=ST.strain_effects(t,xs,ys,zs,T,log=log)
+    if len(_STRAIN_CACHE)>8: _STRAIN_CACHE.clear()
+    _STRAIN_CACHE[k]=r
+    return r
+def _apply_strain(t,xs,ys,zs,T):
+    global STRAIN_INFO
+    STRAIN_INFO={}
+    if api_setstrain is None: return
+    try: r=strain_of(t,xs,ys,zs,T)
+    except Exception as e:
+        traceback.print_exc(); STRAIN_INFO=dict(error=str(e)); return
+    if r is None: return
+    dEc=np.ascontiguousarray(r["dEc"].ravel(),float); dEv=np.ascontiguousarray(r["dEv"].ravel(),float)
+    fmu=np.ascontiguousarray(r["fmu"].reshape(6,-1).ravel(),float)
+    api_setstrain(_dp(dEc),_dp(dEv),_dp(fmu))
+    STRAIN_INFO=dict(r["info"],sig=r["sig"],fmu=r["fmu"],dEc=r["dEc"],dEv=r["dEv"],xge=r["xge"])
 
 LIGHT_INFO={}              # the light set up in the core (setup_device): see _apply_light
 def light_estimate(t):
@@ -5749,6 +5998,12 @@ def pull():
     d["conv"]=bool(api_conv())                         # convergence of THIS solution
     pos=(D*3)(); E=api_insE(pos)                       # largest field in the insulators (gate oxide)
     d["Eins"]=(float(E),[pos[0]*1e9,pos[1]*1e9,pos[2]*1e9]) if E==E and E>0 else (float("nan"),None)
+    si=STRAIN_INFO                                     # 0.3.1: the stress set up with the device
+    if si and "sig" in si and _PRISM is None and si["sig"].shape[:3]==d["phi"].shape:
+        for k_,i_ in (("sxx",0),("syy",1),("szz",2),("sxy",5)): d[k_]=si["sig"][...,i_]
+        d["fmu_nx"]=si["fmu"][0]; d["fmu_px"]=si["fmu"][3]
+        d["dEc_s"]=si["dEc"]; d["dEv_s"]=si["dEv"]
+        d["strain"]={k_:v for k_,v in si.items() if k_ not in ("sig","fmu","dEc","dEv","xge")}
     return d
 
 def _pull_prism(pm):
@@ -5808,6 +6063,7 @@ api_settau  = _opt("api3_set_mat_tau",I,I,D,D,default=0)                    # ma
 api_csums   = _opt("api3_carrier_sums",V,DP)                                # out[2]: sum n dV, sum p dV
 # light: the optical generation at full light per node (m^-3 s^-1; NULL dark) and its level (0-1)
 api_setgopt = _opt("api3_set_gopt",D,DP,default=-1.)                         # -> 0 (-1 before a grid)
+api_setstrain=_opt("api3_set_strain",D,DP,DP,DP,default=-1.)                  # 0.3.1: dEc, dEv (eV), 6 mobility factors
 api_lightpairs=_opt("api3_light_pairs",D,default=-1.)                        # pairs/s the full light makes
 api_setlight= _opt("api3_set_light",V,D)
 api_getlight= _opt("api3_get_light",D,default=0.)
@@ -8620,6 +8876,12 @@ def template_device_json(name,t):
                        trapdyn=bool(mdl&M_TRD),fermi_dirac=bool(mdl&M_FD),
                        tau0="" if tau is None else ("none" if tau==0 else f"{tau:g}"),caxis=caxis_of(t)))
     if t.get("implants"): d["implants"]=[obj_dict(im) for im in t["implants"]]
+    if t.get("layers"): d["layers"]=[layer_dict(l) for l in t["layers"]]          # 0.3.1
+    if t.get("strain"): d["strain"]=strain_settings(t["strain"])
+    if t.get("paths"):
+        d["paths"]=[dict(name=str(q["name"]),pts=[[float(c) for c in pt] for pt in q["pts"]],smooth=bool(q.get("smooth",True)))
+                    for q in t["paths"]]
+        if t.get("path_plane"): d["path_plane"]=t["path_plane"]
     if t.get("selfheat"):                             # (the self-heating templates, 0.3.0)
         sh=t["selfheat"]; d["solver"]["selfheat"]=dict(on=bool(sh.get("on",True)),
                                                        sinks={str(k):float(v) for k,v in (sh.get("sinks") or {}).items()})
@@ -8646,7 +8908,8 @@ def device_from_json(d):
            ivS=(d.get("sweep") or {}).get("Vs",0.),ivE=(d.get("sweep") or {}).get("Ve",1.),
            ivN=(d.get("sweep") or {}).get("N",11),wl=meta.get("wl"),
            **_sweep_drive_t(d.get("sweep") or {}),
-           light=SO.light_settings(d["light"]) if d.get("light") else None)
+           light=SO.light_settings(d["light"]) if d.get("light") else None,
+           layers=layers_load(d.get("layers")),strain=strain_settings(d.get("strain")) if d.get("strain") else None)
     dflt=dict(qc=False,lombardi=False,tunnel=False,avalanche=False,metal_te=True,metal_tunnel=True,ionisation=True,
               bgn=True,tau=True,vsat=True,btbt=False,trapdyn=False,fermi_dirac=False)
     models=0
@@ -10466,7 +10729,11 @@ THR_CHOICES={"off":0.,"10 %":1e-1,"1 %":1e-2,"0.1 %":1e-3,"1e-4":1e-4,"1e-5":1e-
 CUR_FIELDS=("current J","electron flow","hole flow")
 ANIM_MS=40                 # animation frame interval (ms)
 FI_MAPS=("|E|","log10|E|","E / E_crit","µn","µp")
-EQTY=("|E|","log10|E|","Ex","Ey","Ez","E / E_crit")       # the 3-D slicer's field quantities          # the Field tab's in-plane map
+EQTY=("|E|","log10|E|","Ex","Ey","Ez","E / E_crit")       # the 3-D slicer's field quantities
+SQTY={"σxx stress":("sxx","σxx (GPa, + tensile)"),"σyy stress":("syy","σyy (GPa, + tensile)"),
+      "σzz stress":("szz","σzz (GPa, + tensile)"),"µn factor (x)":("fmu_nx","electron mobility factor along x (strain)"),
+      "µp factor (x)":("fmu_px","hole mobility factor along x (strain)"),"ΔEc strain":("dEc_s","ΔEc from strain / SiGe (eV)"),
+      "ΔEv strain":("dEv_s","ΔEv from strain / SiGe (eV)")}          # the Field tab's in-plane map
 EQ_STEPS=("auto","0.01","0.02","0.05","0.1","0.2","0.5","1","2","5","10","50","100")   # equipotential spacing (V)
 GIF_COLORS=128             # one palette of this many colours for all the frames of a GIF
 
@@ -11711,6 +11978,7 @@ class App(tk.Tk):
         self.minsize(760,500)
         # ── state ──
         self.regs:list[Reg]=[]; self.cons:list[Con]=[]; self.sheets:list[Sheet]=[]; self.implants:list[Implant]=[]
+        self.layers=[]                                    # 0.3.1: semistrain.Layer - process layers above the surface
         self.sol=None; self.ivd=None; self.busy=False; self.job=None
         self.tname=""; self.tmeta={}; self.tdesc=""        # tdesc: a device file's own description ('desc')
         self.dense_x=[]; self.dense_y=[]; self.dense_z=[]
@@ -11871,6 +12139,13 @@ class App(tk.Tk):
         # region form
         self.rb_mat=tk.StringVar(value="Si"); self.rb_dt=tk.StringVar(value="p")
         self.rb_dp=tk.StringVar(value="1e16"); self.rb_lbl=tk.StringVar(value="")
+        self.rb_xge=tk.StringVar(value="0")                       # 0.3.1: SiGe (Ge fraction of a Si region)
+        # 0.3.1: process layers above the surface (strain) and the strain setting
+        self.ly_mat=tk.StringVar(value="Si3N4"); self.ly_lbl=tk.StringVar(value="")
+        self.ly_x0=tk.StringVar(value="0"); self.ly_x1=tk.StringVar(value="100")
+        self.ly_z0=tk.StringVar(value="0"); self.ly_z1=tk.StringVar(value="1e9")
+        self.ly_h0=tk.StringVar(value="0"); self.ly_h1=tk.StringVar(value="50"); self.ly_st=tk.StringVar(value="0")
+        self.strain_mode=tk.StringVar(value="computed"); self.strain_typed=tk.StringVar(value="0, 0, 0")
         self.rb_x0=tk.DoubleVar(); self.rb_y0=tk.DoubleVar(); self.rb_z0=tk.DoubleVar()
         self.rb_x1=tk.DoubleVar(value=200.); self.rb_y1=tk.DoubleVar(value=200.); self.rb_z1=tk.DoubleVar(value=200.)
         # doping-profile (implant) form
@@ -11879,6 +12154,11 @@ class App(tk.Tk):
         self.ib_lat=tk.StringVar(value="0.8"); self.ib_lbl=tk.StringVar(value="")
         self.ib_a0=tk.StringVar(value="0"); self.ib_a1=tk.StringVar(value="1e9")
         self.ib_b0=tk.StringVar(value="0"); self.ib_b1=tk.StringVar(value="1e9")
+        # 0.3.1: a process implant (recipe, tilted beam, gate shadow, anneal)
+        self.ib_sp=tk.StringVar(value=""); self.ib_E=tk.StringVar(value="0"); self.ib_dose=tk.StringVar(value="0")
+        self.ib_tilt=tk.StringVar(value="0"); self.ib_rot=tk.StringVar(value="0"); self.ib_nrot=tk.StringVar(value="1")
+        self.ib_masks=tk.StringVar(value=""); self.ib_sigl=tk.StringVar(value="0")
+        self.ib_aT=tk.StringVar(value="0"); self.ib_at=tk.StringVar(value="0"); self.ib_af=tk.StringVar(value="1")
         # contact form
         self.cb_face=tk.StringVar(value="Y-Min"); self.cb_bc=tk.StringVar(value="Ohmic")
         self.cb_V=tk.DoubleVar(); self.cb_pm=tk.DoubleVar(value=4.05); self.cb_lbl=tk.StringVar()
@@ -12773,7 +13053,7 @@ class App(tk.Tk):
         for key,title in [("dev","Device"),("reg","Regions"),("con","Contacts"),("def","Defects"),
                           ("sol","Solver"),("swp","Sweep")]:
             sf=ScrollFrame(nb,C["panel"]); nb.add(sf,text=title); pages[key]=sf.inner
-        self._page_device(pages["dev"]); self._page_regions(pages["reg"])
+        self._page_device(pages["dev"]); self._page_regions(pages["reg"]); self._page_layers(pages["reg"])
         self._page_contacts(pages["con"]); self._page_defects(pages["def"])
         self._page_solver(pages["sol"]); self._page_sweep(pages["swp"])
         fit=lambda e=None:self._debounce("_fit_after_id",self._fit_page,80)
@@ -12957,6 +13237,10 @@ class App(tk.Tk):
         self._L(fm,"Material",0,0); self._CB(fm,self.rb_mat,list(MATS),0,1,w=8)
         self._L(fm,"Type",0,2); self._CB(fm,self.rb_dt,["n","p","i"],0,3,w=3)
         self._L(fm,"Doping (cm⁻³)",1,0); self._E(fm,self.rb_dp,1,1,10)
+        self._L(fm,"Ge fraction",1,2); e=self._E(fm,self.rb_xge,1,3,5)
+        Tip(e,"SiGe: the Ge fraction (0-1) of a Si region - e.g. 0.25 for an embedded SiGe source/drain.\n"
+              "Its lattice is 1 % larger per 25 % Ge, so it squeezes the silicon around it (strain),\n"
+              "and its valence band sits 0.74·x eV higher.",self.F["small"])
         self._L(fm,"x0 / x1",2,0); self._E(fm,self.rb_x0,2,1,8); self._E(fm,self.rb_x1,2,2,8,columnspan=2)
         self._L(fm,"y0 / y1",3,0); self._E(fm,self.rb_y0,3,1,8); self._E(fm,self.rb_y1,3,2,8,columnspan=2)
         self._L(fm,"z0 / z1",4,0); self._E(fm,self.rb_z0,4,1,8); self._E(fm,self.rb_z1,4,2,8,columnspan=2)
@@ -12972,8 +13256,8 @@ class App(tk.Tk):
         self._hint(fr2,"Select a row to load it into the form, edit, then Update. Coordinates in nm; "
                        "'i' = intrinsic. Insulators (SiO2, Al2O3) ignore the doping.")
         fr3=self._sec(p,"Doping profiles (implants, diffusions)")
-        cols=("#","Label","Type","Kind","Peak cm⁻³","Face","Lv","Rp","r","Window (nm)")
-        tf,self.itree=self._tree(fr3,cols,[30,150,40,48,72,40,50,46,36,170],height=4)
+        cols=("#","Label","Type","Kind","Peak cm⁻³","Face","Lv","Rp","r","Window (nm)","Process")
+        tf,self.itree=self._tree(fr3,cols,[30,150,40,48,72,40,50,46,36,170,260],height=4)
         tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
         self.itree.bind("<<TreeviewSelect>>",lambda _:self._loadimp())
         fm=tk.Frame(fr3,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
@@ -12987,6 +13271,19 @@ class App(tk.Tk):
         self.ia_lbl=self._L(fm,"x from / to",3,0); self._E(fm,self.ib_a0,3,1,8,columnspan=2); self._E(fm,self.ib_a1,3,3,8,columnspan=2)
         self.ib_lbl2=self._L(fm,"z from / to",4,0); self._E(fm,self.ib_b0,4,1,8,columnspan=2); self._E(fm,self.ib_b1,4,3,8,columnspan=2)
         self._L(fm,"Label",5,0); self._E(fm,self.ib_lbl,5,1,26,columnspan=5)
+        # 0.3.1: the process: recipe, tilt and rotations, the gate shadow, the anneal
+        self._L(fm,"Recipe: ion",6,0)
+        self._CB(fm,self.ib_sp,["","B","BF2","In","P","As","Sb"],6,1,w=4)
+        self._L(fm,"keV / cm⁻²",6,2); self._E(fm,self.ib_E,6,3,6); self._E(fm,self.ib_dose,6,4,8,columnspan=2)
+        self._L(fm,"Tilt° / rot° / n",7,0); self._E(fm,self.ib_tilt,7,1,5); self._E(fm,self.ib_rot,7,2,5)
+        self._CB(fm,self.ib_nrot,["1","2","4"],7,3,w=3)
+        self._L(fm,"Masks",8,0); e=self._E(fm,self.ib_masks,8,1,26,columnspan=5)
+        Tip(e,"Blocking boxes on the face - the gate stack: 'a0,a1,h' per mask (from, to along the face's\n"
+              "first axis, the height above the face, nm), or 'a0,a1,b0,b1,h'; several with ';'.\n"
+              "A tilted beam is shadowed behind each mask over h·tan(tilt).",self.F["small"])
+        self._L(fm,"Lateral σ (nm)",9,0); self._E(fm,self.ib_sigl,9,1,6)
+        self._L(fm,"Anneal °C / s / ×",10,0); self._E(fm,self.ib_aT,10,1,6); self._E(fm,self.ib_at,10,2,6)
+        self._E(fm,self.ib_af,10,3,5)
         bf=tk.Frame(fr3,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
         items=[("+ Add",self._addimp,"#0a8f5a"),("✎ Update",self._editimp,C["accent"]),
                ("⧉ Duplicate",self._dupimp,"#0e7490"),("✕ Delete",self._delimp,"#a3243b"),
@@ -13002,8 +13299,103 @@ class App(tk.Tk):
                        "given in nm along the face's two axes; an edge at or beyond the domain boundary is no edge. "
                        "The mesh refines at the junctions the profiles make; the net-doping map on the 3D Slicer tab "
                        "shows the result. A DMOS channel is the difference of a p-body and an n+ source diffusion "
-                       "under one mask edge.")
+                       "under one mask edge. A process implant (0.3.1): give the ion, energy and dose (the range "
+                       "table sets the depth, straggles and peak; the type follows the ion), a beam tilt with 1, 2 "
+                       "or 4 rotations (a halo reaches under the gate edge), masks = the gate stack that blocks and "
+                       "shadows the beam, and an anneal (°C, s, an enhancement for transient-enhanced diffusion). "
+                       "Leave the ion empty to type the peak, depth and straggle yourself; tilt, masks and anneal "
+                       "work with both.")
 
+    # ─── 0.3.1: process layers above the surface, strain ─────────
+    def _page_layers(self,p):
+        fr=self._sec(p,"Process layers above the surface (gate stack, spacers, stress liners)")
+        cols=("#","Label","Material","Stress GPa","x (nm)","z (nm)","Above the surface (nm)")
+        tf,self.ltree=self._tree(fr,cols,[30,170,70,70,110,110,140],height=4)
+        tf.pack(fill=tk.BOTH,expand=True,padx=4,pady=4)
+        self.ltree.bind("<<TreeviewSelect>>",lambda _:self._loadlay())
+        import semistrain as ST
+        fm=tk.Frame(fr,bg=C["panel"]); fm.pack(fill=tk.X,padx=4,pady=4)
+        self._L(fm,"Material",0,0); self._CB(fm,self.ly_mat,list(ST.LAYER_MATS),0,1,w=8)
+        self._L(fm,"Stress (GPa)",0,2); e=self._E(fm,self.ly_st,0,3,7)
+        Tip(e,"The film's intrinsic stress as deposited: + tensile (a tensile nitride liner, ~+1.2 GPa, speeds\n"
+              "up n-FETs), - compressive (~-2.5 GPa, speeds up p-FETs); 0 for the gate stack and spacers\n"
+              "(they still stiffen the structure).",self.F["small"])
+        self._L(fm,"x from / to",1,0); self._E(fm,self.ly_x0,1,1,8); self._E(fm,self.ly_x1,1,2,8)
+        self._L(fm,"z from / to",2,0); self._E(fm,self.ly_z0,2,1,8); self._E(fm,self.ly_z1,2,2,8)
+        self._L(fm,"Height from / to",3,0); self._E(fm,self.ly_h0,3,1,8); self._E(fm,self.ly_h1,3,2,8)
+        self._L(fm,"Label",4,0); self._E(fm,self.ly_lbl,4,1,26,columnspan=4)
+        bf=tk.Frame(fr,bg=C["panel"]); bf.pack(fill=tk.X,padx=4,pady=4)
+        items=[("+ Add",self._addlay,"#0a8f5a"),("✎ Update",self._editlay,C["accent"]),
+               ("✕ Delete",self._dellay,"#a3243b"),("Clear all",self._clrlay,"#444")]
+        for k,(t2,cmd,bg) in enumerate(items):
+            self._btn(bf,t2,cmd,bg=bg).grid(row=0,column=k,padx=2,pady=2,sticky="ew")
+        for c in range(4): bf.columnconfigure(c,weight=1)
+        sf=tk.Frame(fr,bg=C["panel"]); sf.pack(fill=tk.X,padx=4,pady=(6,2))
+        tk.Label(sf,text="Strain",bg=C["panel"],fg=C["sub"],font=self.F["uib"]).pack(side=tk.LEFT,padx=(2,6))
+        for v,t2 in (("computed","computed"),("typed","typed σxx, σyy, σzz (GPa)"),("off","off")):
+            ttk.Radiobutton(sf,text=t2,variable=self.strain_mode,value=v).pack(side=tk.LEFT,padx=3)
+        e=self._E(sf,self.strain_typed,0,0,14); e.grid_forget(); e.pack(side=tk.LEFT,padx=4)
+        self._hint(fr,"Layers above the silicon (y < 0, heights measured up from the surface) are mechanical "
+                      "only: they are not meshed for the electrical solve, but the stress solver includes them "
+                      "with the regions - SiGe (a Si region with a Ge fraction) pushes on the channel, a stressed "
+                      "liner pulls or pushes through the gate stack and spacers. Computed: an elastic solve of "
+                      "the whole stack (the device repeats mirrored at x = 0 and Lx). Typed: the same stress in "
+                      "every silicon node. The stress sets each axis' mobility (piezoresistance, saturating) and "
+                      "shifts the bands (deformation potentials); the 3D Slicer shows σ, the mobility factor and "
+                      "the shifts. Tensor (rectangular) mesh.")
+    def _rfl(self,redraw=True):
+        if not hasattr(self,"ltree"): return
+        for it in self.ltree.get_children(): self.ltree.delete(it)
+        for k,l in enumerate(self.layers):
+            self.ltree.insert("","end",values=(k,l.label,l.mat,f"{l.stress:+g}" if l.stress else "0",
+                f"{l.x0:g}–{l.x1:g}",f"{l.z0:g}–{min(l.z1,1e9):g}",f"{l.h0:g}–{l.h1:g}"))
+        if redraw: self._geometry_changed()
+    def _lay_from_form(self):
+        import semistrain as ST
+        try: v=[float(x.get()) for x in (self.ly_x0,self.ly_x1,self.ly_z0,self.ly_z1,self.ly_h0,self.ly_h1,self.ly_st)]
+        except Exception: messagebox.showerror("Layer","Positions and the stress must be numbers."); return None
+        x0,x1,z0,z1,h0,h1,st=v
+        if not (x1>x0 and z1>z0 and h1>h0 and h0>=0.):
+            messagebox.showerror("Layer","Each 'to' must exceed its 'from'; heights are above the surface (≥ 0)."); return None
+        return ST.Layer(self.ly_mat.get(),x0,x1,z0,z1,h0,h1,st,self.ly_lbl.get().strip())
+    def _addlay(self):
+        l=self._lay_from_form()
+        if l: self.layers.append(l); self._rfl()
+    def _editlay(self):
+        i=self._sel_idx(self.ltree)
+        if i is None: messagebox.showinfo("Layer","Select a layer in the table first."); return
+        l=self._lay_from_form()
+        if l: self.layers[i]=l; self._rfl()
+    def _dellay(self):
+        i=self._sel_idx(self.ltree)
+        if i is not None: del self.layers[i]; self._rfl()
+    def _clrlay(self):
+        if self.layers and messagebox.askyesno("Layers","Delete all process layers?"): self.layers.clear(); self._rfl()
+    def _loadlay(self):
+        if getattr(self,"_noload",False): return
+        i=self._sel_idx(self.ltree)
+        if i is None or i>=len(self.layers): return
+        l=self.layers[i]
+        for v,x in ((self.ly_mat,l.mat),(self.ly_x0,f"{l.x0:g}"),(self.ly_x1,f"{l.x1:g}"),(self.ly_z0,f"{l.z0:g}"),
+                    (self.ly_z1,f"{l.z1:g}"),(self.ly_h0,f"{l.h0:g}"),(self.ly_h1,f"{l.h1:g}"),(self.ly_st,f"{l.stress:g}"),
+                    (self.ly_lbl,l.label)): v.set(x)
+    def _strain_set(self,strict=False):
+        """The editor's strain setting as a device's 'strain' dict."""
+        m=self.strain_mode.get()
+        if m=="typed":
+            try:
+                v=[float(x) for x in self.strain_typed.get().replace(";",",").split(",") if x.strip()]
+                if len(v)!=3: raise ValueError
+                return dict(on=True,typed=v)
+            except Exception:
+                if strict: raise ValueError("typed strain: three stresses σxx, σyy, σzz in GPa, e.g. '-1, 0, 0'")
+                return dict(on=True,typed=None)
+        return dict(on=m!="off",typed=None)
+    def _strain_get(self,st):
+        st=st or {}
+        if st.get("typed") is not None:
+            self.strain_mode.set("typed"); self.strain_typed.set(", ".join(f"{v:g}" for v in st["typed"]))
+        else: self.strain_mode.set("computed" if st.get("on",True) else "off")
     def _page_contacts(self,p):
         fr=self._sec(p,"Contacts")
         cols=("#","Label","Net","Face","BC","Metal","V","φm","EOT (stack)","Nox","Range (nm)")
@@ -13867,7 +14259,8 @@ class App(tk.Tk):
         tk.Label(cf,text="Quantity",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(12,2))
         qtys=["phi","log10(n)","log10(p)","Ec","Ev","Efn","Efp","|E|","log10|E|","Ex","Ey","Ez","E / E_crit",
               "log10|J|","mobility µn","log10|R|","net doping","ionised doping",
-              "log10|J gate|","Λn quantum","trap density","trapped charge","log10 G avalanche","log10 G light","lattice T"]
+              "log10|J gate|","Λn quantum","trap density","trapped charge","log10 G avalanche","log10 G light","lattice T",
+              "σxx stress","σyy stress","σzz stress","µn factor (x)","µp factor (x)","ΔEc strain","ΔEv strain"]
         cb=ttk.Combobox(cf,textvariable=self.sl_qty,values=qtys,state="readonly",width=13,font=self.F["ui"])
         cb.pack(side=tk.LEFT,padx=2); cb.bind("<<ComboboxSelected>>",lambda _:self._upd_slice())
         Tip(cb,"|E|, Ex, Ey, Ez: the electric field (V/cm), each material on its own (a field that jumps at an\n"
@@ -15008,6 +15401,8 @@ class App(tk.Tk):
         self.regs=t["regs"]; self.cons=t["cons"]; self.sheets=t.get("sheets",[])
         self.implants=[copy.deepcopy(im) for im in (t.get("implants") or [])]
         self._paths_load(t.get("paths"),t.get("path_plane"))      # 0.3.1: a template's own paths (if any)
+        self.layers=[copy.deepcopy(l) for l in layers_load(t.get("layers"))]
+        self._strain_get(t.get("strain")); self._rfl(redraw=False)
         self.defects=[SD.Defect.from_dict(d.to_dict()) for d in (t.get("defects") or [])]
         self.amr_nodes={}; self._amr_label()
         self.dense_x=list(t.get("dense_x",[])); self.dense_y=list(t.get("dense_y",[])); self.dense_z=list(t.get("dense_z",[]))
@@ -15106,6 +15501,7 @@ class App(tk.Tk):
         return dict(Lx=float(self.Lx.get()),Ly=float(self.Ly.get()),Lz=float(self.Lz.get()),
                     Nx=int(self.Nx.get()),Ny=int(self.Ny.get()),Nz=int(self.Nz.get()),
                     regs=cp(self.regs),cons=cp(self.cons),sheets=cp(self.sheets),implants=cp(self.implants),
+                    layers=cp(self.layers),strain=self._strain_set(),
                     defects=[SD.Defect.from_dict(d.to_dict()) for d in self.defects] if deep else self.defects,
                     dense_x=list(self.dense_x),dense_y=list(self.dense_y),dense_z=list(self.dense_z),
                     nodes=cp(self.tmeta.get("nodes")),clear=cp(self.tmeta.get("clear")),
@@ -15206,7 +15602,8 @@ class App(tk.Tk):
         for it in self.rtree.get_children(): self.rtree.delete(it)
         for k,r in enumerate(self.regs):
             ins=r.mat in INSULATORS
-            self.rtree.insert("","end",values=(k,r.label+(" ◯" if r.shape is not None else ""),r.mat,"-" if ins else r.dtype.upper(),
+            self.rtree.insert("","end",values=(k,r.label+(" ◯" if r.shape is not None else ""),
+                f"SiGe{100*r.xge:.0f}" if getattr(r,"xge",0.)>0. else r.mat,"-" if ins else r.dtype.upper(),
                 "-" if ins else f"{r.doping:.2e}",f"{r.x0:g}",f"{r.x1:g}",f"{r.y0:g}",f"{r.y1:g}",f"{r.z0:g}",f"{r.z1:g}"))
         if idx is not None and idx<len(self.regs):
             self._select(self.rtree,idx,load=False)
@@ -15263,8 +15660,14 @@ class App(tk.Tk):
             messagebox.showerror("Region","Each upper coordinate must exceed the lower one."); return None
         dtype=self.rb_dt.get()
         if dtype=="i": dtype="n"; d=1e10
-        lbl=self.rb_lbl.get().strip() or f"{self.rb_mat.get()} {dtype} {d:.0e}"
-        return Reg(self.rb_mat.get(),x0,y0,z0,x1,y1,z1,dtype,d,lbl)
+        try: xg=float(self.rb_xge.get() or 0.)
+        except Exception: xg=-1.
+        if not 0.<=xg<=1.:
+            messagebox.showerror("Region","The Ge fraction is 0-1 (0 = silicon)."); return None
+        if xg>0. and self.rb_mat.get()!="Si":
+            messagebox.showerror("Region","A Ge fraction makes SiGe out of a Si region: set the material to Si."); return None
+        lbl=self.rb_lbl.get().strip() or (f"SiGe {100*xg:.0f}% {dtype} {d:.0e}" if xg>0. else f"{self.rb_mat.get()} {dtype} {d:.0e}")
+        return Reg(self.rb_mat.get(),x0,y0,z0,x1,y1,z1,dtype,d,lbl,xge=xg)
     def _sel_idx(self,tv):
         sel=tv.selection(); return tv.index(sel[0]) if sel else None
     def _addreg(self):
@@ -15290,7 +15693,7 @@ class App(tk.Tk):
         if i is None or i>=len(self.regs): return
         r=self.regs[i]
         self.rb_mat.set(r.mat); self.rb_dt.set("i" if r.doping<=1e11 else r.dtype)
-        self.rb_dp.set(f"{r.doping:.3g}"); self.rb_lbl.set(r.label)
+        self.rb_dp.set(f"{r.doping:.3g}"); self.rb_lbl.set(r.label); self.rb_xge.set(f"{getattr(r,'xge',0.):g}")
         for v,x in zip((self.rb_x0,self.rb_y0,self.rb_z0,self.rb_x1,self.rb_y1,self.rb_z1),
                        (r.x0,r.y0,r.z0,r.x1,r.y1,r.z1)): v.set(x)
     def _delreg(self):
@@ -15321,8 +15724,14 @@ class App(tk.Tk):
         for k,im in enumerate(self.implants):
             q,ia,ib=im.axes(); (a0,a1),(b0,b1)=im.window(L3)
             win=f"{'xyz'[ia]} {a0:g}–{a1:g}, {'xyz'[ib]} {b0:g}–{b1:g}"
+            pr=[]
+            if im.recipe(): pr.append(f"{im.species} {im.energy:g} keV {im.dose:.2g}")
+            if im.tilt>0.: pr.append(f"tilt {im.tilt:g}°×{im.nrot}")
+            if im.masks: pr.append(f"{len(im.masks)} mask{'s' if len(im.masks)>1 else ''}")
+            if im.ann_t>0. and im.ann_T>0.: pr.append(f"anneal {im.ann_T:g}°C {im.ann_t:g} s")
             self.itree.insert("","end",values=(k,im.label,im.dtype.upper(),im.kind,f"{im.peak:.2e}",im.face,
-                                               f"{im.Lv:g}",f"{im.Rp:g}" if im.kind=="gauss" else "-",f"{im.lat:g}",win))
+                                               f"{im.Lv:.3g}",f"{im.Rp:.3g}" if im.kind=="gauss" else "-",f"{im.lat:g}",win,
+                                               ", ".join(pr) or "-"))
         if idx is not None and idx<len(self.implants): self._select(self.itree,idx,load=False)
         if redraw: self._geometry_changed()
     def _imp_from_form(self):
@@ -15332,13 +15741,37 @@ class App(tk.Tk):
         except Exception:
             messagebox.showerror("Doping profile","Peak, lengths and window must be numbers."); return None
         peak,Lv,Rp,lat,a0,a1,b0,b1=vals
-        if not (peak>0. and Lv>0. and Rp>=0. and lat>=0.):
+        if not (peak>0. and Lv>0. and Rp>=0. and lat>=0.) and not self.ib_sp.get().strip():
             messagebox.showerror("Doping profile","Peak and Lv must be positive, Rp and r not negative."); return None
         if not (a1>a0 and b1>b0):
             messagebox.showerror("Doping profile","Each window end must exceed its start."); return None
         dt=self.ib_dt.get(); kind=self.ib_kind.get()
-        lbl=self.ib_lbl.get().strip() or f"{dt} {kind} {peak:.0e} @{self.ib_face.get()}"
-        return Implant(dt,peak,self.ib_face.get(),a0,a1,b0,b1,kind,Lv,Rp,lat,lbl)
+        try:
+            E,dose,tilt,rot,sigl,aT,at,af=(float(v.get() or 0.) for v in (self.ib_E,self.ib_dose,self.ib_tilt,self.ib_rot,
+                                                                            self.ib_sigl,self.ib_aT,self.ib_at,self.ib_af))
+            nrot=int(self.ib_nrot.get() or 1)
+            masks=[]
+            for q in self.ib_masks.get().split(";"):
+                if not q.strip(): continue
+                v=[float(x) for x in q.replace(" ",",").split(",") if x.strip()]
+                if len(v)==3: v=[v[0],v[1],-1e9,1e9,v[2]]
+                if len(v)!=5 or v[1]<=v[0] or v[4]<0.: raise ValueError(q)
+                masks.append(v)
+        except Exception:
+            messagebox.showerror("Doping profile","Recipe, tilt, masks and anneal: numbers (masks 'a0,a1,h' or "
+                                 "'a0,a1,b0,b1,h' separated by ';')."); return None
+        sp=self.ib_sp.get().strip()
+        if sp and not (E>0. and dose>0.):
+            messagebox.showerror("Doping profile","A recipe needs the energy (keV) and the dose (cm⁻²)."); return None
+        if not (0.<=tilt<=80.):
+            messagebox.showerror("Doping profile","The tilt is 0-80°."); return None
+        try:
+            im=Implant(dt,peak,self.ib_face.get(),a0,a1,b0,b1,kind,Lv,Rp,lat,self.ib_lbl.get().strip(),
+                       species=sp,energy=E,dose=dose,tilt=tilt,rot=rot,nrot=nrot,masks=masks,sig_l=sigl,
+                       ann_T=aT,ann_t=at,ann_f=af)
+        except Exception as e:
+            messagebox.showerror("Doping profile",str(e)); return None
+        return im
     def _addimp(self):
         im=self._imp_from_form()
         if im: self.implants.append(im); self._rfi(); self._select(self.itree,len(self.implants)-1,False)
@@ -15360,7 +15793,13 @@ class App(tk.Tk):
         self.ib_dt.set(im.dtype); self.ib_kind.set(im.kind); self.ib_face.set(im.face)
         for v,x in ((self.ib_peak,f"{im.peak:.4g}"),(self.ib_Lv,f"{im.Lv:g}"),(self.ib_Rp,f"{im.Rp:g}"),
                     (self.ib_lat,f"{im.lat:g}"),(self.ib_a0,f"{im.a0:g}"),(self.ib_a1,f"{im.a1:g}"),
-                    (self.ib_b0,f"{im.b0:g}"),(self.ib_b1,f"{im.b1:g}"),(self.ib_lbl,im.label)): v.set(x)
+                    (self.ib_b0,f"{im.b0:g}"),(self.ib_b1,f"{im.b1:g}"),(self.ib_lbl,im.label),
+                    (self.ib_sp,im.species),(self.ib_E,f"{im.energy:g}"),(self.ib_dose,f"{im.dose:g}"),
+                    (self.ib_tilt,f"{im.tilt:g}"),(self.ib_rot,f"{im.rot:g}"),(self.ib_nrot,str(im.nrot)),
+                    (self.ib_sigl,f"{im.sig_l:g}"),(self.ib_aT,f"{im.ann_T:g}"),(self.ib_at,f"{im.ann_t:g}"),
+                    (self.ib_af,f"{im.ann_f:g}"),
+                    (self.ib_masks,"; ".join(",".join(f"{v:g}" for v in ((m[0],m[1],m[4]) if m[2]<=-1e8 and m[3]>=1e8 else m))
+                                             for m in im.masks))): v.set(x)
         self._imp_axes()
     def _delimp(self):
         i=self._sel_idx(self.itree)
@@ -16489,6 +16928,7 @@ class App(tk.Tk):
         if self.defects and (self.lay_def.get() or not self.lay_sec.get()):
             self._draw_defects_2d(a2,self.defects,H,Vv,N,pos,L3)
             hand.extend(self._defect_legend(self.defects))
+        htop=self._sec_layers(a2,H,Vv,N,pos,tol,hand)      # 0.3.1: process layers above the surface
         m=self._mesh(); pm=self._prism() if self.mesh_type.get()=="tri" else None
         if self.sec_mesh.get() and pm is not None:
             self._draw_prism_mesh(a2,pm,H,Vv,N,pos,L)
@@ -16497,7 +16937,7 @@ class App(tk.Tk):
             a2.vlines(mm[H],0,L[Vv],colors=C["sub"],lw=0.25,alpha=0.45,zorder=2)
             a2.hlines(mm[Vv],0,L[H],colors=C["sub"],lw=0.25,alpha=0.45,zorder=2)
         a2.set_xlim(-0.03*L[H],1.03*L[H])
-        if Vv=="y": a2.set_ylim(1.03*Ly,-0.03*Ly)
+        if Vv=="y": a2.set_ylim(1.03*Ly,-0.03*Ly-1.05*htop)
         else: a2.set_ylim(-0.03*L[Vv],1.03*L[Vv])
         if 1/3<=L[H]/max(L[Vv],1e-12)<=3: a2.set_aspect("equal",adjustable="box")   # true shapes
         lab={"x":"x (nm)","y":"depth y (nm)","z":"z (nm)"}
@@ -16535,7 +16975,19 @@ class App(tk.Tk):
                "y":[(0,pos,0),(Lx,pos,0),(Lx,pos,Lz),(0,pos,Lz)]}[N]
             a3.add_collection3d(Poly3DCollection([[(x,z,-y) for x,y,z in q]],alpha=0.12,facecolor="#ffffff",
                                                  edgecolor=C["yellow"],linewidth=0.8))
-            a3.set_xlim(0,Lx); a3.set_ylim(0,Lz); a3.set_zlim(-Ly,0); self._aspect3(a3,Lx,Ly,Lz)
+            ht=0.
+            if self.layers:                               # 0.3.1: process layers above the surface
+                cols={"Si3N4":"#a8a29e","SiO2":"#7dd3fc","poly-Si":"#f472b6","HfO2":"#fcd34d","Al2O3":"#c4b5fd",
+                      "TiN":"#94a3b8","W":"#64748b"}
+                for l in self.layers:
+                    x0,x1=max(l.x0,0.),min(l.x1,Lx); z0,z1=max(l.z0,0.),min(l.z1,Lz)
+                    if x1<=x0 or z1<=z0: continue
+                    h0,h1=l.h0,l.h1; ht=max(ht,h1)
+                    V=[(x0,z0,h0),(x1,z0,h0),(x1,z1,h0),(x0,z1,h0),(x0,z0,h1),(x1,z0,h1),(x1,z1,h1),(x0,z1,h1)]
+                    F=[[V[i] for i in f] for f in ((0,1,2,3),(4,5,6,7),(0,1,5,4),(2,3,7,6),(1,2,6,5),(0,3,7,4))]
+                    a3.add_collection3d(Poly3DCollection(F,alpha=0.25,facecolor=cols.get(l.mat,"#cbd5e1"),
+                                                         edgecolor=cols.get(l.mat,"#cbd5e1"),linewidth=0.4))
+            a3.set_xlim(0,Lx); a3.set_ylim(0,Lz); a3.set_zlim(-Ly,ht); self._aspect3(a3,Lx,Ly+ht,Lz)
             sax3(a3,"x (nm)","z (nm)","depth y (nm)","3-D view")
             _depth_axis(a3)
         try: fig.tight_layout(pad=0.6)
@@ -16558,6 +17010,31 @@ class App(tk.Tk):
     def _con_alpha(self,c):
         ca=max(0.,min(1.,float(self.lay_ca.get())))
         return 0.45*ca/0.85 if (c.face==6 and getattr(c,"shape",None) is not None) else ca
+    def _sec_layers(self,a2,H,Vv,N,pos,tol,hand):
+        """The process layers above the surface in a section (XY or YZ):
+        hatched boxes at y < 0.  Returns the height they reach (nm)."""
+        top=0.
+        for im in self.implants:
+            for m in im.masks: top=max(top,m[4])
+        if not self.layers or Vv!="y" or N=="y": return top if Vv=="y" else 0.
+        from matplotlib.lines import Line2D
+        cols={"Si3N4":"#a8a29e","SiO2":"#7dd3fc","poly-Si":"#f472b6","HfO2":"#fcd34d","Al2O3":"#c4b5fd",
+              "TiN":"#94a3b8","W":"#64748b"}
+        seen=set()
+        for l in self.layers:
+            if H=="x": h0,h1=l.x0,l.x1; n0,n1=l.z0,l.z1
+            else: h0,h1=l.z0,l.z1; n0,n1=l.x0,l.x1
+            if not (n0-tol<=pos<=n1+tol): continue
+            c=cols.get(l.mat,"#cbd5e1")
+            a2.add_patch(plt.Rectangle((h0,-l.h1),h1-h0,l.h1-l.h0,facecolor=c,alpha=0.35,edgecolor=c,lw=0.8,
+                                       hatch="//" if l.stress else None,zorder=2.5))
+            top=max(top,l.h1)
+            if l.mat not in seen:
+                seen.add(l.mat)
+                hand.append(Line2D([0],[0],color=c,lw=6,alpha=0.5,label=f"layer: {l.mat}"
+                                   +(" (stressed: hatched)" if any(q.stress for q in self.layers if q.mat==l.mat) else "")))
+        if top>0.: a2.axhline(0.,color=C["sub"],lw=0.6,zorder=2.7)
+        return top
     def _draw_implants_2d(self,a2,H,Vv,N,pos,L3,tol,hand):
         """The doping profiles in a section: the junctions they make (net
         doping = 0 with the regions) and their mask windows on the face."""
@@ -16566,12 +17043,7 @@ class App(tk.Tk):
         hs=np.linspace(0.,L3[ih],181); vs=np.linspace(0.,L3[iv],181)
         HH,VV=np.meshgrid(hs,vs)
         P=np.zeros((HH.size,3)); P[:,ih]=HH.ravel(); P[:,iv]=VV.ravel(); P[:,inn]=pos
-        n0,semi=_region_net(self.regs,P); nd,na=implant_conc(self.implants,P,L3)
-        net=np.where(semi,n0+nd-na,np.nan).reshape(HH.shape)
-        if np.isfinite(net).any() and np.nanmax(net)>0. and np.nanmin(net)<0.:
-            a2.contour(HH,VV,net,levels=[0.],colors="#facc15",linewidths=1.3,linestyles="--",zorder=5)
-            hand.append(Line2D([0],[0],color="#facc15",lw=1.3,ls="--",label="junctions (regions + doping profiles)"))
-        shown=False
+        shown=False                       # (the junctions: Lines ▾ → Junctions, drawn by _sec_doping)
         for im in self.implants:
             q,ia,ib=im.axes(); (a0,a1),(b0,b1)=im.window(L3); fq="xyz"[q]
             fp=0. if im.face[1]=="0" else L3[q]
@@ -16579,6 +17051,20 @@ class App(tk.Tk):
             if N!=fq and rg[N][0]-tol<=pos<=rg[N][1]+tol:
                 a2.plot(rg[H],rg[Vv],color="#38bdf8" if im.dtype=="n" else "#facc15",lw=3,ls=":",zorder=6)
                 shown=True
+            if im.face=="y0" and Vv=="y" and im.masks and (H=="x" or H=="z"):   # 0.3.1: masks above the face
+                ax_h="xyz".index(H)
+                for (m0,m1,n0_,n1_,hh) in im.masks:
+                    lo,hi=(m0,m1) if ax_h==ia else (n0_,n1_)
+                    lo,hi=max(lo,0.),min(hi,L3[ax_h])
+                    if hi>lo and hh>0.:
+                        a2.add_patch(plt.Rectangle((lo,-hh),hi-lo,hh,facecolor="none",edgecolor="#facc15" if im.dtype=="p"
+                                                   else "#38bdf8",lw=0.8,ls=":",hatch="..",zorder=2.6))
+                        shown=True
+                if im.tilt>0.:                       # the beam's direction (first rotation)
+                    th=math.radians(im.tilt); ph=math.radians(im.rot)
+                    dh=math.sin(th)*(math.cos(ph) if ax_h==ia else math.sin(ph))
+                    a2.annotate("",xy=(0.12*L3[ax_h]+0.06*L3[1]*dh,0.),xytext=(0.12*L3[ax_h],-0.06*L3[1]*math.cos(th)),
+                                arrowprops=dict(arrowstyle="->",color="#facc15" if im.dtype=="p" else "#38bdf8",lw=1.2),zorder=7)
         if shown:
             hand.append(Line2D([0],[0],color="#38bdf8",lw=3,ls=":",label="mask window: n profile"))
             hand.append(Line2D([0],[0],color="#facc15",lw=3,ls=":",label="mask window: p profile"))
@@ -18229,6 +18715,12 @@ class App(tk.Tk):
             if qty=="log10|J|":
                 return (np.where(semi,np.log10(np.sqrt(s["Jx"]**2+s["Jy"]**2+s["Jz"]**2)+1e-30),np.nan),
                         cmap_for("J"),"log₁₀|J| (A/cm²)")
+            if qty in SQTY:                                # 0.3.1: strain
+                k_,lb_=SQTY[qty]
+                if k_ not in s:
+                    return np.full_like(s["phi"],np.nan),cmap_for("phi"),lb_+" - none (no stress: Regions page → layers, SiGe)"
+                v_=np.where(semi,np.asarray(s[k_],float),np.nan)
+                return v_,cmap_for("phi" if k_ in ("sxx","syy","szz","dEc_s","dEv_s") else "mob"),lb_
             if qty in EQTY:
                 Em=emag(s)
                 with np.errstate(all="ignore"):
@@ -18275,7 +18767,7 @@ class App(tk.Tk):
             return np.where(semi,np.where(np.abs(Rt)>1e-30,np.log10(np.abs(Rt)+1e-30),np.nan),np.nan),cmap_for("R"),"log₁₀|R| (cm⁻³s⁻¹)"
         Q3,cmap,lbl=qcalc(s,s["semi"])
         pm=s.get("prism") if s.get("mesh")=="tri" else None
-        Qr=qcalc(s["raw"],s["raw"]["semi"])[0] if (pm is not None and "raw" in s and qty not in EQTY) else None
+        Qr=qcalc(s["raw"],s["raw"]["semi"])[0] if (pm is not None and "raw" in s and qty not in EQTY and qty not in SQTY) else None
         x,y,z=s["x"],s["y"],s["z"]
         sx,sy,sz=Nx//2,Ny//2,Nz//2
         if axis=="X": sx=pos
@@ -18287,7 +18779,8 @@ class App(tk.Tk):
         fin=Q3[np.isfinite(Q3)]
         vmin,vmax=(float(fin.min()),float(fin.max())) if fin.size else (0.,1.)
         if qty in ("log10|J gate|","log10 G avalanche","log10 G light"): vmin=max(vmin,vmax-8.)   # the top 8 decades
-        if qty in ("Ex","Ey","Ez"): vmax=max(abs(vmin),abs(vmax)); vmin=-vmax          # signed: white = 0
+        if qty in ("Ex","Ey","Ez") or qty in ("σxx stress","σyy stress","σzz stress","ΔEc strain","ΔEv strain"):
+            vmax=max(abs(vmin),abs(vmax),1e-12); vmin=-vmax                        # signed: white = 0
         if qty=="E / E_crit": vmin,vmax=0.,max(1.,vmax)
         if qty=="log10|E|": vmin=max(vmin,vmax-6.)
         if vmin==vmax: vmax=vmin+1e-10
@@ -19296,6 +19789,8 @@ class App(tk.Tk):
                    meta=self.tmeta,regs=[obj_dict(r) for r in self.regs],cons=[obj_dict(c) for c in self.cons],
                    sheets=[obj_dict(s) for s in self.sheets],defects=[d.to_dict() for d in self.defects],
                    **({"implants":[obj_dict(im) for im in self.implants]} if self.implants else {}),
+                   **({"layers":[layer_dict(l) for l in self.layers]} if self.layers else {}),
+                   **({"strain":self._strain_set()} if self.strain_mode.get()!="computed" else {}),
                    **({"paths":[dict(name=str(q["name"]),pts=[[float(c) for c in pt] for pt in q.get("pts") or []],
                                      smooth=bool(q.get("smooth",True))) for q in self.paths],
                        "path_plane":self.path_plane.get()} if self.paths else {}),
@@ -20843,6 +21338,7 @@ class App(tk.Tk):
         self._light_set(d.get("light"))
         self.implants=[Implant(**x) for x in (d.get("implants") or [])]
         self._paths_load(d.get("paths"),d.get("path_plane"))
+        self.layers=layers_load(d.get("layers")); self._strain_get(d.get("strain")); self._rfl(redraw=False)
         sw=d.get("sweep",{})
         self.ivS.set(sw.get("Vs",0.)); self.ivE.set(sw.get("Ve",1.)); self.ivN.set(sw.get("N",11)); self.bv_thr.set(sw.get("bv",0.))
         self.iv_cap.set(bool(sw.get("cap",False))); self.iv_capf.set(str(sw.get("capf","0") or "0"))

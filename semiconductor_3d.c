@@ -405,6 +405,13 @@ typedef struct {
     double tr_Sfl;                 /* density floor of the error norm (m^-3) */
     double tr_Cl, tr_Rl;           /* transient load: C (F) in series with the driven terminal, Rp (ohm) across it */
     double tr_Vo[3], tr_Vo_new;    /* the load's voltage at the held levels and at the last solve (V) */
+    /* 0.3.1 strain and SiGe (api3_set_strain; NULL = none): the band-edge
+       shifts as ln density factors, stn = -dEc/VT, stp = +dEv/VT (added to
+       qcn / qcp, which the MLDA rebuilds on top of them), and the low-field
+       mobility factors of the faces (k, k+e_ax), 6 per node (n x,y,z; p x,y,z;
+       tensor meshes only) */
+    double *stn, *stp;
+    float  *smu;
 } Dev;
 
 static Dev gdev;
@@ -1216,6 +1223,7 @@ static void free_dev(Dev *d){
     free(d->ion); d->ion=NULL;
     free(d->fdd); d->fdd=NULL;
     for(int q=0;q<6;q++){ free(d->fmu[q]); d->fmu[q]=NULL; }
+    free(d->stn); free(d->stp); free(d->smu); d->stn=d->stp=NULL; d->smu=NULL;
     d->xs=d->ys=d->zs=d->Lx=d->Ly=d->Lz=NULL;
     d->mat_idx=d->con_mask=d->gate_mask=NULL; d->kind=NULL;
     d->rob_k=NULL; d->rob_A=NULL; d->rob_c=NULL; d->n_rob=0;
@@ -1384,7 +1392,7 @@ static double mlda_factor(const Mat *m, double a, double b, int hole){
 #define WALL_REACH 40e-9                          /* factor = 1 beyond this */
 static void walls_tensor(Dev *d, int qc){
     const int Nx=d->Nx,Ny=d->Ny,Nz=d->Nz; size_t N=NN(d);
-    for(size_t k=0;k<N;k++){ d->qd[k]=1.; d->qcn[k]=d->qcp[k]=0.; }
+    for(size_t k=0;k<N;k++){ d->qd[k]=1.; d->qcn[k]=d->stn?d->stn[k]:0.; d->qcp[k]=d->stp?d->stp[k]:0.; }
     for(int ax=0;ax<3;ax++){
         int n = ax==0?Nx:(ax==1?Ny:Nz);
         const double *c = ax==0?d->xs:(ax==1?d->ys:d->zs);
@@ -1538,7 +1546,7 @@ static void walls_graph(Dev *d, int qc){
     size_t N=NN(d);
     #pragma omp parallel for schedule(static) if(N>PAR_MIN)
     for(size_t k=0;k<N;k++){
-        d->qd[k]=1.; d->qcn[k]=d->qcp[k]=0.;
+        d->qd[k]=1.; d->qcn[k]=d->stn?d->stn[k]:0.; d->qcp[k]=d->stp?d->stp[k]:0.;
         if(d->kind[k]!=K_SEMI) continue;
         const Mat *m=MK(d,k);
         for(int w=0;w<2;w++){
@@ -3355,6 +3363,11 @@ static void upd_mob_ref(Dev *d, const double *qn_, const double *qp_){
                     if(m->lb_on&1) mn=lombardi(m,mn,F,Nt,Dw,0,ic);
                     if(m->lb_on&2) mp=lombardi(m,mp,F,Nt,Dw,1,0.);
                 }
+            }
+            if(d->smu && !d->unstr){                /* 0.3.1: strain (piezoresistance) */
+                size_t N_=NN(d);
+                mn*=0.5*((double)d->smu[ax*N_+k]+(double)d->smu[ax*N_+kp]);
+                mp*=0.5*((double)d->smu[(3+ax)*N_+k]+(double)d->smu[(3+ax)*N_+kp]);
             }
             /* velocity saturation, tapered off in the barrier region of a
                metal contact (te_vsat_w): emitted carriers cross it hot */
@@ -5499,6 +5512,38 @@ void api3_set_models(int flags){ gdev.models=flags; gdev.have_solution=0; }
    core's node order; NULL: dark, no profile).  It counts in the
    semiconductor off the contacts' fixed nodes (ii_update).  Returns 0, -1
    before a grid. */
+/* 0.3.1: strain and SiGe.  dEc, dEv: band-edge shifts per node (eV, the
+   core's node order; + = up; NULL: none), fmu: 6 low-field mobility factors
+   per node (n along x, y, z, then p; NULL: 1).  The shifts enter the
+   densities like the quantum-confinement factors (they shift n_i, the
+   built-in potentials, V_th); the factors multiply the face mobilities
+   before velocity saturation (tensor meshes).  Returns 0, -1 before a grid. */
+double api3_set_strain(const double *dEc, const double *dEv, const double *fmu){
+    Dev *d=&gdev; if(!d->allocated || !d->qcn) return -1.;
+    size_t N=NN(d);
+    for(int c=0;c<2;c++){
+        const double *src = c==0 ? dEc : dEv;
+        double **dst = c==0 ? &d->stn : &d->stp;
+        double *qc = c==0 ? d->qcn : d->qcp;
+        if(!src){
+            if(*dst){ for(size_t k=0;k<N;k++) qc[k]-=(*dst)[k]; free(*dst); *dst=NULL; }
+            continue;
+        }
+        if(!*dst){ *dst=calloc(N,sizeof(double)); if(!*dst) return -1.; }
+        for(size_t k=0;k<N;k++){
+            const Mat *m=MK(d,k);
+            double v = d->kind[k]==K_SEMI && isfinite(src[k]) ? (c==0 ? -src[k] : src[k])/m->VT : 0.;
+            qc[k]+=v-(*dst)[k]; (*dst)[k]=v;
+        }
+    }
+    if(!fmu){ free(d->smu); d->smu=NULL; }
+    else {
+        if(!d->smu){ d->smu=malloc(6*N*sizeof(float)); if(!d->smu) return -1.; }
+        for(size_t q=0;q<6*N;q++){ double f=fmu[q]; d->smu[q]=(float)(isfinite(f)&&f>0. ? f : 1.); }
+    }
+    d->dirty=1;
+    return 0.;
+}
 double api3_set_gopt(const double *G){
     Dev *d=&gdev; if(!d->gopt) return -1.;
     size_t N=NN(d);
@@ -5957,8 +6002,8 @@ static double node_val(const Dev *d, int which, size_t k){
     case 0: return d->phi[k];
     case 1: return d->n[k];
     case 2: return d->p[k];
-    case 3: return kd==K_METAL? NAN : -d->phi[k]-m->chi-d->bgn[k]*m->VT;
-    case 4: return kd==K_METAL? NAN : -d->phi[k]-m->chi-m->Eg+d->bgn[k]*m->VT;
+    case 3: return kd==K_METAL? NAN : -d->phi[k]-m->chi-d->bgn[k]*m->VT-(d->stn?d->stn[k]:0.)*m->VT;
+    case 4: return kd==K_METAL? NAN : -d->phi[k]-m->chi-m->Eg+d->bgn[k]*m->VT+(d->stp?d->stp[k]:0.)*m->VT;
     case 5: return kd==K_INS? NAN : -d->phi_n[k]-d->Cref;
     case 6: return kd==K_INS? NAN : -d->phi_p[k]-d->Cref;
     case 7: return d->Jx[k];
@@ -5982,8 +6027,8 @@ static double node_val(const Dev *d, int which, size_t k){
     case 25: return node_Jc(d,k,2,1);             /* Jp_z */
     case 26: return d->kind[k]==K_SEMI ? niK(d,k) : 0.;  /* effective ni */
     case 27: return d->kind[k]==K_SEMI ? d->tg[k] : 0.;  /* gate tunnelling J (A/m^2) */
-    case 28: return d->kind[k]==K_SEMI ? -(d->qcn[k]-(d->imgn?d->imgn[k]:0.))*m->VT : NAN;  /* quantum potential, electrons (eV) */
-    case 29: return d->kind[k]==K_SEMI ? -(d->qcp[k]-(d->imgp?d->imgp[k]:0.))*m->VT : NAN;  /* quantum potential, holes (eV) */
+    case 28: return d->kind[k]==K_SEMI ? -(d->qcn[k]-(d->imgn?d->imgn[k]:0.)-(d->stn?d->stn[k]:0.))*m->VT : NAN;  /* quantum potential, electrons (eV) */
+    case 29: return d->kind[k]==K_SEMI ? -(d->qcp[k]-(d->imgp?d->imgp[k]:0.)-(d->stp?d->stp[k]:0.))*m->VT : NAN;  /* quantum potential, holes (eV) */
     case 30: return d->kind[k]==K_SEMI ? d->qd[k] : NAN;          /* distance to interface (m) */
     case 31: case 32: {                                            /* trapped charge / trap density (m^-3) */
         if(d->kind[k]!=K_SEMI) return NAN;
