@@ -31,10 +31,10 @@ python3 semiagent.py info       # version, core, CPU threads (builds the core on
    what the user wants to learn (an I-V curve, breakdown, a comparison, a trend). Ask only
    when a wrong guess is expensive; otherwise state your reading and proceed.
 2. **Start from the closest thing that already works.**
-   - `python3 semiagent.py templates --search "<words>"` - 91 tested templates (diodes,
-     a Zener, BJTs, MOSFETs, FinFET/GAA, CMOS, JFET, HEMTs, VDMOS/LDMOS/trench/superjunction/IGBT,
-     SiC/GaN power, solar cells and photodiodes under light, LEDs, defects, circuits,
-     self-heating); `show "<name>"` explains one: what it is (Device), what Run and Sweep do,
+   - `python3 semiagent.py templates --search "<words>"` - 97 tested templates (diodes,
+     a Zener, BJTs, MOSFETs, FinFET/GAA, CMOS, 65 nm planar CMOS from process implants with
+     halo and strain, JFET, HEMTs, VDMOS/LDMOS/trench/superjunction/IGBT, SiC/GaN power, solar
+     cells and photodiodes under light, LEDs, defects, circuits, self-heating); `show "<name>"` explains one: what it is (Device), what Run and Sweep do,
      where to look, the numbers to expect, what to try, its limits and sources.
    - `python3 semiagent.py families` - parametric generators: `pn`, `pin`, `schottky`,
      `moscap`, `nmos`, `pmos`, `npn`, `pnp`, `resistor`; `families <name>` lists parameters.
@@ -224,6 +224,23 @@ runaway, SOI LDMOS). The sweep after it runs at the ambient (isothermal). The ce
 the die: lateral spreading and the package belong in the sinks' R_th, and a tiny cell
 given a die's R_th per area runs too hot (its power density is the cell's, not that of a
 die with space between its devices). Phase 1 has no thermal transients (Z_th).
+
+## Process implants, strain, hot carriers, paths (0.3.1)
+
+- Planar MOSFETs from their process: `implants[]` by recipe (`species`, `energy` keV, `dose`,
+  `tilt`, `nrot`, `masks` [a0,a1,b0,b1,h] for the gate stack, `ann_T`/`ann_t`); start from the
+  `65nm …` templates. The range table is approximate (~15-20 %): when the user has SRIM or
+  measured numbers, type the profile by `peak`, `Rp`, `Lv` instead. Recipe implants are capped
+  at the active limit (As 3e20, B 2e20). A mask that should span the whole width must reach the
+  cell's edge (0 … beyond Lz).
+- Strain: `layers[]` (films above y = 0, `stress` GPa + tensile) and `regs[].xge` (SiGe).
+  Keep SiGe inside the p+ source/drain - at the channel its band step cuts the current.
+  `strain: {"typed": [sxx, syy, szz]}` overrides the elastic solve. Expect +5-20 % on-current,
+  more in the linear region (velocity saturation takes part of the gain).
+- Hot carriers: `semiagent.py hot DEVICE --bias Drain=V [--age t1,t2,...]`. Quote I_g / I_D and
+  I_sub / I_D from it, not the solver's avalanche current in channels below ~100 nm (the local
+  model overrates it). Ageing's K and n are placeholders until fitted to measured ΔV_th; say so.
+- Bands or fields along a curve: `semiagent.py cut DEVICE --path 'x,y,z; ...'` (nm) -> CSV.
 
 ## Habits that prevent wrong answers
 
