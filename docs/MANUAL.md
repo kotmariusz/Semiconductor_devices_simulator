@@ -1434,6 +1434,10 @@ sets the defaults and your choices override them.
 
 `python3 validate.py` runs 439 checks against closed-form theory (about 34 min
 on two cores); `--templates` adds section 9: all 536 checks in about 38 min.
+`python tests/check_release.py` runs the release checks on your computer
+(sections 42-43, every section's first checks, the agent and platform tests,
+the GUI smoke test's main steps, the 65 nm templates' numbers; about 25 min,
+`--full` about 1.5 h) and writes one short report, `check_release_output.txt`.
 Each check prints PASS/FAIL with its tolerance, and the script doubles as an
 example of driving the core without the interface. The references are in
 [SOURCES](SOURCES.md).
