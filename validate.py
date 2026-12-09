@@ -6,7 +6,7 @@ Every section builds a device directly on the C core, solves it and compares
 the result with closed-form semiconductor theory.  Each check prints PASS or
 FAIL with the tolerance used; the script exits non-zero if anything fails.
 
-    python3 validate.py                 # sections 1-8, 10-41 (about 35 minutes on 4 cores)
+    python3 validate.py                 # sections 1-8, 10-43 (about 40 minutes on 4 cores)
     python3 validate.py --quick         # the first checks of every section (a few minutes)
     python3 validate.py --only 3,10     # selected sections
     python3 validate.py --templates     # + section 9: every GUI template solves
@@ -3166,6 +3166,134 @@ def s41_final_round():
           f"(from {vt:.2f} V to {vz:.3g} V) [{time.time() - t:.0f} s]")
 
 
+def s42_fields_implants():
+    print("42. 0.3.1 fields, paths and process implants: the field of a p-n junction against the depletion "
+          "approximation, the field-line breakdown estimate, a path cut against the line cut, implant dose "
+          "conservation (tilt, rotations, anneal), the gate's shadow, the active limit, an open mask edge")
+    t = time.time()
+    # (1) PN Diode template at -5 V: peak field and the breakdown estimate (simulated BV 20.8 V, section 41)
+    d = M.TEMPLATES["PN Diode"](); cons = d["cons"]
+    M.setup_device(d, models=d.get("models", M.M_DEFAULT))
+    v = [0.] * len(cons); kn = [k for k, c in enumerate(cons) if c.V != 0.] or [0]
+    ok, _ = M.run_point(cons, [], None, v); s = M.pull()
+    s["dev"] = dict(regs=d["regs"], cons=cons, L=(d["Lx"], d["Ly"], d["Lz"])); s["T"] = 300.
+    Ex, Ey, Ez = M.efield(s); Em = float(np.nanmax(np.sqrt(Ex ** 2 + Ey ** 2 + Ez ** 2)))
+    N = [abs(r.doping) for r in d["regs"] if r.mat == "Si"]
+    Na, Nd = max(N), min(N) if len(N) > 1 else max(N)
+    Na, Nd = sorted(N)[-1], sorted(N)[0]
+    ni = 1e10; Vbi = 0.02585 * math.log(Na * Nd / ni ** 2)
+    eps = 11.7 * 8.854e-14
+    Ed = math.sqrt(2 * 1.602e-19 * Vbi / eps * Na * Nd / (Na + Nd))
+    check(42, "p-n junction at 0 V: the peak field against the depletion approximation", Em, Ed, 0.25, "rel",
+          f"(N_A {Na:.1e}, N_D {Nd:.1e}, V_bi {Vbi:.3f} V)")
+    for k in range(len(cons)):
+        v[k] = cons[k].V
+    ok, _ = M.run_point(cons, [], None, [-5. if c.V < 0 else (5. if c.V > 0 else 0.) for c in cons])
+    s = M.pull(); s["dev"] = dict(regs=d["regs"], cons=cons, L=(d["Lx"], d["Ly"], d["Lz"])); s["T"] = 300.
+    r = M.field_line_bv(s, 300.)
+    bv = (r["drop_bd"] - r["drop"] + 5.) if r and r.get("drop_bd") else float("nan")
+    check(42, "PN Diode: the breakdown estimate from one solution at 5 V reverse (simulated 20.8 V)", bv, 16., 26.,
+          "range", f"(ionisation integral {r['I'] if r else float('nan'):.3g} at 5 V)")
+    # (2) a straight path along x through the device's middle against the nodal values on that line
+    x, y, z = s["x"], s["y"], s["z"]; j = len(y) // 2; l = len(z) // 2
+    pc = M.path_cut(s, [[x[0], y[j], z[l]], [x[-1], y[j], z[l]]], False)
+    Ec = M.path_values(s, pc, s["Ec"]); ref = np.interp(pc["P"][:, 0], x, s["Ec"][l, j, :])
+    check(42, "a straight path cut reproduces the nodal Ec along that line", float(np.nanmax(np.abs(Ec - ref))), 0.,
+          2e-3, "abs", "(eV)")
+    # (3) implants: dose, shadow, active limit, open mask edge
+    L3 = (2000., 1000., 400.)
+    z_ = np.linspace(0., 1000., 20001)
+    def dose(im, xx=1000., zz=200.):
+        P = np.c_[np.full_like(z_, xx), z_, np.full_like(z_, zz)]
+        return float(np.trapezoid(im.conc(P, L3), z_ * 1e-7))
+    for kw, nm in ((dict(), "straight in"), (dict(tilt=30., nrot=4), "tilted 30° in four rotations"),
+                   (dict(tilt=7., ann_T=1050., ann_t=10.), "tilted 7° and annealed 1050 °C 10 s")):
+        im = M.Implant(species="As", energy=20., dose=2e14, **kw)
+        check(42, f"implant As 20 keV 2e14, {nm}: the dose under a wide window", dose(im), 2e14, 0.02, "rel")
+    h = 100.; im = M.Implant(species="B", energy=5., dose=1e14, tilt=30., nrot=1, masks=[(900., 1000., 0., 1e9, h)])
+    sh = h * math.tan(math.radians(30.))
+    c_in = dose(im, 1000. + 0.5 * sh); c_out = dose(im, 1000. + sh + 60.)
+    check(42, "a 30° beam behind a 100 nm gate: the shadow (57.7 nm) holds under 5 % of the dose", c_in / 1e14, 0., 0.05,
+          "range", f"(beyond it {c_out / 1e14:.3f} of the dose)")
+    check(42, "... beyond the shadow the full dose", c_out, 1e14, 0.03, "rel")
+    im = M.Implant(species="As", energy=20., dose=3e15)
+    nd, na = M.implant_conc([im], np.array([[1000., im.Rp, 200.]]), L3)
+    check(42, "As 3e15: capped at its active limit 3e20 cm-3", float(nd[0]), 3e20, 1e-9, "rel",
+          f"(chemical peak {im.peak:.2e})")
+    im = M.Implant(species="As", energy=20., dose=3e15, masks=[(900., 1100., 0., 1e9, 100.)])
+    P = np.array([[1000., im.Rp, 0.], [1000., im.Rp, 200.]])
+    c = im.conc(P, L3)
+    check(42, "a mask from z = 0 to beyond the cell blocks at the z = 0 face too (open edge)", float(c[0] / im.peak),
+          0., 1e-6, "abs")
+    print(f"   [{time.time() - t:.0f} s]")
+
+
+def s43_strain_hot_65nm():
+    print("43. 0.3.1 strain, hot carriers and the 65 nm templates: a SiGe film against the biaxial stress, "
+          "piezoresistance at small stress, the hot-carrier damage law and V_th extraction, the substrate current, "
+          "the 65 nm NMOS / PMOS numbers, halo, liner and eSiGe")
+    import semistrain as ST, semihot as HC
+    t = time.time()
+    # (1) a pseudomorphic Si0.75Ge0.25 film on Si held at the side faces: sxx = szz = -M eps0, syy = 0
+    xg = 0.25
+    d = dict(Lx=200., Ly=200., Lz=100., Nx=21, Ny=41, Nz=2, dense_x=[], dense_y=[0., 20.], dense_z=[],
+             regs=[M.Reg("Si", 0, 0, 0, 200, 200, 100, "p", 1e16, "substrate"),
+                   M.Reg("Si", 0, 0, 0, 200, 20, 100, "p", 1e16, "SiGe", xge=xg)],
+             cons=[M.con_full(2, 0, 0., "top"), M.con_full(3, 0, 0., "bottom")], strain=dict(on=True, typed=None))
+    M.setup_device(d, models=M.M_DEFAULT); M.run_point(d["cons"], [], None, [0., 0.]); s = M.pull()
+    c11, c12, _ = ST.sige_C(xg); Mb = c11 + c12 - 2 * c12 ** 2 / c11; e0 = ST.sige_mismatch(xg)
+    j = int(np.argmin(np.abs(s["y"] - 10.))); i = len(s["x"]) // 2
+    check(43, "SiGe 25 % film on Si: sxx against -M eps0 (biaxial modulus of the alloy)", float(s["sxx"][0, j, i]),
+          -Mb * e0, 0.05, "rel", f"(M {Mb:.1f} GPa, eps0 {e0:.4f})")
+    check(43, "... and no vertical stress at the free surface side (syy)", float(s["syy"][0, j, i]), 0., 0.05, "abs", "(GPa)")
+    # (2) piezoresistance at 100 MPa along [110] (Smith 1954)
+    sig = np.zeros((1, 6)); sig[0, 0] = -0.1
+    fp = float(ST.mobility_factors(sig)[3, 0]); pl = 0.5 * sum(ST.PI_P) * 1e-11 * 1e8
+    check(43, "hole mobility under -100 MPa along [110]: 1 + pi_l |sigma|", fp, 1. + pl, 0.002, "rel")
+    sig[0, 0] = 0.1
+    fn = float(ST.mobility_factors(sig)[0, 0]); pln = 0.5 * sum(ST.PI_N) * 1e-11 * 1e8
+    check(43, "electron mobility under +100 MPa along [110]: 1 - pi_l sigma", fn, 1. - pln, 0.002, "rel")
+    # (3) hot-carrier damage law, V_th extraction
+    r = dict(ID=1e-4, Epar=np.array([2e5, 4e5]), x=np.array([0., 1.]))
+    a, b = HC.dnit_profile(r, 1.), HC.dnit_profile(r, 4.)
+    check(43, "interface traps grow as t^0.5", float(b[1] / a[1]), 2., 1e-9, "rel")
+    V = np.linspace(0., 1.2, 61); Vt, Vd = 0.35, 0.05
+    I = np.where(V > Vt + Vd / 2, 1e-4 * (V - Vt - Vd / 2) * Vd, 0.) + 1e-12
+    check(43, "V_th by max-g_m extrapolation on an ideal linear curve", HC.vth_gm(V, I, Vd)[0], Vt, 1e-3, "abs")
+    # (4) the 65 nm NMOS: numbers, the halo, the hot-carrier substrate current against the solver's avalanche
+    def fom(t_, sg=1.):
+        cons = t_["cons"]; M.setup_device(t_, models=t_.get("models", 255))
+        def tr(VD):
+            v = [0., VD, 0., 0.]; M.run_point(cons, [], None, v)
+            R = M.run_sweep(cons, [2], 0., sg * 1.2, 13, vapp=v, refine=False)
+            return np.abs(np.asarray(R["V"])), np.abs(np.asarray(R["I"])[:, 1]) / (t_["Lz"] * 1e-3)
+        V, Il = tr(sg * 0.05); vt = HC.vth_gm(V, Il, 0.05)[0]; V2, Is = tr(sg * 1.2)
+        return vt, Is[-1] * 1e6, Is[0]
+    vt, ion, ioff = fom(M._mos65("n"))
+    check(43, "65nm NMOS: V_th (V_D = 0.05 V, max g_m)", vt, 0.30, 0.43, "range")
+    check(43, "65nm NMOS: on-current at 1.2 V (uA/um)", ion, 400., 650., "range")
+    check(43, "65nm NMOS: off-current at 1.2 V (A/um)", ioff, 1e-11, 1e-8, "range")
+    vt0, ion0, ioff0 = fom(M._mos65("n", halo=False))
+    check(43, "65nm NMOS without the halo: V_th lower by more than 0.2 V", vt - vt0, 0.2, 1., "range")
+    vtL, _, _ = fom(M._mos65("n", liner=1.5))
+    _, ionL, _ = fom(M._mos65("n", liner=1.5))
+    check(43, "65nm NMOS: a tensile liner raises the on-current", ionL / ion, 1.02, 1.3, "range")
+    vtp, ionp, ioffp = fom(M._mos65("p"), -1.)
+    check(43, "65nm PMOS: |V_th|", vtp, 0.18, 0.35, "range")
+    check(43, "65nm PMOS: on-current below the NMOS's", ionp / ion, 0.4, 0.9, "range")
+    _, ions, _ = fom(M._mos65("p", sige=0.25), -1.)
+    check(43, "65nm PMOS: eSiGe raises the on-current by 10-30 %", ions / ionp, 1.10, 1.30, "range")
+    t_ = M._mos65("n"); cons = t_["cons"]
+    M.setup_device(t_, models=255 | M.M_II); M.run_point(cons, [], None, [0., 1.5, 1.5, 0.]); s = M.pull()
+    s["dev"] = dict(regs=t_["regs"], cons=cons, L=(t_["Lx"], t_["Ly"], t_["Lz"]))
+    h = HC.lucky(s, cons, drain="Drain")
+    # (the solver's local-field avalanche gives I_sub / I_D ~ 0.2 here: a local ionisation rate overrates a
+    # 45 nm channel, whose carriers cannot hold the peak field's energy - the lucky-electron estimate caps it)
+    check(43, "65nm NMOS at 1.5 V: the lucky-electron I_sub / I_D (energy-capped) in 1e-7 ... 1e-2",
+          h["Isub"] / h["ID"], 1e-7, 1e-2, "range", f"(the local avalanche model: {h['Isub_sim'] / h['ID']:.2g})")
+    check(43, "... and the gate current far below it (I_g / I_sub < 1e-4)", h["Ig"] / h["Isub"], 0., 1e-4, "range")
+    print(f"   [{time.time() - t:.0f} s]")
+
 SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking, 5: s5_hetero,
             6: s6_mos, 7: s7_nmos, 8: s8_bjt, 9: s9_templates, 10: s10_cmos_finfet,
             11: s11_tunnelling, 12: s12_mlda_lombardi, 13: s13_prism_mesh, 14: s14_metal_contacts,
@@ -3176,7 +3304,7 @@ SECTIONS = {1: s1_equilibrium, 2: s2_reverse, 3: s3_forward, 4: s4_sic_blocking,
             27: s27_newton, 28: s28_bjt_design, 29: s29_circuits, 30: s30_switching, 31: s31_netlist_cycles,
             32: s32_tune_calibrate, 33: s33_btbt, 34: s34_light, 35: s35_weighted_currents,
             36: s36_trap_dynamics, 37: s37_current_drive, 38: s38_small_signal_ac, 39: s39_fermi_dirac, 40: s40_self_heating,
-            41: s41_final_round}
+            41: s41_final_round, 42: s42_fields_implants, 43: s43_strain_hot_65nm}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3186,7 +3314,7 @@ if __name__ == "__main__":
                     help="only the first checks of every section (a smoke test of the physics, a few minutes)")
     a = ap.parse_args()
     QUICK = 2 if a.quick else 0
-    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41] + ([9] if a.templates else [])
+    sel = [int(s) for s in a.only.split(",") if s.strip()] or [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43] + ([9] if a.templates else [])
     T0 = time.time(); times = []
     for s in sel:
         t = time.time()

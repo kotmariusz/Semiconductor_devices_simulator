@@ -1070,6 +1070,9 @@ class Implant:
             st0=math.sqrt((dL*c)**2+(dR*s_)**2); sp0=dL
             sv=math.sqrt(sv0**2+2.*Dt)
             peak=self.dose/(math.sqrt(2.*math.pi)*sv*1e-7)
+            # the whole dose stays in the silicon: as implanted, the Gaussian's part above the surface
+            # is folded back in by the normalisation; after an anneal the reflecting image term does it
+            if not Dt>0.: peak/=max(1.-0.5*math.erfc(Rv/(math.sqrt(2.)*sv)),1e-3)
         else:
             Rv=self.Rp; sv0=max(self.Lv,1e-6)/math.sqrt(2.)
             sl=self.sig_l if self.sig_l>0. else max(self.lat*self.Lv,1e-6)/math.sqrt(2.)

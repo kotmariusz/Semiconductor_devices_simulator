@@ -685,6 +685,67 @@ try:
         app._reset_window(); pump(0.6)
     step("drawer, text size, fill screen", window)
 
+    def fields031():                     # 0.3.1: field maps, contour lines, slicer field and strain, paths
+        app._load("PN Diode"); pump(0.4); app._run(); wait()
+        for tab in (app.tf, app.tc, app.ts):
+            app.nb.select(tab); pump(0.4)
+        for m in M.FI_MAPS:
+            app.fi_map.set(m); app._upd_fi_plot(); pump(0.2)
+        app.fi_flines.set(True); app.fi_comp.set(True); app.fi_crit.set(True); app._upd_fi_plot(); pump(0.3)
+        for k in ("ln_depl", "ln_eq", "ln_iso", "ln_junc"): getattr(app, k).set(True)
+        app._lines_changed(); pump(0.4)
+        for q in M.EQTY:
+            app.sl_qty.set(q); app._upd_slice(); pump(0.2)
+        for k in ("ln_depl", "ln_eq", "ln_iso"): getattr(app, k).set(False)
+        app._lines_changed(); pump(0.2)
+        s = app.sol; x, y = s["x"], s["y"]; zc = float(s["z"][len(s["z"]) // 2])
+        p = app._path_get(True)
+        p["pts"] = [[float(x[1]), float(y[1]), zc], [float(x[len(x) // 2]), float(y[len(y) // 3]), zc],
+                    [float(x[-2]), float(y[len(y) // 2]), zc]]
+        app._path_changed(); pump(0.3)
+        for tab, var, upd in ((app.tb, app.bd_axis, app._upd_band_axis), (app.tc, app.cur_axis, app._upd_curr_axis),
+                              (app.tf, app.fi_axis, app._upd_fi_axis)):
+            app.nb.select(tab); var.set("Path"); upd(); pump(0.4)
+        js = app._device_json(); M.check_device_json(js)
+        assert js.get("paths") and js["paths"][0]["pts"], "the path travels with the device file"
+        app.nb.select(app.td); app.sec_dop.set(True); app._ddev(); pump(0.4)
+        assert "ionisation integral" in app.res_fld.cget("text") or app.res_fld.cget("text") == "", app.res_fld.cget("text")
+        for tab, var, upd in ((app.tb, app.bd_axis, app._upd_band_axis), (app.tc, app.cur_axis, app._upd_curr_axis),
+                              (app.tf, app.fi_axis, app._upd_fi_axis)):
+            var.set("X"); upd(); pump(0.2)
+    step("0.3.1 plots: field maps and the critical field, contour lines, slicer field, a path cut, doping map", fields031)
+
+    def cmos65():                        # 0.3.1: process implants, layers, strain, 65 nm templates, halo grid
+        app._load("65nm PMOS, embedded SiGe source/drain"); pump(0.4)
+        assert app.implants and app.layers and any(getattr(r, "xge", 0) for r in app.regs), "implants, layers, SiGe"
+        app._run(); wait()
+        assert "CONVERGED" in app.sv.get() and "NOT" not in app.sv.get(), app.sv.get()
+        assert app.sol.get("strain") and "sxx" in app.sol, "the stress of the solution"
+        for q in M.SQTY:
+            app.sl_qty.set(q); app._upd_slice(); pump(0.2)
+        app.nb.select(app.td); app._ddev(); pump(0.4)
+        js = app._device_json(); M.check_device_json(js)
+        assert js.get("layers") and js.get("implants"), "layers and implants in the file (strain: only when not 'computed')"
+        d2 = M.device_from_json(js)[0]; assert len(d2["layers"]) == len(app.layers)
+        app.strain_mode.set("typed"); app.strain_typed.set("-0.5, 0, 0"); pump(0.1)
+        assert app._strain_set() == dict(on=True, typed=[-0.5, 0., 0.]), app._strain_set()
+        app.strain_mode.set("computed"); pump(0.1)
+        app._cmp_halo_open(); pump(2.0)
+        assert app._cmp.get("title") == M.HALO_CMP_TITLE and len(app._cmp_data) == 10, len(app._cmp_data)
+        app._cmp_top.destroy(); pump(0.3)
+    step("0.3.1 65 nm CMOS: implants, layers and SiGe, the stress in the slicer, typed stress, the halo grid", cmos65)
+
+    def hot031():                        # 0.3.1: hot carriers - gate current now, a short ageing run
+        app._load("65nm NMOS (halo, LDD, spacers)"); pump(0.4); app._run(); wait()
+        app._hot_win(); pump(0.4)
+        app._hot_now(); pump(0.4)
+        assert app._hot_last and app._hot_last["lucky"]["ID"] > 0, "gate current at this bias"
+        v = app._hot_vars; v["times"].set("1e3, 1e5"); v["mN"].set("7"); v["VG"].set("1.2"); v["VD"].set("1.8")
+        app._hot_age(); wait(600)
+        A = app._hot_last.get("age"); assert A and len(A["rows"]) == 2, "ageing rows"
+        app._hot_top.destroy(); pump(0.2)
+    step("0.3.1 hot carriers: the lucky-electron gate current, a short ageing run", hot031)
+
     def buttons():
         b = app.b_run   # a toolbar button: disabled while busy, invokable when idle
         assert str(b.cget("state")) in ("normal", "active"), b.cget("state")

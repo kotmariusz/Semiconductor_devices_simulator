@@ -560,11 +560,51 @@ def t_selfheat():
     check("check: self-heating without a heat sink is an error (selfheat.nosink)", "selfheat.nosink" in codes, str(codes)[:200])
 
 
+def t_031():
+    section("17. Paths, process implants, strain and hot carriers (0.3.1)")
+    exe = [sys.executable, os.path.join(HERE, "semiagent.py")]
+    out = os.path.join(TMP, "cut.csv")
+    r = subprocess.run(exe + ["cut", "PN Diode", "--path", "10,20,100; 500,120,100; 990,180,100", "--out", out, "--json"],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout); ok = js["converged"] and js["samples"] > 20 and os.path.isfile(out)
+        with open(out, encoding="utf-8") as f:
+            head = [ln for ln in f if not ln.startswith("#")][0]
+        ok = ok and head.startswith("s_nm,x_nm,y_nm,z_nm,Ec_eV") and "E_along_Vcm" in head
+    except Exception as e:
+        ok = False; head = str(e)
+    check("cut: a smooth path through the PN Diode -> CSV with the bands and the field along it", ok,
+          (r.stderr.strip()[-200:] or head[:120]))
+    r = subprocess.run(exe + ["hot", "65nm NMOS (halo, LDD, spacers)", "--bias", "Drain=1.5", "--json"],
+                       capture_output=True, text=True, encoding="utf-8")
+    try:
+        js = json.loads(r.stdout)
+        ok = js["converged"] and 0 < js["Ig_A"] < js["Isub_est_A"] < js["ID_A"] and js["Em_Vcm"] > 1e5
+    except Exception as e:
+        ok = False; js = {"error": str(e)}
+    check("hot: the 65 nm NMOS at V_D = 1.5 V - 0 < I_g < I_sub < I_D, a peak field above 1e5 V/cm", ok,
+          (r.stderr.strip()[-200:] or str({k: js.get(k) for k in ("Ig_A", "Isub_est_A", "ID_A", "Em_Vcm")})))
+    t = M._mos65("p", sige=0.25); js = M.template_device_json("x", t)
+    M.check_device_json(js)
+    d = M.device_from_json(json.loads(json.dumps(js)))[0]
+    ok = (len(d["layers"]) == len(t["layers"]) and len(d["implants"]) == len(t["implants"]) and
+          any(getattr(q, "xge", 0.) == 0.25 for q in d["regs"]) and d["implants"][0].species == t["implants"][0].species)
+    check("device file: layers, recipe implants (species, tilt, rotations, masks, anneal) and SiGe travel", ok)
+    bad = dict(js, layers=[dict(mat="Si3N4", x0=0, x1=10, z0=0, z1=1e9, h0=5, h1=2, stress=1.)])
+    try:
+        M.check_device_json(bad); ok = False
+    except ValueError:
+        ok = True
+    check("device file: a layer whose top lies below its bottom is refused", ok)
+    names = [k for k in M.TEMPLATES if k.startswith("65nm")]
+    check("six 65 nm templates, each with an A/B variant", len(names) == 6 and all(k in M.TEMPLATE_VARIANTS for k in names),
+          ", ".join(names))
+
 if __name__ == "__main__":
     t0 = time.time()
     try:
         for fn in (t_materials, t_mobility, t_breakdown, t_templates, t_families, t_pn_physics, t_derive, t_grid,
-                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat):
+                   t_waveform, t_transient, t_cli, t_029, t_0210, t_ac, t_fd, t_selfheat, t_031):
             fn()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
