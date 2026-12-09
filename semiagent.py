@@ -5206,6 +5206,122 @@ def info():
 # ══════════════════════════════════════════════════════════════════════
 #  COMMAND LINE
 # ══════════════════════════════════════════════════════════════════════
+def _parse_points(txt):
+    """'x,y,z; x,y,z; ...' (nm) -> [[x, y, z], ...]."""
+    pts = []
+    for q in str(txt).replace("\n", ";").split(";"):
+        q = q.strip()
+        if not q:
+            continue
+        v = [float(a) for a in q.replace(" ", ",").split(",") if a.strip()]
+        if len(v) != 3:
+            raise AgentError(f"a path point needs x, y, z (nm): '{q}'")
+        pts.append(v)
+    return pts
+
+
+def cut_device(spec, path=None, name=None, straight=False, bias=None, out=None, threads=None, log=None):
+    """0.3.1: solve a device's bias point and sample it along a path (a
+    polyline or a smooth curve through points, nm) - the Bands tab's Path mode
+    without a window.  The path comes from --path or from the device's saved
+    paths (the first, or the one named).  Writes a CSV (distance along the
+    path, the point, its region, Ec, Ev, Efn, Efp, phi, n, p, net doping,
+    |E|, the field along the path, the critical field) and returns a summary
+    with the field-line breakdown estimate."""
+    log = log or (lambda *a: None)
+    d, src = load_device(spec)
+    t, solver, models, T, graded = unpack(d)
+    cons = t["cons"]
+    if bias:
+        groups = [k for k, _ in M.con_groups(cons)]
+        for pair in bias.split(","):
+            k, v = [x.strip() for x in pair.split("=")]
+            hit = [c for c in cons if c.label == k or (c.net and c.net == k)]
+            if not hit:
+                raise AgentError(f"no contact or net '{k}' ({', '.join(groups)})")
+            for c in hit:
+                c.V = float(v)
+    saved = d.get("paths") or []
+    if path:
+        pts = _parse_points(path); pname = "path"; smooth = not straight
+    else:
+        if not saved:
+            raise AgentError("no path: give --path 'x,y,z; x,y,z; ...' (nm) or save one with the device "
+                             "(Bands tab → Path, then File → Save device)")
+        q = next((q for q in saved if q.get("name") == name), None) if name else saved[0]
+        if q is None:
+            raise AgentError(f"no saved path '{name}' ({', '.join(str(x.get('name')) for x in saved)})")
+        pts = [list(map(float, pt)) for pt in q.get("pts") or []]; pname = q.get("name") or "path"
+        smooth = bool(q.get("smooth", True)) and not straight
+    if len(pts) < 2:
+        raise AgentError("a path needs 2 points or more")
+    L3 = (t["Lx"], t["Ly"], t["Lz"])
+    for pt in pts:
+        if not all(-1e-6 <= pt[i] <= L3[i] + 1e-6 for i in range(3)):
+            raise AgentError(f"path point {pt} lies outside the device (0..{L3[0]:g}, 0..{L3[1]:g}, 0..{L3[2]:g} nm)")
+    if threads:
+        M.api_threads(int(threads))
+    flt = []
+    sw = d.get("sweep") or {}
+    fkey = sw.get("flt")
+    if fkey not in (None, "", "(none)"):
+        flt = M.group_of(cons, fkey)
+    log(f"solving the bias point of {d.get('name') or 'device'} ...")
+    M.api_unstop()
+    M.setup_device(t, solver=solver, models=models, T=T, graded=graded)
+    ok, Vx = M.run_point(cons, flt, None, [float(c.V) for c in cons])
+    s = M.pull(); s["dev"] = dict(regs=t["regs"], cons=cons, L=L3); s["T"] = T
+    pc = M.path_cut(s, pts, smooth)
+    Ex, Ey, Ez = M.efield(s); Em = np.sqrt(Ex ** 2 + Ey ** 2 + Ez ** 2)
+    v = lambda F: M.path_values(s, pc, F)
+    exs, eys, ezs = v(Ex), v(Ey), v(Ez); Tn = pc["t"]
+    cols = dict(s_nm=pc["s"], x_nm=pc["P"][:, 0], y_nm=pc["P"][:, 1], z_nm=pc["P"][:, 2],
+                Ec_eV=v(s["Ec"]), Ev_eV=v(s["Ev"]), Efn_eV=v(s["Efn"]), Efp_eV=v(s["Efp"]), phi_V=v(s["phi"]),
+                n_cm3=v(s["n"]), p_cm3=v(s["p"]), Nnet_cm3=v(s["Nnet"]), E_Vcm=v(Em),
+                E_along_Vcm=exs * Tn[:, 0] + eys * Tn[:, 1] + ezs * Tn[:, 2], Ecrit_Vcm=v(M.crit_map(s, T)))
+    regs = t["regs"]; own = pc["own"]
+    reg = [regs[k].label if (own is not None and 0 <= k < len(regs)) else "" for k in (own if own is not None else [-1] * len(pc["s"]))]
+    out = out or (_safe(d.get("name") or "device") + "_cut.csv")
+    with open(out, "w", encoding="utf-8", newline="") as f:
+        f.write("# SemiSim 3D path cut: " + (d.get("name") or "device") + f", path '{pname}' "
+                + ("smooth" if smooth else "straight") + ", points (nm) "
+                + "; ".join(",".join(f"{c:g}" for c in pt) for pt in pts) + "\n")
+        f.write("# bias " + ", ".join(f"{c.label}={c.V:g} V" for c in cons) + f", {'converged' if ok else 'NOT converged'}\n")
+        f.write(",".join(list(cols) + ["region"]) + "\n")
+        for i in range(len(pc["s"])):
+            f.write(",".join(f"{cols[k][i]:.6g}" for k in cols) + "," + reg[i].replace(",", " ") + "\n")
+    r = M.field_line_bv(s, T)
+    with np.errstate(all="ignore"):
+        Ecv = cols["Ec_eV"]; k = int(np.nanargmax(np.nan_to_num(cols["E_Vcm"], nan=-1.)))
+        ratio = cols["E_Vcm"] / cols["Ecrit_Vcm"]
+    res = dict(device=d.get("name"), source=src, converged=bool(ok), path=pname, smooth=smooth, points=pts,
+               length_nm=float(pc["s"][-1]), samples=int(len(pc["s"])), csv=os.path.abspath(out),
+               Ec_min_eV=float(np.nanmin(Ecv)) if np.isfinite(Ecv).any() else None,
+               Ec_max_eV=float(np.nanmax(Ecv)) if np.isfinite(Ecv).any() else None,
+               E_peak_Vcm=float(cols["E_Vcm"][k]), E_peak_at_nm=float(pc["s"][k]),
+               E_over_Ecrit_max=float(np.nanmax(ratio)) if np.isfinite(ratio).any() else None,
+               regions=[x for i, x in enumerate(reg) if x and (i == 0 or reg[i - 1] != x)],
+               field_line=({k2: (float(v2) if isinstance(v2, (float, np.floating)) else v2)
+                            for k2, v2 in r.items() if k2 in ("Epk", "Ecrit", "I", "k", "drop", "drop_bd", "mat")}
+                           if r else None),
+               field_line_text=M.field_bv_text(r))
+    return res
+
+
+def cut_text(R):
+    t = [f"{R['device']}: path '{R['path']}' ({'smooth' if R['smooth'] else 'straight'}), {R['length_nm']:.1f} nm, "
+         f"{R['samples']} samples, bias point {'converged' if R['converged'] else 'NOT converged'}",
+         "  regions along it: " + " → ".join(R["regions"])]
+    if R["Ec_min_eV"] is not None:
+        t.append(f"  Ec from {R['Ec_min_eV']:.3f} to {R['Ec_max_eV']:.3f} eV")
+    t.append(f"  peak |E| {R['E_peak_Vcm']:.3g} V/cm at {R['E_peak_at_nm']:.1f} nm"
+             + (f", {100 * R['E_over_Ecrit_max']:.0f} % of the critical field at most" if R["E_over_Ecrit_max"] else ""))
+    if R["field_line_text"]:
+        t.append("  " + R["field_line_text"])
+    t.append(f"  wrote {R['csv']}")
+    return "\n".join(t)
+
+
 def _emit(obj, as_json, text):
     if as_json:
         print(json.dumps(M._jsonable(obj), indent=1, ensure_ascii=False, default=str))
@@ -5274,6 +5390,13 @@ def main(argv=None):
     s.add_argument("--selfheat", metavar="SINKS",
                    help="self-heating of the bias point: the heat-sink contacts with their R_th in K cm^2/W, "
                         "e.g. 'Drain=0' or 'Drain=0,Gate=5' (phase 1: heat map + lumped temperature feedback)")
+    s = sub.add_parser("cut", help="the bias point sampled along a path (bands, field, densities) -> CSV")
+    s.add_argument("device"); s.add_argument("--path", metavar="'x,y,z; x,y,z; ...'",
+                                             help="points of the path (nm); default: the device's saved path")
+    s.add_argument("--name", help="which saved path (default: the first)")
+    s.add_argument("--straight", action="store_true", help="straight segments (default: a smooth curve)")
+    s.add_argument("--bias", metavar="TERMINAL=V[,...]"); s.add_argument("--out", metavar="FILE.csv")
+    s.add_argument("--threads", type=int); s.add_argument("--json", action="store_true")
     s = sub.add_parser("assess", help="judge a run against theory and typical values")
     s.add_argument("run"); s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true")
     s = sub.add_parser("diagnose", help="why a device does not converge, and a fix")
@@ -5431,6 +5554,10 @@ def main(argv=None):
             if args.assess:
                 Ra = assess(P["out"]); P["assessment"] = Ra.as_dict(); txt += "\n" + Ra.text(show_ok=True)
             _emit(P, args.json, txt)
+        elif args.cmd == "cut":
+            R = cut_device(args.device, args.path, args.name, args.straight, args.bias, args.out, args.threads, log=say)
+            _emit(R, args.json, cut_text(R))
+            return 0 if R["converged"] else 1
         elif args.cmd == "assess":
             Ra = assess(args.run); _emit(Ra.as_dict(), args.json, Ra.text(show_ok=not args.quiet))
         elif args.cmd == "diagnose":

@@ -555,7 +555,7 @@ CMAP_KEYS=[("phi","Potential φ","RdBu_r"),("n","Electron density (slices)","Blu
            ("mob","Mobility","YlOrRd"),("dop","Doping and charge (± maps)","RdBu_r"),
            ("gen","Avalanche and tunnelling","inferno"),("trap","Traps, quantum potential","magma"),
            ("R","Recombination","PuOr"),("flow","Current tab maps","viridis"),("T","Lattice temperature","inferno"),
-           ("E","Electric field |E| (comparison grid)","inferno"),
+           ("E","Electric field |E|","inferno"),
            ("sce","Carrier density (grid maps)","inferno")]
 CMAP_DEFAULT={k:d for k,_,d in CMAP_KEYS}
 CMAPS=dict(CMAP_DEFAULT)
@@ -10465,6 +10465,9 @@ PARTICLES=(50,3000)        # ... animated particles
 THR_CHOICES={"off":0.,"10 %":1e-1,"1 %":1e-2,"0.1 %":1e-3,"1e-4":1e-4,"1e-5":1e-5,"1e-6":1e-6,"1e-8":1e-8}
 CUR_FIELDS=("current J","electron flow","hole flow")
 ANIM_MS=40                 # animation frame interval (ms)
+FI_MAPS=("|E|","log10|E|","E / E_crit","µn","µp")
+EQTY=("|E|","log10|E|","Ex","Ey","Ez","E / E_crit")       # the 3-D slicer's field quantities          # the Field tab's in-plane map
+EQ_STEPS=("auto","0.01","0.02","0.05","0.1","0.2","0.5","1","2","5","10","50","100")   # equipotential spacing (V)
 GIF_COLORS=128             # one palette of this many colours for all the frames of a GIF
 
 def _lin_axis(F,c,g,axis):
@@ -11347,6 +11350,336 @@ def _depth_axis(ax3):
 
 
 # ══════════════════════════════════════════════════════════════
+#  0.3.1: THE FIELD, CRITICAL FIELDS, PATHS, CONTOUR LINES
+# ══════════════════════════════════════════════════════════════
+def node_materials(s):
+    """(index per node (Nz, Ny, Nx), names): the material of every node of a
+    solution (-1 in metal), from its regions as the solver owns them.
+    Cached on the solution."""
+    if "_matid" in s: return s["_matid"],s["_matnames"]
+    kind=np.rint(np.asarray(s["kind"],float)).astype(int)
+    regs=(s.get("dev") or {}).get("regs") or []
+    if regs:
+        own=s.get("owner")
+        if own is None:
+            own=owner_grid(regs,np.asarray(s["x"])*1e-9,np.asarray(s["y"])*1e-9,np.asarray(s["z"])*1e-9); s["owner"]=own
+        names=sorted({r.mat for r in regs})
+        lut=np.array([names.index(r.mat) for r in regs]+[-1])
+        mid=lut[np.where(own>=0,own,len(regs))]
+    else:
+        names=["semiconductor","insulator"]; mid=np.where(kind==1,1,0)
+    mid=np.where(kind==2,-1,mid)
+    s["_matid"]=mid; s["_matnames"]=names
+    return mid,names
+
+def efield(s):
+    """Electric field E = -grad(phi) at the nodes, V/cm: (Ex, Ey, Ez), each
+    (Nz, Ny, Nx).  Differences are taken only between nodes of the same
+    material (one-sided at a material boundary), so an oxide keeps its own
+    field - eps_Si/eps_ox times the silicon's at a Si/SiO2 interface - instead
+    of an average of the two; NaN inside metal.  Cached on the solution."""
+    if "_E" in s: return s["_E"]
+    phi=np.asarray(s["phi"],float); mid,_=node_materials(s)
+    out={}
+    for key,ax,c in (("x",2,s["x"]),("y",1,s["y"]),("z",0,s["z"])):
+        n=phi.shape[ax]
+        if n<2: out[key]=np.zeros_like(phi); continue
+        shp=[1,1,1]; shp[ax]=n-1
+        h=(np.diff(np.asarray(c,float))*1e-7).reshape(shp)
+        g=np.diff(phi,axis=ax)/h
+        same=np.diff(mid,axis=ax)==0
+        pad=lambda a,v,first: np.concatenate(([np.full_like(np.take(a,[0],axis=ax),v)] if first else [])+[a]+
+                                             ([] if first else [np.full_like(np.take(a,[0],axis=ax),v)]),axis=ax)
+        gm,gp=pad(g,0.,True),pad(g,0.,False)
+        sm,sp=pad(same,False,True),pad(same,False,False)
+        hb=np.broadcast_to(h,g.shape)
+        hm,hp=pad(hb,1.,True),pad(hb,1.,False)
+        both=sm&sp
+        G=np.where(both,(gm*hm+gp*hp)/(hm+hp),np.where(sm,gm,np.where(sp,gp,0.)))
+        out[key]=np.where(mid<0,np.nan,-G)
+    s["_E"]=(out["x"],out["y"],out["z"])
+    return s["_E"]
+
+def emag(s):
+    Ex,Ey,Ez=efield(s)
+    return np.sqrt(Ex**2+Ey**2+Ez**2)
+
+# Dielectric strength of the insulators (MV/cm): McPherson et al. 2003, the
+# trend of time-dependent breakdown data with the dielectric constant,
+# E_bd = 29.9 k^-0.65 MV/cm (SiO2 12.4, Si3N4 8.1, Al2O3 7.2, HfO2 4.0)
+def _ebd_ins(mat):
+    k=EPS_R.get(mat)
+    if mat in ("Void","Metal (incl.)") or not k: return float("nan")
+    return 29.9*k**-0.65*1e6
+
+_ECRIT={}
+def crit_field(mat,N,T=300.):
+    """Critical (avalanche breakdown) field, V/cm, of a semiconductor at the
+    doping N (cm^-3, its magnitude): the peak field of a one-sided abrupt
+    junction on that doping whose ionisation integral - with the solver's own
+    impact-ionisation coefficients - reaches 1.  Insulators: their dielectric
+    strength (McPherson 2003).  NaN where the material has no data."""
+    N=np.abs(np.asarray(N,float))
+    if mat in INSULATORS:
+        return np.full(N.shape,_ebd_ins(mat))
+    key=(mat,round(float(T),1))
+    tab=_ECRIT.get(key)
+    if tab is None:
+        try:
+            import semiagent as SA
+            ok=SA.has_ionisation(mat); eps=SA.MATERIALS[mat]["eps"] if ok else None
+        except Exception: ok=False
+        lgN=np.arange(13.,21.01,0.1); Ec=np.full(len(lgN),np.nan)
+        if ok:
+            q=1.602176634e-19; e0=8.8541878128e-14; u=(np.arange(1000)+0.5)/1000.
+            def integral(Ep,Nd):
+                W=eps*e0*Ep/(q*Nd); F=Ep*(1.-u); dx=W/1000.
+                an=SA.alpha(mat,F,"n",T); ap=SA.alpha(mat,F,"p",T)
+                # electrons cross from the low-field (p) edge towards the peak (one-sided p+/n: the
+                # same either way round for this estimate)
+                an,ap=an[::-1],ap[::-1]
+                K=np.cumsum((an-ap)*dx)-0.5*(an-ap)*dx
+                return float(np.sum(an*np.exp(-K))*dx)
+            for i,lg in enumerate(lgN):
+                lo,hi=1e4,1e5
+                while integral(hi,10**lg)<1. and hi<5e7: lo,hi=hi,hi*1.5
+                if integral(hi,10**lg)<1.: continue
+                for _ in range(50):
+                    mid_=math.sqrt(lo*hi)
+                    if integral(mid_,10**lg)<1.: lo=mid_
+                    else: hi=mid_
+                Ec[i]=math.sqrt(lo*hi)
+        tab=(lgN,Ec); _ECRIT[key]=tab
+    lgN,Ec=tab
+    if not np.isfinite(Ec).any(): return np.full(N.shape,np.nan)
+    return np.interp(np.log10(np.clip(N,1e13,1e21)),lgN,Ec)
+
+def crit_map(s,T=300.):
+    """Critical field (V/cm) at every node of a solution (NaN in metal and in
+    materials without data).  Cached."""
+    if "_Ecrit" in s: return s["_Ecrit"]
+    mid,names=node_materials(s)
+    N=np.abs(np.nan_to_num(np.asarray(s.get("Nnet",np.zeros_like(s["phi"])),float)))
+    out=np.full(N.shape,np.nan)
+    for i,m in enumerate(names):
+        k=mid==i
+        if k.any(): out[k]=crit_field(m,N[k],T)
+    s["_Ecrit"]=out
+    return out
+
+def _interp_nodes(s,F,P,mask=None):
+    """Values of the nodal field F (Nz, Ny, Nx) at points P (n x 3, nm) of the
+    tensor mesh: trilinear, from the corner nodes with mask true (the
+    material of the point) - the nearest node where none of them is."""
+    x,y,z=(np.asarray(s[k],float) for k in ("x","y","z"))
+    P=np.asarray(P,float).reshape(-1,3)
+    idx=[];w=[]
+    for c,p in ((x,P[:,0]),(y,P[:,1]),(z,P[:,2])):
+        if len(c)<2: idx.append(np.zeros(len(p),int)); w.append(np.zeros(len(p))); continue
+        i=np.clip(np.searchsorted(c,p,side="right")-1,0,len(c)-2)
+        t=np.clip((p-c[i])/(c[i+1]-c[i]),0.,1.)
+        idx.append(i); w.append(t)
+    F=np.asarray(F,float); num=np.zeros(len(P)); den=np.zeros(len(P))
+    best=np.full(len(P),-1.); near=np.zeros(len(P))
+    for q in range(8):
+        di,dj,dl=q&1,(q>>1)&1,(q>>2)&1
+        ii=np.minimum(idx[0]+di,len(x)-1); jj=np.minimum(idx[1]+dj,len(y)-1); ll=np.minimum(idx[2]+dl,len(z)-1)
+        ww=(w[0] if di else 1.-w[0])*(w[1] if dj else 1.-w[1])*(w[2] if dl else 1.-w[2])
+        v=F[ll,jj,ii]
+        ok=np.isfinite(v)
+        if mask is not None: ok&=mask[q]
+        num+=np.where(ok,ww*np.nan_to_num(v),0.); den+=np.where(ok,ww,0.)
+        b=np.isfinite(v)&(ww>best); near=np.where(b,v,near); best=np.where(b,ww,best)
+    return np.where(den>1e-12,num/np.maximum(den,1e-300),np.where(best>=0,near,np.nan))
+
+def path_corner_masks(s,P):
+    """For points P (n x 3, nm): for each of the 8 corner nodes of the mesh
+    cell holding the point, whether that node is of the point's own material
+    (the region the point lies in) - interpolation never mixes the silicon's
+    and the oxide's values at an interface."""
+    x,y,z=(np.asarray(s[k],float) for k in ("x","y","z"))
+    P=np.asarray(P,float).reshape(-1,3)
+    mid,names=node_materials(s)
+    dev=s.get("dev") or {}; regs=dev.get("regs") or []
+    if regs:
+        L=dev.get("L") or (float(x[-1]),float(y[-1]),float(z[-1]))
+        ri=np.asarray(SM.region_index(regs,P[:,0],P[:,1],P[:,2],L)).ravel()
+        lut=np.array([names.index(r.mat) for r in regs]+[-1])
+        pm=lut[np.where((ri>=0)&(ri<len(regs)),ri,len(regs))]
+    else: pm=None
+    idx=[]
+    for c,p in ((x,P[:,0]),(y,P[:,1]),(z,P[:,2])):
+        idx.append(np.clip(np.searchsorted(c,p,side="right")-1,0,max(len(c)-2,0)))
+    out=[]
+    for q in range(8):
+        di,dj,dl=q&1,(q>>1)&1,(q>>2)&1
+        ii=np.minimum(idx[0]+di,len(x)-1); jj=np.minimum(idx[1]+dj,len(y)-1); ll=np.minimum(idx[2]+dl,len(z)-1)
+        out.append(np.ones(len(P),bool) if pm is None else (mid[ll,jj,ii]==pm))
+    return out,pm
+
+def path_points(pts,smooth=False,step=None,n_min=200):
+    """Sample a path through the points pts (k x 3, nm): straight segments or
+    a smooth curve (centripetal Catmull-Rom spline through the points: no
+    loops or overshoot between them).  Returns (P (n x 3), s (n,) - the
+    distance along the path, nm, knots - s at each given point)."""
+    Q=np.asarray(pts,float).reshape(-1,3)
+    keep=np.r_[True,np.linalg.norm(np.diff(Q,axis=0),axis=1)>1e-9]; Q=Q[keep]
+    if len(Q)<2: return Q,np.zeros(len(Q)),np.zeros(len(Q))
+    dense=[]
+    if smooth and len(Q)>2:
+        E=np.vstack([2*Q[0]-Q[1],Q,2*Q[-1]-Q[-2]])           # end points mirrored
+        for k in range(1,len(E)-2):
+            P0,P1,P2,P3=E[k-1],E[k],E[k+1],E[k+2]
+            t0=0.; t1=t0+max(np.linalg.norm(P1-P0),1e-9)**0.5
+            t2=t1+max(np.linalg.norm(P2-P1),1e-9)**0.5; t3=t2+max(np.linalg.norm(P3-P2),1e-9)**0.5
+            t=np.linspace(t1,t2,64,endpoint=False)[:,None]
+            A1=(t1-t)/(t1-t0)*P0+(t-t0)/(t1-t0)*P1
+            A2=(t2-t)/(t2-t1)*P1+(t-t1)/(t2-t1)*P2
+            A3=(t3-t)/(t3-t2)*P2+(t-t2)/(t3-t2)*P3
+            B1=(t2-t)/(t2-t0)*A1+(t-t0)/(t2-t0)*A2
+            B2=(t3-t)/(t3-t1)*A2+(t-t1)/(t3-t1)*A3
+            dense.append((t2-t)/(t2-t1)*B1+(t-t1)/(t2-t1)*B2)
+        dense.append(Q[-1:])
+        D=np.vstack(dense)
+    else: D=Q
+    seg=np.linalg.norm(np.diff(D,axis=0),axis=1); sd=np.r_[0.,np.cumsum(seg)]
+    Ltot=float(sd[-1])
+    if Ltot<=0: return D[:1],np.zeros(1),np.zeros(len(Q))
+    n=max(n_min,int(np.ceil(Ltot/step))+1) if step else n_min
+    sv=np.linspace(0.,Ltot,n)
+    P=np.stack([np.interp(sv,sd,D[:,a]) for a in range(3)],1)
+    # the given points are on the curve: keep them exactly (for straight paths
+    # and for the knots of the spline)
+    kn=[]
+    for q in Q:
+        k=int(np.argmin(np.linalg.norm(D-q,axis=1))); kn.append(float(sd[k]))
+    return P,sv,np.array(kn)
+
+def path_step(s):
+    """A sampling step (nm) for paths: about 4 samples per smallest mesh cell
+    near the middle of the range of spacings."""
+    hs=[np.diff(np.asarray(s[k],float)) for k in ("x","y","z") if len(s[k])>1]
+    if not hs: return 1.
+    h=np.concatenate(hs); h=h[h>0]
+    return max(float(np.percentile(h,25))/4.,1e-3)
+
+def path_cut(s,pts,smooth=False):
+    """Everything a path cut needs: dict(P, s (distance, nm), knots, own (region
+    per sample), masks (corner masks), t (unit tangents))."""
+    P,sv,kn=path_points(pts,smooth,step=path_step(s))
+    masks,pm=path_corner_masks(s,P)
+    dev=s.get("dev") or {}; regs=dev.get("regs") or []
+    if regs:
+        L=dev.get("L") or (float(s["x"][-1]),float(s["y"][-1]),float(s["z"][-1]))
+        own=np.asarray(SM.region_index(regs,P[:,0],P[:,1],P[:,2],L)).ravel()
+    else: own=None
+    T=np.gradient(P,axis=0) if len(P)>1 else np.zeros_like(P)
+    nT=np.linalg.norm(T,axis=1); T=T/np.where(nT>0,nT,1.)[:,None]
+    return dict(P=P,s=sv,knots=kn,own=own,masks=masks,t=T)
+
+def path_values(s,pc,F):
+    """A nodal field F sampled along a path cut pc (path_cut)."""
+    return _interp_nodes(s,F,pc["P"],pc["masks"])
+
+def field_line_bv(s,T=300.,max_steps=4000):
+    """Avalanche estimate from one solution: the field line through the peak
+    field of the semiconductor, its ionisation integral with the solver's own
+    coefficients (1 = avalanche breakdown) and an estimate of the voltage drop
+    along that line at breakdown, scaling the field profile like an abrupt
+    junction's depletion layer (E -> k E(x/k), drop -> k^2 drop).  None when
+    the semiconductor holds no field worth tracing."""
+    try: import semiagent as SA
+    except Exception: return None
+    mid,names=node_materials(s)
+    kind=np.rint(np.asarray(s["kind"],float)).astype(int)
+    semi=kind==0
+    Ex,Ey,Ez=efield(s)
+    E3=[np.where(semi,F,np.nan) for F in (Ex,Ey,Ez)]
+    M=np.sqrt(E3[0]**2+E3[1]**2+E3[2]**2)
+    if not np.isfinite(M).any(): return None
+    k0=int(np.nanargmax(M)); Epk=float(M.flat[k0])
+    if Epk<1e4: return None
+    l,j,i=np.unravel_index(k0,M.shape)
+    x,y,z=(np.asarray(s[c],float) for c in ("x","y","z"))
+    P0=np.array([x[i],y[j],z[l]])
+    h=max(path_step(s)*2.,1e-3)
+    lo=np.array([x[0],y[0],z[0]]); hi=np.array([x[-1],y[-1],z[-1]])
+    def Eat(P):
+        v=np.array([_interp_nodes(s,F,P[None,:])[0] for F in E3])
+        return v
+    def trace(sign):
+        pts=[]; P=P0.copy()
+        for _ in range(max_steps):
+            e=Eat(P)
+            if not np.isfinite(e).all(): break
+            m=float(np.linalg.norm(e))
+            if m<0.02*Epk: break
+            Pm=P+0.5*h*sign*e/m; e2=Eat(Pm)
+            if not np.isfinite(e2).all(): break
+            m2=float(np.linalg.norm(e2))
+            if m2<1e-30: break
+            Pn=P+h*sign*e2/m2
+            if np.any(Pn<lo-1e-9) or np.any(Pn>hi+1e-9): break
+            pts.append(Pn); P=Pn
+        return pts
+    up=trace(+1.); dn=trace(-1.)
+    line=np.array(dn[::-1]+[P0]+up)            # from the -E end to the +E end
+    if len(line)<5: return None
+    F=np.array([np.linalg.norm(Eat(P)) for P in line]); F=np.nan_to_num(F)
+    phi=_interp_nodes(s,np.where(semi,np.asarray(s["phi"],float),np.nan),line)
+    seg=np.linalg.norm(np.diff(line,axis=0),axis=1)*1e-7; dx=np.r_[seg,seg[-1:]]
+    dmask,pm=path_corner_masks(s,line)
+    matn=[names[int(v)] if v is not None and 0<=int(v)<len(names) else "" for v in (pm if pm is not None else [-1]*len(line))]
+    # electrons drift against E: from the +E end (the p side) towards the -E end
+    F=F[::-1]; dx=dx[::-1]; matn=matn[::-1]
+    def integral(k):
+        an=np.zeros(len(F)); ap=np.zeros(len(F))
+        for m in set(matn):
+            if m and SA.has_ionisation(m):
+                q=np.array([v==m for v in matn])
+                an[q]=SA.alpha(m,k*F[q],"n",T); ap[q]=SA.alpha(m,k*F[q],"p",T)
+        d=dx*k
+        K=np.cumsum((an-ap)*d)-0.5*(an-ap)*d
+        return float(np.sum(an*np.exp(-K)*d))
+    I1=integral(1.)
+    kbd=None
+    if integral(10.)>=1.:
+        a,b=(0.05,1.) if I1>=1. else (1.,10.)
+        for _ in range(60):
+            c=math.sqrt(a*b)
+            if integral(c)<1.: a=c
+            else: b=c
+        kbd=math.sqrt(a*b)
+    drop=float(np.nanmax(phi)-np.nanmin(phi)) if np.isfinite(phi).any() else float("nan")
+    Ec=crit_map(s,T).flat[k0]
+    return dict(Epk=Epk,at=(float(P0[0]),float(P0[1]),float(P0[2])),Ecrit=float(Ec),I=I1,k=kbd,drop=drop,
+                drop_bd=(kbd**2*drop if kbd else None),line=line,mat=names[int(mid.flat[k0])] if mid.flat[k0]>=0 else "")
+
+def field_bv_text(r):
+    """One line for the Results tab from field_line_bv."""
+    if not r: return ""
+    t=(f"Peak field {r['Epk']/1e6:.3g} MV/cm in {r['mat']} at ({r['at'][0]:.0f}, {r['at'][1]:.0f}, {r['at'][2]:.0f}) nm")
+    if r["Ecrit"]==r["Ecrit"]: t+=f" = {100*r['Epk']/r['Ecrit']:.0f} % of its critical field"
+    t+=f" · ionisation integral along its field line {r['I']:.3g} (1 = avalanche breakdown)"
+    if r.get("drop_bd") is not None and r["drop"]==r["drop"]:
+        t+=(f" · the line now drops {r['drop']:.3g} V; breakdown estimated at about {r['drop_bd']:.3g} V across it "
+            f"({r['drop_bd']-r['drop']:+.3g} V more), scaling the depletion layer like an abrupt junction's")
+    return t
+
+def nice_step(d):
+    """The nearest 1-2-5 step at or above d (> 0)."""
+    if not (d>0): return 0.
+    e=10.**math.floor(math.log10(d)); m=d/e
+    return (1. if m<=1. else 2. if m<=2. else 5. if m<=5. else 10.)*e
+
+def depletion_ratio(n,p,N):
+    """log10((n + p) / |N_net|): below log10(1/2) a node counts as depleted
+    (the criterion of the short-channel example and of Compare devices)."""
+    with np.errstate(all="ignore"):
+        return np.log10(np.nan_to_num(n,nan=0.)+np.nan_to_num(p,nan=0.)+1e-300)-np.log10(np.abs(N)+1e-300)
+
+
+# ══════════════════════════════════════════════════════════════
 #  APPLICATION
 # ══════════════════════════════════════════════════════════════
 class App(tk.Tk):
@@ -11492,6 +11825,28 @@ class App(tk.Tk):
         self._anim_bg=None; self._anim_t=None; self._anim_id=None; self._anim_box=None
         self.fi_axis=tk.StringVar(value="X"); self.fi_p1=tk.IntVar(value=0); self.fi_p2=tk.IntVar(value=0)
         self.fi_show_field=tk.BooleanVar(value=True); self.fi_show_mob=tk.BooleanVar(value=True)
+        # 0.3.1: the Field tab's in-plane map (what it shows, arrows, field lines) and the
+        # components on its line plot
+        fm=self.cfg.get("fi_map"); self.fi_map=tk.StringVar(value=fm if fm in FI_MAPS else "|E|")
+        self.fi_arrows=tk.BooleanVar(value=bool(self.cfg.get("fi_arrows",True)))
+        self.fi_flines=tk.BooleanVar(value=bool(self.cfg.get("fi_flines",False)))
+        self.fi_comp=tk.BooleanVar(value=bool(self.cfg.get("fi_comp",True)))
+        self.fi_crit=tk.BooleanVar(value=bool(self.cfg.get("fi_crit",True)))
+        self.sec_dop=tk.BooleanVar(value=bool(self.cfg.get("sec_dop",False)))   # Structure: the doping under the regions
+        # 0.3.1: contour lines on every map (Lines ▾): junctions, depletion edges,
+        # equipotentials (step in V or auto), iso-lines of the plotted quantity
+        lc=self.cfg.get("lines") if isinstance(self.cfg.get("lines"),dict) else {}
+        self.ln_junc=tk.BooleanVar(value=bool(lc.get("junc",True)))
+        self.ln_depl=tk.BooleanVar(value=bool(lc.get("depl",False)))
+        self.ln_eq=tk.BooleanVar(value=bool(lc.get("eq",False)))
+        self.ln_iso=tk.BooleanVar(value=bool(lc.get("iso",False)))
+        self.ln_step=tk.StringVar(value=str(lc.get("step","auto")) if str(lc.get("step","auto")) in EQ_STEPS else "auto")
+        # 0.3.1: paths for band diagrams (and field, current) along a drawn line:
+        # [dict(name, pts [(x, y, z) nm], smooth)], the one in use, the plane it is drawn on
+        self.paths=[]; self.path_sel=tk.StringVar(value="")
+        self.path_plane=tk.StringVar(value="XY"); self.path_pos=tk.IntVar(value=0)
+        self.path_bg=tk.StringVar(value="structure")
+        self._path_drag=None; self._path_ax=None; self._path_art=None; self._pc_cache=None
         # which panels each plot tab shows (Panels ▾ menus); the Structure 3-D
         # view and the Field tab's E / µ switches are the same variables
         self.pv={"td":{"3d":self.sec_3d},"tf":{"E":self.fi_show_field,"mu":self.fi_show_mob}}
@@ -11588,7 +11943,11 @@ class App(tk.Tk):
                    arrows2d=self._arrow_n()[0],arrows3d=self._arrow_n()[1],
                    cur_thr=self.cur_thr.get(),flowlines=bool(self.cur_lines.get()),nlines=self._nlines(),
                    jlog=bool(self.cur_log.get()),particles=self._nparticles(),aspeed=float(self.cur_spd.get()),
-                   anim3d=bool(self.cur_anim3.get()),theme=THEME_NOW[0],plot_colors=_jsonable(PLOT_USER))
+                   anim3d=bool(self.cur_anim3.get()),theme=THEME_NOW[0],plot_colors=_jsonable(PLOT_USER),
+                   fi_map=self.fi_map.get(),fi_arrows=bool(self.fi_arrows.get()),fi_flines=bool(self.fi_flines.get()),
+                   fi_comp=bool(self.fi_comp.get()),fi_crit=bool(self.fi_crit.get()),sec_dop=bool(self.sec_dop.get()),
+                   lines=dict(junc=bool(self.ln_junc.get()),depl=bool(self.ln_depl.get()),eq=bool(self.ln_eq.get()),
+                              iso=bool(self.ln_iso.get()),step=self.ln_step.get()))
             self._settings_put(**d)
         except Exception: pass
     def _settings_put(self,**kw):
@@ -13432,10 +13791,10 @@ class App(tk.Tk):
     # ─── PANEL VISIBILITY (Panels ▾ menu of every plot tab) ───
     _PANELS={"td":[("3d","3-D view"),("sec","Cross-section"),("leg","Legend")],
              "ts":[("3d","3-D slices"),("xy","XY plane"),("yz","YZ plane"),("xz","XZ plane")],
-             "tb":[("band","Band diagram"),("ribbon","Band ribbon (3-D)")],
+             "tb":[("path","Path map (Path cuts)"),("band","Band diagram"),("ribbon","Band ribbon (3-D)")],
              "tc":[("line","Line cut: current density"),("map","In-plane map"),
                    ("prof","Current under a contact"),("rec","Line cut: recombination"),("3d","3-D current field")],
-             "tf":[("E","Electric field"),("mu","Mobility")],
+             "tf":[("E","Electric field"),("map","In-plane map"),("mu","Mobility")],
              "ti":[("lin","Linear I-V"),("log","Semi-log I-V (all terminals)"),("bjt","BJT: gain and f_T vs I_C"),
                    ("cv","C-V: capacitances")],
              "tt":[("wave","Voltages"),("cur","Current"),("prof","Carriers along the device"),("charge","Stored charge")],
@@ -13474,6 +13833,11 @@ class App(tk.Tk):
                                  command=lambda _:self._sec_moved())
         self.sec_scale.pack(side=tk.LEFT,fill=tk.X,expand=True,padx=4)
         self._check(cf,"mesh",self.sec_mesh,self._ddev)
+        c=self._check(cf,"doping",self.sec_dop,self._ddev,C["accent"])
+        Tip(c,"The net doping in the cross-section (red n, blue p with the default colours; log scale): the regions' doping plus\n"
+              "the graded profiles (implants, halos), as the solver will see it.  Junctions: Lines ▾.",
+            self.F["small"])
+        self._lines_menu(cf)
         self._check(cf,"3-D view",self.sec_3d,self._ddev)
         lb=self._btn(cf,"Layers…",self._layers_win,bg=C["border"])
         lb.pack(side=tk.LEFT,padx=4)
@@ -13501,13 +13865,18 @@ class App(tk.Tk):
         cf=self._strip(self.ts)
         self._radio_axes(cf,self.sl_axis,self._upd_slice,"Slice normal")
         tk.Label(cf,text="Quantity",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(12,2))
-        qtys=["phi","log10(n)","log10(p)","Ec","Ev","Efn","Efp","log10|J|","mobility µn","log10|R|","net doping","ionised doping",
+        qtys=["phi","log10(n)","log10(p)","Ec","Ev","Efn","Efp","|E|","log10|E|","Ex","Ey","Ez","E / E_crit",
+              "log10|J|","mobility µn","log10|R|","net doping","ionised doping",
               "log10|J gate|","Λn quantum","trap density","trapped charge","log10 G avalanche","log10 G light","lattice T"]
         cb=ttk.Combobox(cf,textvariable=self.sl_qty,values=qtys,state="readonly",width=13,font=self.F["ui"])
         cb.pack(side=tk.LEFT,padx=2); cb.bind("<<ComboboxSelected>>",lambda _:self._upd_slice())
+        Tip(cb,"|E|, Ex, Ey, Ez: the electric field (V/cm), each material on its own (a field that jumps at an\n"
+               "interface keeps both sides).  E / E_crit: the field over the critical (breakdown) field of\n"
+               "the local doping and material - near 1 the junction is close to avalanche.",self.F["small"])
         ttk.Separator(cf,orient="vertical").pack(side=tk.LEFT,fill=tk.Y,padx=6,pady=2)
         self._check(cf,"Regions",self.show_regions,self._redraw_solution,C["pink"])
         self._check(cf,"Labels",self.show_labels,self._redraw_solution,C["pink"])
+        self._lines_menu(cf)
         self._panels_menu(cf,"ts",self._upd_slice,side=tk.LEFT)
         self.sl_hover=tk.Label(cf,text="",bg=C["panel"],fg=C["text"],font=self.F["small"],anchor="w")
         self.sl_hover.pack(side=tk.LEFT,fill=tk.X,expand=True,padx=(10,4))
@@ -13533,7 +13902,7 @@ class App(tk.Tk):
 
     def _build_cut_controls(self,parent,axis_var,p1_var,p2_var,axis_callback,slider_callback,extra_widgets=None):
         cf=self._strip(parent)
-        self._radio_axes(cf,axis_var,axis_callback)
+        self._radio_axes(cf,axis_var,axis_callback,vals=("X","Y","Z","Path"))
         if extra_widgets:
             ttk.Separator(cf,orient="vertical").pack(side=tk.LEFT,fill=tk.Y,padx=6,pady=2)
             extra_widgets(cf)
@@ -13548,11 +13917,49 @@ class App(tk.Tk):
             self._check(cf,"n, p overlay",self.show_carriers,self._upd_band_plot)
             self._check(cf,"Regions",self.show_regions,self._redraw_solution,C["pink"])
             self._check(cf,"Labels",self.show_labels,self._redraw_solution,C["pink"])
+            self._lines_menu(cf)
             self._panels_menu(cf,"tb",self._upd_band_plot,side=tk.LEFT)
         self.bd_lbl1,self.bd_lbl2,self.bd_scale1,self.bd_scale2=self._build_cut_controls(
             self.tb,self.bd_axis,self.bd_p1,self.bd_p2,self._upd_band_axis,
             lambda _:self._debounce('_bd_after_id',self._upd_band_plot),extras)
+        # 0.3.1: the path strip (shown in Path mode): the plane the path is drawn on, what lies
+        # under it, the paths, smooth or straight, typed points
+        pf=self._path_strip=self._strip(self.tb)
+        self._radio_axes(pf,self.path_plane,lambda:(self._upd_band_axis(),self._path_changed()),"Path plane",
+                         ("XY","YZ","XZ"))
+        tk.Label(pf,text="Map",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(8,2))
+        cb=ttk.Combobox(pf,textvariable=self.path_bg,values=["structure","Ec","φ","log10 n","log10 p","net doping","|E|"],
+                        state="readonly",width=10,font=self.F["ui"])
+        cb.pack(side=tk.LEFT,padx=2); cb.bind("<<ComboboxSelected>>",lambda e:self._upd_band_plot())
+        tk.Label(pf,text="Path",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(8,2))
+        self.cb_path=ttk.Combobox(pf,textvariable=self.path_sel,values=[],state="readonly",width=12,font=self.F["ui"])
+        self.cb_path.pack(side=tk.LEFT,padx=2); self.cb_path.bind("<<ComboboxSelected>>",self._path_pick)
+        self.path_smooth=tk.BooleanVar(value=True)
+        c=self._check(pf,"Smooth curve",self.path_smooth,self._path_smooth_set,C["yellow"])
+        Tip(c,"Smooth curve: a centripetal Catmull-Rom spline through the points (no loops or overshoot\n"
+              "between them).  Off: straight segments from point to point.",self.F["small"])
+        for t,f,tip in (("New",self._path_new,"Start another path (the old ones stay in the list)."),
+                        ("Points…",self._path_points_win,"Type the points: x, y, z (nm) per line - exact positions,\n"
+                                                         "and points off the map's plane."),
+                        ("Rename",self._path_rename,"Rename the path in use."),
+                        ("Clear",self._path_clear,"Remove every point of the path in use."),
+                        ("Delete",self._path_delete,"Delete the path in use.")):
+            b=self._btn(pf,t,f,bg=C["border"]); b.pack(side=tk.LEFT,padx=2); Tip(b,tip,self.F["small"])
         self.fb,self.cvb=self._mfig(self.tb)
+        self.cvb.mpl_connect("button_press_event",self._path_press)
+        self.cvb.mpl_connect("motion_notify_event",self._path_motion)
+        self.cvb.mpl_connect("button_release_event",self._path_release)
+        self.cvb.mpl_connect("draw_event",self._labels_on_draw)
+        self._path_strip_show()
+    def _path_strip_show(self):
+        """The path strip only in Path mode (above the plot, under the sliders)."""
+        pf=getattr(self,"_path_strip",None)
+        if pf is None: return
+        if self.bd_axis.get()=="Path":
+            if not pf.winfo_ismapped():
+                try: pf.pack(fill=tk.X,padx=4,pady=(3,1),before=self.cvb.get_tk_widget())
+                except Exception: pf.pack(fill=tk.X,padx=4,pady=(3,1))
+        else: pf.pack_forget()
 
     def _arrow_n(self):
         """Arrow counts (2-D: across the map, 3-D: along x), clipped to their ranges."""
@@ -13656,6 +14063,7 @@ class App(tk.Tk):
             Tip(sc,"Opacity of the structure drawn with the current arrows (map and 3-D). Parts\n"
                    "hidden in Layers… stay hidden; a part given its own opacity there keeps it.",self.F["small"])
             b=self._btn(cf2,"Layers…",self._layers_win,bg=C["border"]); b.pack(side=tk.LEFT,padx=6)
+            self._lines_menu(cf2)
             self._panels_menu(cf2,"tc",self._upd_curr_plot,side=tk.LEFT)
             cf3=self._strip(self.tc)                  # third row: what flows, threshold, flowlines, animation
             tk.Label(cf3,text="Show",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(4,2))
@@ -13720,14 +14128,36 @@ class App(tk.Tk):
     def _init_fi_tab(self):
         def extras(cf):
             self._check(cf,"E-field",self.fi_show_field,self._upd_fi_plot,C["accent"])
+            c=self._check(cf,"Components",self.fi_comp,self._upd_fi_plot,C["light"])
+            Tip(c,"The line plot shows |E| and, with this on, Ex, Ey and Ez (along a path: the field\n"
+                  "along the path, E∥).",self.F["small"])
+            c=self._check(cf,"Critical field",self.fi_crit,self._upd_fi_plot,C["red"])
+            Tip(c,"Each material's breakdown field along the cut (dashed): for a semiconductor the peak\n"
+                  "field of an abrupt junction on the local doping whose ionisation integral reaches 1\n"
+                  "(the solver's own impact-ionisation coefficients); for an insulator its dielectric\n"
+                  "strength, E_bd = 29.9 k^-0.65 MV/cm (McPherson et al. 2003).",self.F["small"])
             self._check(cf,"Mobility",self.fi_show_mob,self._upd_fi_plot,C["green"])
             self._check(cf,"Regions",self.show_regions,self._redraw_solution,C["pink"])
             self._check(cf,"Labels",self.show_labels,self._redraw_solution,C["pink"])
-            self._panels_menu(cf,"tf",self._upd_fi_plot,side=tk.LEFT)
+            self.fi_hover=tk.Label(cf,text="",bg=C["panel"],fg=C["text"],font=self.F["small"],anchor="w")
+            self.fi_hover.pack(side=tk.RIGHT,fill=tk.X,expand=True,padx=(10,4))
+            cf2=self._strip(self.tf)                  # second row: the in-plane map
+            tk.Label(cf2,text="Map",bg=C["panel"],fg=C["sub"],font=self.F["ui"]).pack(side=tk.LEFT,padx=(4,2))
+            cb=ttk.Combobox(cf2,textvariable=self.fi_map,values=list(FI_MAPS),state="readonly",width=11,font=self.F["ui"])
+            cb.pack(side=tk.LEFT,padx=2); cb.bind("<<ComboboxSelected>>",lambda e:self._upd_fi_plot())
+            Tip(cb,"The in-plane map: the plane that contains the line cut (XY for cuts along X or Y, YZ for\n"
+                   "Z; the path's plane for a path).  E / E_crit: where the field nears breakdown (1 = the\n"
+                   "critical field of the local doping).",self.F["small"])
+            self._check(cf2,"Arrows",self.fi_arrows,self._upd_fi_plot,C["green"])
+            self._check(cf2,"Field lines",self.fi_flines,self._upd_fi_plot,C["light"])
+            self._lines_menu(cf2)
+            self._panels_menu(cf2,"tf",self._upd_fi_plot,side=tk.LEFT)
         self.fi_lbl1,self.fi_lbl2,self.fi_scale1,self.fi_scale2=self._build_cut_controls(
             self.tf,self.fi_axis,self.fi_p1,self.fi_p2,self._upd_fi_axis,
             lambda _:self._debounce('_fi_after_id',self._upd_fi_plot),extras)
         self.ff,self.cvf=self._mfig(self.tf)
+        self.cvf.mpl_connect("motion_notify_event",lambda e:self._map_hover(e,self.fi_hover))
+        self.cvf.mpl_connect("draw_event",self._labels_on_draw)
 
     def _init_iv_tab(self):
         cf=self._strip(self.ti)
@@ -14503,6 +14933,13 @@ class App(tk.Tk):
         self.res_title.bind("<Configure>",lambda e:self.res_title.configure(wraplength=max(200,e.width-10)))
         self.res_sh=tk.Label(top,text="",bg=C["panel"],fg=C["text"],font=self.F["ui"],anchor="w",justify="left")
         self.res_sh.bind("<Configure>",lambda e:self.res_sh.configure(wraplength=max(200,e.width-10)))
+        self.res_fld=tk.Label(top,text="",bg=C["panel"],fg=C["text"],font=self.F["ui"],anchor="w",justify="left")
+        self.res_fld.bind("<Configure>",lambda e:self.res_fld.configure(wraplength=max(200,e.width-10)))
+        Tip(self.res_fld,"The peak field of the solution and how near the device is to avalanche breakdown:\n"
+                         "the ionisation integral along the field line through the peak (1 = breakdown), and\n"
+                         "a breakdown voltage estimated from this one solution (the depletion layer scaled\n"
+                         "like an abrupt junction's).  A sweep into breakdown (Analysis) gives the real value.",
+            self.F["small"])
         cols=("Terminal","Net","BC","V applied","V solved","I (A)","J (A/cm²)","Resolution (A)","Area (cm²)","Note")
         tf,self.res_tree=self._tree(top,cols,[170,70,60,80,80,110,110,110,100,220],height=7,fixed=False)
         for c2 in cols[3:9]: self.res_tree.column(c2,anchor="e")
@@ -14570,6 +15007,7 @@ class App(tk.Tk):
         self.use_graded.set(True)
         self.regs=t["regs"]; self.cons=t["cons"]; self.sheets=t.get("sheets",[])
         self.implants=[copy.deepcopy(im) for im in (t.get("implants") or [])]
+        self._paths_load(t.get("paths"),t.get("path_plane"))      # 0.3.1: a template's own paths (if any)
         self.defects=[SD.Defect.from_dict(d.to_dict()) for d in (t.get("defects") or [])]
         self.amr_nodes={}; self._amr_label()
         self.dense_x=list(t.get("dense_x",[])); self.dense_y=list(t.get("dense_y",[])); self.dense_z=list(t.get("dense_z",[]))
@@ -15860,7 +16298,7 @@ class App(tk.Tk):
     # ─── RESULTS TABLE ─────────────────────────────────────────
     def _fill_results(self,s,cons=None,vapp=None,flt=None,Vx=None,note="",sh=None):
         for it in self.res_tree.get_children(): self.res_tree.delete(it)
-        self._res_sh_line(s,cons,sh)
+        self._res_sh_line(s,cons,sh); self._res_fld_line(s)
         if s is None:
             self.res_title.config(text="No solution yet - press ▶ Run (F5)",fg=C["accent"])
             self._banner_hide(); self._nc_text=""; return
@@ -15898,6 +16336,25 @@ class App(tk.Tk):
                 "-" if insul else f"{fl:.1e}",f"{A_*1e4:.3e}" if A_>0 else "-","; ".join(nt)))
 
 
+    def _res_fld_line(self,s):
+        """0.3.1: the field / breakdown line under the Results title: the peak
+        field, its share of the critical field, the ionisation integral along
+        its field line and a breakdown estimate (computed after the table)."""
+        try: self.res_fld.pack_forget()
+        except Exception: return
+        if s is None or not s.get("conv",True): return
+        def go(s=s):
+            if self.sol is not s: return
+            try: r=field_line_bv(s,float(s.get("T",300.) or 300.))
+            except Exception: traceback.print_exc(); return
+            txt=field_bv_text(r)
+            if not txt: return
+            I=r.get("I",0.) or 0.
+            self.res_fld.configure(text=txt,fg=C["red"] if I>=0.9 else (C["orange"] if I>=0.5 else C["text"]))
+            try: self.res_fld.pack(fill=tk.X,padx=8,pady=(0,2),after=self.res_sh if self.res_sh.winfo_ismapped()
+                                   else self.res_title)
+            except Exception: pass
+        self.after(60,go)
     def _res_sh_line(self,s,cons,sh):
         """The self-heating line under the Results title (hidden without one)."""
         try:
@@ -16025,6 +16482,8 @@ class App(tk.Tk):
             if N!=sh.axis and rg[N][0]-tol<=pos<=rg[N][1]+tol:
                 a2.plot(rg[H],rg[Vv],color="#f0abfc",lw=2,ls="--",zorder=5)
                 hand.append(Line2D([0],[0],color="#f0abfc",lw=2,ls="--",label=f"σ {sh.sigma:+.1e} q/cm²"))
+        if self.sec_dop.get() or self.ln_junc.get():           # 0.3.1: the doping as the solver sees it
+            self._sec_doping(a2,H,Vv,N,pos,L,hand)
         if self.implants:
             self._draw_implants_2d(a2,H,Vv,N,pos,L3,tol,hand)
         if self.defects and (self.lay_def.get() or not self.lay_sec.get()):
@@ -16312,6 +16771,38 @@ class App(tk.Tk):
         else:
             a2.hlines(pm.A,0,L[H],**kw); a2.vlines(w,0,L[Vv],**kw)
 
+    def _sec_net(self,H,Vv,N,pos,L,n=240):
+        """Net doping (cm^-3, n > 0; NaN outside a semiconductor) of the editor's
+        device on a regular grid of a section: (h, v, net (len v, len h))."""
+        h=np.linspace(0.,L[H],n); v=np.linspace(0.,L[Vv],max(40,int(n*min(max(L[Vv]/max(L[H],1e-9),0.2),4.))))
+        Hh,Vg=np.meshgrid(h,v); P={H:Hh.ravel(),Vv:Vg.ravel(),N:np.full(Hh.size,pos)}
+        P3=np.stack([P["x"],P["y"],P["z"]],1)
+        net,semi=_region_net(self.regs,P3)
+        if self.implants:
+            nd,na=implant_conc(self.implants,P3,(L["x"],L["y"],L["z"])); net=net+nd-na
+        net=np.where(semi,net,np.nan).reshape(Hh.shape)
+        return h,v,net
+    def _sec_doping(self,ax,H,Vv,N,pos,L,hand):
+        """The Structure section's doping map (doping ✓) and junction lines (Lines ▾)."""
+        try: h,v,net=self._sec_net(H,Vv,N,pos,L)
+        except Exception: traceback.print_exc(); return
+        if not np.isfinite(net).any(): return
+        from matplotlib.lines import Line2D
+        if self.sec_dop.get():
+            with np.errstate(all="ignore"): Z=np.sign(net)*np.log10(1.+np.abs(net))
+            vm=max(float(np.nanmax(np.abs(Z))),1.)
+            ax.pcolormesh(h,v,np.ma.masked_invalid(Z),cmap=cmap_for("dop"),vmin=-vm,vmax=vm,shading="nearest",
+                          alpha=0.85,zorder=1.5)
+            hand.append(Line2D([0],[0],color="none",label=f"doping: red n, blue p (log, to {10**vm:.0e} cm⁻³)"))
+        if self.ln_junc.get():
+            sg=np.sign(net)
+            if np.nanmin(sg)<0<np.nanmax(sg):
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    ax.contour(h,v,sg,levels=[0.],colors=[C.get("outline","white")],linewidths=1.,
+                               linestyles="dashed",zorder=4.5)
+                hand.append(Line2D([0],[0],color=C.get("outline","white"),lw=1,ls="--",label="junction (N_D = N_A)"))
     def _struct_hover(self,ev):
         sa=getattr(self,"_sec_axes",None); ht=getattr(self,"_hover_txt",None)
         if sa is None or ht is None: return
@@ -16326,13 +16817,28 @@ class App(tk.Tk):
         s=f"x {P['x']:.1f}  y {P['y']:.1f}  z {P['z']:.1f} nm"
         if hit is not None:
             s+=f"   {hit.label}: {hit.mat}"+("" if hit.mat in INSULATORS else f" {hit.dtype} {hit.doping:.2e} cm⁻³")
+            if self.implants and hit.mat not in INSULATORS:          # with the graded profiles: the net doping there
+                try:
+                    P3=np.array([[P["x"],P["y"],P["z"]]],float); n0,_=_region_net(self.regs,P3)
+                    nd,na=implant_conc(self.implants,P3,L); nt=float(n0[0]+nd[0]-na[0])
+                    s+=f"   net {'n' if nt>=0 else 'p'} {abs(nt):.2e}"
+                except Exception: pass
         hd=self._defect_at(P,H,Vv,N,pos,L) if self.defects else None
         if hd is not None: s+=f"   ◆ {hd.label}: {hd.strength_text()}"
         ht.set_text(s); ht.set_visible(True); self.cvd.draw_idle()
 
     # ─── LINE CUTS ─────────────────────────────────────────────
     def _line_cut_at(self,arr,axis,p1,p2):
-        s=self.sol; Nz,Ny,Nx=arr.shape
+        s=self.sol
+        if axis=="Path":                 # 0.3.1: along the path in use (distance along it, nm)
+            pc=self._path_cut(s); p=self._path_get()
+            if pc is None: return np.array([0.,1.]),np.full(2,np.nan),("path","-"),("length",0.)
+            a=np.asarray(arr)
+            if a is s.get("owner") or np.issubdtype(a.dtype,np.integer):
+                v=pc["own"] if pc["own"] is not None else np.full(len(pc["s"]),-1)
+            else: v=path_values(s,pc,a)
+            return pc["s"],v,("path",p["name"] if p else "-"),("length",float(pc["s"][-1]))
+        Nz,Ny,Nx=arr.shape
         if axis=="X":
             j=max(0,min(int(p1),Ny-1)); l=max(0,min(int(p2),Nz-1))
             return s["x"],arr[l,j,:],("y",s["y"][j]),("z",s["z"][l])
@@ -16345,6 +16851,12 @@ class App(tk.Tk):
     def _setup_cut_sliders(self,axis_var,p1_var,p2_var,scale1,scale2,lbl1,lbl2,keep=False):
         s=self.sol; Nx,Ny,Nz=s["Nx"],s["Ny"],s["Nz"]
         ax=axis_var.get()
+        if ax=="Path":                   # slider 1: the position of the path map's plane; slider 2: unused
+            n={"XY":Nz,"YZ":Nx,"XZ":Ny}[self.path_plane.get()]
+            scale1.configure(to=max(0,n-1)); scale2.configure(to=0); p2_var.set(0)
+            k=int(self.path_pos.get())
+            p1_var.set(k if 0<=k<n else n//2); self.path_pos.set(int(p1_var.get()))
+            return
         s1,s2={"X":(Ny,Nz),"Y":(Nx,Nz),"Z":(Nx,Ny)}[ax]
         scale1.configure(to=max(0,s1-1)); scale2.configure(to=max(0,s2-1))
         if not (keep and 0<=p1_var.get()<s1): p1_var.set(self._default_cut(ax,1,s1))
@@ -16362,6 +16874,7 @@ class App(tk.Tk):
                 y0=c[js[0]]; return int(np.argmin(np.abs(c-(y0+2.))))
         return n//2
     def _upd_band_axis(self,keep=False):
+        self._path_strip_show()
         if not self.sol: return
         self._setup_cut_sliders(self.bd_axis,self.bd_p1,self.bd_p2,self.bd_scale1,self.bd_scale2,
                                 self.bd_lbl1,self.bd_lbl2,keep)
@@ -16488,12 +17001,374 @@ class App(tk.Tk):
                         p=_poly_patch(pg,facecolor="none",edgecolor=col,lw=1.0,alpha=0.9,zorder=6)
                         ax.add_patch(p); cpaths.append(p.get_path())
                 elif abs(h1-h0)<tol or abs(v1-v0)<tol:
-                    ax.plot([h0,h1],[v0,v1],color=col,lw=4,solid_capstyle="butt",zorder=6,clip_on=False)
+                    self._edge_bar(ax,h0,h1,v0,v1,hc,vc,col,vertical=abs(h1-h0)<tol)
         defs=((self.sol or {}).get("dev") or {}).get("defects")
         if defs and axes and L:
             self._draw_defects_2d(ax,defs,axes[0],axes[1],axes[2],pos,tuple(L),overlay=True)
         if self.show_labels.get():
             ax._ov_label_job=(hm,vm,own2,regs,cuts,cpaths)   # placed by _flush_labels once the layout is final
+
+    # ─── 0.3.1: contour lines (Lines ▾) ───────────────────────
+    def _lines_menu(self,parent,side=tk.LEFT):
+        """A 'Lines ▾' menu: the contour lines drawn on every map (and the
+        junction marks on line plots) - one set of choices for all tabs."""
+        mb=ttk.Menubutton(parent,text="Lines ▾",style="TMenubutton")
+        kw=dict(tearoff=0,bg=C["panel"],fg=C["text"],activebackground=C["accent"],activeforeground="white",
+                selectcolor=C["green"],font=self.F["ui"])
+        m=tk.Menu(mb,**kw)
+        m.add_checkbutton(label="Junctions (N_D = N_A)",variable=self.ln_junc,command=self._lines_changed)
+        m.add_checkbutton(label="Depletion edges (n + p = ½|N_net|)",variable=self.ln_depl,command=self._lines_changed)
+        m.add_checkbutton(label="Equipotentials",variable=self.ln_eq,command=self._lines_changed)
+        sub=tk.Menu(m,**kw)
+        for v in EQ_STEPS:
+            sub.add_radiobutton(label="auto (about 15 lines)" if v=="auto" else f"every {v} V",variable=self.ln_step,
+                                value=v,command=self._lines_changed)
+        m.add_cascade(label="Equipotential spacing",menu=sub)
+        m.add_checkbutton(label="Iso-lines of the map's quantity",variable=self.ln_iso,command=self._lines_changed)
+        mb["menu"]=m; mb.pack(side=side,padx=4)
+        Tip(mb,"Contour lines on the maps of every tab: the metallurgical junctions (dashed), the edges of the\n"
+               "depletion layers (solid, the depleted side shaded: n + p below half the net doping, as in the\n"
+               "short-channel example), equipotentials and iso-lines of the plotted quantity.  Line plots mark\n"
+               "where the cut crosses a junction and shade the depleted stretch.",self.F["small"])
+        return mb
+    def _lines_changed(self):
+        self._redraw_solution()
+        try: self._ddev()
+        except Exception: traceback.print_exc()
+
+    def _ov_lines(self,ax,s,hc,vc,cut,Z=None):
+        """Contour lines on a map (Lines ▾): junctions, depletion edges (the
+        depleted side shaded), equipotentials, iso-lines of the plotted
+        quantity Z (shape (len(vc), len(hc))).  cut(F): a nodal field
+        (Nz, Ny, Nx) on the map's plane.  Call after the axis limits."""
+        if s is None: return
+        hc=np.asarray(hc,float); vc=np.asarray(vc,float)
+        if len(hc)<2 or len(vc)<2: return
+        import warnings
+        H,V=np.meshgrid(hc,vc); oc=C.get("outline","white")
+        semi=np.rint(cut(np.asarray(s["kind"],float)))==0
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                if self.ln_depl.get() and "Nnet" in s:
+                    lr=np.where(semi,depletion_ratio(cut(s["n"]),cut(s["p"]),cut(s["Nnet"])),np.nan)
+                    t=np.log10(0.5)
+                    if np.isfinite(lr).any() and np.nanmin(lr)<t:
+                        ax.contourf(H,V,np.nan_to_num(lr,nan=9.),levels=[-400.,t],colors=[oc],alpha=0.10,zorder=3.5)
+                        if t<np.nanmax(lr):
+                            ax.contour(H,V,lr,levels=[t],colors=[oc],linewidths=1.1,linestyles="solid",zorder=4.5)
+                if self.ln_junc.get() and "Nnet" in s:
+                    sg=np.where(semi,np.sign(cut(np.asarray(s["Nnet"],float))),np.nan)
+                    if np.isfinite(sg).any() and np.nanmin(sg)<0<np.nanmax(sg):
+                        ax.contour(H,V,sg,levels=[0.],colors=[oc],linewidths=0.9,linestyles="dashed",alpha=0.9,zorder=4.5)
+                if self.ln_eq.get():
+                    phi=np.where(np.rint(cut(np.asarray(s["kind"],float)))==2,np.nan,cut(np.asarray(s["phi"],float)))
+                    if np.isfinite(phi).any():
+                        lo,hi=float(np.nanmin(phi)),float(np.nanmax(phi))
+                        st=self.ln_step.get()
+                        if st=="auto": d=nice_step((hi-lo)/15.)
+                        else: d=float(st)
+                        if d>0 and hi-lo>1e-4:            # (a flat potential: no lines)
+                            lv=np.unique(np.round(np.arange(math.ceil(lo/d)*d,hi,d),9))
+                            if 0<len(lv)<=400:
+                                ax.contour(H,V,phi,levels=lv,colors="#cbd5e1",linewidths=0.5,alpha=0.6,
+                                           linestyles="solid",zorder=4.4)
+                if self.ln_iso.get() and Z is not None:
+                    Zf=np.asarray(Z,float)
+                    zl,zh=(float(np.nanmin(Zf)),float(np.nanmax(Zf))) if np.isfinite(Zf).any() else (0.,0.)
+                    if zh-zl>1e-9*max(abs(zl),abs(zh),1e-30):
+                        from matplotlib.ticker import MaxNLocator
+                        lv=np.unique(MaxNLocator(8).tick_values(zl,zh))
+                        cs=ax.contour(H,V,Zf,levels=lv,colors=C["text"],linewidths=0.6,alpha=0.75,zorder=4.6)
+                        try: ax.clabel(cs,fontsize=6,fmt="%.3g",inline=True)
+                        except Exception: pass
+            except Exception: traceback.print_exc()
+
+    def _ov_line_marks(self,ax,xc,N=None,n=None,p=None,kind=None):
+        """Junction marks on a line plot (Lines ▾): a dashed line where the
+        net doping changes sign along the cut, the depleted stretch shaded."""
+        if N is None: return
+        xc=np.asarray(xc,float); N=np.asarray(N,float)
+        ok=np.isfinite(N) if kind is None else (np.isfinite(N)&(np.rint(np.asarray(kind,float))==0))
+        tr=ax.get_xaxis_transform(); oc=C.get("outline","white")
+        if self.ln_depl.get() and n is not None and p is not None:
+            with np.errstate(all="ignore"):
+                dep=ok&(depletion_ratio(np.asarray(n,float),np.asarray(p,float),N)<np.log10(0.5))
+            k=0
+            while k<len(xc):
+                if dep[k]:
+                    j=k
+                    while j+1<len(xc) and dep[j+1]: j+=1
+                    a=xc[k]-0.5*(xc[k]-xc[k-1]) if k>0 else xc[k]; b=xc[j]+0.5*(xc[j+1]-xc[j]) if j+1<len(xc) else xc[j]
+                    ax.axvspan(a,b,color=oc,alpha=0.07,lw=0,zorder=0.2); k=j+1
+                else: k+=1
+        if self.ln_junc.get():
+            for k in range(len(xc)-1):
+                if ok[k] and ok[k+1] and N[k]*N[k+1]<0:
+                    xj=xc[k]+(xc[k+1]-xc[k])*abs(N[k])/(abs(N[k])+abs(N[k+1]))
+                    ax.axvline(xj,color=oc,lw=0.9,ls="--",alpha=0.75,zorder=0.6)
+                    ax.annotate("j",xy=(xj,0.0),xycoords=tr,xytext=(2,2),textcoords="offset points",fontsize=6,
+                                color=oc,alpha=0.8)
+
+    # ─── 0.3.1: planes of maps, paths ─────────────────────────
+    def _plane_of(self,s,plane,idx):
+        """A map plane of solution s: (hc, vc, cut, title, invert, own2, ovax, ovpos)
+        - cut(F) gives a nodal field on the plane, shape (len(vc), len(hc))."""
+        x,y,z=s["x"],s["y"],s["z"]; own=self._owner(s)
+        if plane=="XY":
+            l=max(0,min(int(idx),len(z)-1)); cut=lambda F,l=l: np.asarray(F)[l,:,:]
+            return x,y,cut,f"XY plane @ z = {z[l]:.1f} nm",True,(cut(own) if own is not None else None),("x","y","z"),z[l]
+        if plane=="YZ":
+            i=max(0,min(int(idx),len(x)-1)); cut=lambda F,i=i: np.asarray(F)[:,:,i].T
+            return z,y,cut,f"YZ plane @ x = {x[i]:.1f} nm",True,(cut(own) if own is not None else None),("z","y","x"),x[i]
+        j=max(0,min(int(idx),len(y)-1)); cut=lambda F,j=j: np.asarray(F)[:,j,:]
+        return x,z,cut,f"XZ plane @ y = {y[j]:.1f} nm",False,(cut(own) if own is not None else None),("x","z","y"),y[j]
+
+    def _path_get(self,create=False):
+        """The path in use (dict(name, pts, smooth)), a new one if asked."""
+        nm=self.path_sel.get()
+        for p in self.paths:
+            if p.get("name")==nm: return p
+        if self.paths and not create:
+            self.path_sel.set(self.paths[0]["name"]); return self.paths[0]
+        if not create: return None
+        p=dict(name=f"path {len(self.paths)+1}",pts=[],smooth=True); self.paths.append(p)
+        self.path_sel.set(p["name"]); self._path_names(); return p
+    def _paths_load(self,paths,plane=None):
+        """Paths of a device file (0.3.1; malformed entries skipped)."""
+        out=[]
+        for q in paths or []:
+            try:
+                pts=[[float(c) for c in pt][:3] for pt in q.get("pts") or []]
+                if any(len(pt)!=3 for pt in pts): continue
+                nm=str(q.get("name") or f"path {len(out)+1}")
+                if any(o["name"]==nm for o in out): nm=f"{nm} ({len(out)+1})"
+                out.append(dict(name=nm,pts=pts,smooth=bool(q.get("smooth",True))))
+            except Exception: continue
+        self.paths=out; self.path_sel.set(out[0]["name"] if out else ""); self._pc_cache=None
+        if plane in ("XY","YZ","XZ"): self.path_plane.set(plane)
+        self._path_names()
+        try:
+            if out: self.path_smooth.set(out[0]["smooth"])
+        except Exception: pass
+    def _path_names(self):
+        cb=getattr(self,"cb_path",None)
+        if cb is not None: cb.configure(values=[p["name"] for p in self.paths])
+    def _path_cut(self,s):
+        """The path cut of the path in use on solution s (cached), None without
+        a path of 2 points or more."""
+        p=self._path_get()
+        if s is None or p is None or len(p.get("pts") or [])<2: return None
+        key=(id(s),tuple(tuple(map(float,q)) for q in p["pts"]),bool(p.get("smooth")))
+        if self._pc_cache and self._pc_cache[0]==key: return self._pc_cache[1]
+        pc=path_cut(s,p["pts"],bool(p.get("smooth")))
+        self._pc_cache=(key,pc); return pc
+    def _path_changed(self):
+        """A path was edited: redraw the tabs that cut along it."""
+        self._pc_cache=None
+        if self.sol is None: return
+        for var,f in ((self.bd_axis,self._plot_band),(self.cur_axis,self._plot_curr),(self.fi_axis,self._plot_fi)):
+            if var.get()=="Path":
+                try: f()
+                except Exception: traceback.print_exc()
+    def _path_proj(self,P,plane=None):
+        """(h, v) of 3-D points on the path plane."""
+        P=np.asarray(P,float).reshape(-1,3); plane=plane or self.path_plane.get()
+        if plane=="XY": return P[:,0],P[:,1]
+        if plane=="YZ": return P[:,2],P[:,1]
+        return P[:,0],P[:,2]
+    def _path_3d(self,h,v):
+        s=self.sol; plane=self.path_plane.get(); k=int(self.path_pos.get())
+        if plane=="XY": return [float(h),float(v),float(s["z"][max(0,min(k,len(s["z"])-1))])]
+        if plane=="YZ": return [float(s["x"][max(0,min(k,len(s["x"])-1))]),float(v),float(h)]
+        return [float(h),float(s["y"][max(0,min(k,len(s["y"])-1))]),float(v)]
+    def _draw_path(self,ax,plane=None,editable=False):
+        """The path in use on a map of its plane: the curve, its points
+        (numbered) and a tick every fifth of its length."""
+        p=self._path_get()
+        if p is None or not p.get("pts"): return None
+        Q=np.asarray(p["pts"],float); kh,kv=self._path_proj(Q,plane)
+        art=None
+        if len(Q)>=2:
+            P,sv,_=path_points(Q,bool(p.get("smooth")),n_min=400)
+            h,v=self._path_proj(P,plane)
+            art=ax.plot(h,v,color=C["yellow"],lw=1.8,zorder=8,solid_capstyle="round")[0]
+            L=float(sv[-1])
+            if L>0:
+                for f in (0.2,0.4,0.6,0.8):
+                    k=int(np.argmin(np.abs(sv-f*L)))
+                    ax.plot([h[k]],[v[k]],marker="|",ms=7,color=C["yellow"],zorder=8)
+                    ax.annotate(f"{f*L:.3g}",xy=(h[k],v[k]),xytext=(3,3),textcoords="offset points",fontsize=6,
+                                color=C["yellow"],zorder=8,annotation_clip=False)
+        kn=ax.plot(kh,kv,ls="none",marker="o",ms=6 if editable else 4,mfc=C["bg"],mec=C["yellow"],mew=1.4,zorder=9)[0]
+        if editable:
+            for i,(a,b) in enumerate(zip(kh,kv)):
+                ax.annotate(str(i+1),xy=(a,b),xytext=(4,-9),textcoords="offset points",fontsize=6.5,color=C["yellow"],
+                            zorder=9)
+        return art,kn
+    def _path_map(self,ax,s):
+        """The Bands tab's path map: the plane the path is drawn on, with the
+        structure or a quantity under it; click to add points, drag to move
+        them, right-click to delete, Shift+click to insert into a segment."""
+        plane=self.path_plane.get()
+        hc,vc,cut,ttl,invert,own2,ovax,ovpos=self._plane_of(s,plane,self.path_pos.get())
+        regs=(s.get("dev") or {}).get("regs",[]); dev=s.get("dev") or {}
+        bg=self.path_bg.get(); Z=None
+        ax.set_facecolor(C["bg"])
+        if bg=="structure": self._struct_plane(ax,hc,vc,own2,regs,0.55)
+        else:
+            semi=np.rint(cut(np.asarray(s["kind"],float)))==0
+            with np.errstate(all="ignore"):
+                if bg=="Ec": Z=np.where(semi,cut(s["Ec"]),np.nan); cm,lb=cmap_for("Ec"),"Ec (eV)"
+                elif bg=="φ": Z=cut(s["phi"]); cm,lb=cmap_for("phi"),"φ (V)"
+                elif bg=="log10 n": Z=np.where(semi,np.log10(cut(s["n"])),np.nan); cm,lb=cmap_for("n"),"log₁₀ n (cm⁻³)"
+                elif bg=="log10 p": Z=np.where(semi,np.log10(cut(s["p"])),np.nan); cm,lb=cmap_for("p"),"log₁₀ p (cm⁻³)"
+                elif bg=="net doping":
+                    Nn=cut(s["Nnet"]); Z=np.where(semi,np.sign(Nn)*np.log10(1.+np.abs(Nn)),np.nan); cm,lb=cmap_for("dop"),"±log₁₀|N_net|"
+                else: Z=cut(emag(s)); cm,lb=cmap_for("E"),"|E| (V/cm)"
+            pc=ax.pcolormesh(hc,vc,np.ma.masked_invalid(Z),cmap=cm,shading="nearest")
+            ax.figure.colorbar(pc,ax=ax,label=lb,shrink=0.85,pad=0.02)
+        ax.set_xlim(hc[0],hc[-1]); ax.set_ylim(vc[0],vc[-1])
+        if invert: ax.invert_yaxis()
+        self._ov_plane(ax,hc,vc,own2,regs,dev.get("cons"),ovax,ovpos,dev.get("L"),())
+        self._ov_lines(ax,s,hc,vc,cut,Z)
+        r=self._draw_path(ax,plane,editable=True)
+        self._path_ax=ax; self._path_art=r
+        p=self._path_get()
+        hint="click: add a point · drag: move · right-click: delete · Shift+click: insert"
+        if p is None or len(p.get("pts") or [])<2: hint="click on the map to draw a path (2 points or more) · "+hint
+        sax(ax,f"{ovax[0]} (nm)",("depth y" if ovax[1]=="y" else ovax[1])+" (nm)",f"Path map · {ttl}")
+        ax.text(0.01,0.01,hint,transform=ax.transAxes,fontsize=6.5,color="white",va="bottom",zorder=10,
+                bbox=dict(boxstyle="round,pad=0.2",facecolor="black",alpha=0.45,edgecolor="none"))
+        self._reg_hover(ax,hc,vc,Z if Z is not None else np.full((len(vc),len(hc)),np.nan),bg,ovax,ovpos)
+    def _path_hit(self,ev,pts):
+        """Index of the path point within 8 px of the mouse, or None."""
+        if not pts or self._path_ax is None: return None
+        h,v=self._path_proj(np.asarray(pts,float))
+        D=self._path_ax.transData.transform(np.stack([h,v],1))
+        d=np.hypot(D[:,0]-ev.x,D[:,1]-ev.y); k=int(np.argmin(d))
+        return k if d[k]<=8. else None
+    def _path_busy_tool(self,cv):
+        tb=getattr(cv,"toolbar",None)
+        return bool(tb is not None and getattr(tb,"mode",""))
+    def _path_press(self,ev):
+        if self.bd_axis.get()!="Path" or ev.inaxes is None or ev.inaxes is not self._path_ax or self.sol is None: return
+        if self._path_busy_tool(self.cvb) or ev.xdata is None: return
+        p=self._path_get(create=True); pts=p["pts"]
+        k=self._path_hit(ev,pts)
+        if ev.button==3:
+            if k is not None: del pts[k]; self._path_changed()
+            return
+        if ev.button!=1: return
+        if k is not None: self._path_drag=k; return
+        q=self._path_3d(ev.xdata,ev.ydata)
+        if ev.key=="shift" and len(pts)>=2:            # insert into the nearest segment
+            h,v=self._path_proj(np.asarray(pts,float))
+            D=self._path_ax.transData.transform(np.stack([h,v],1)); P=np.array([ev.x,ev.y])
+            best,bi=1e30,len(pts)
+            for i in range(len(pts)-1):
+                a,b=D[i],D[i+1]; t=np.clip(np.dot(P-a,b-a)/max(np.dot(b-a,b-a),1e-12),0.,1.)
+                dd=np.linalg.norm(a+t*(b-a)-P)
+                if dd<best: best,bi=dd,i+1
+            pts.insert(bi,q)
+        else: pts.append(q)
+        self._path_changed()
+    def _path_motion(self,ev):
+        if self._path_drag is None or ev.inaxes is not self._path_ax or ev.xdata is None: return
+        p=self._path_get()
+        if p is None or self._path_drag>=len(p["pts"]): self._path_drag=None; return
+        old=p["pts"][self._path_drag]; q=self._path_3d(ev.xdata,ev.ydata)
+        nrm={"XY":2,"YZ":0,"XZ":1}[self.path_plane.get()]; q[nrm]=float(old[nrm])   # keep its distance from the plane
+        p["pts"][self._path_drag]=q
+        r=self._path_art
+        if r:
+            Q=np.asarray(p["pts"],float); kh,kv=self._path_proj(Q)
+            r[1].set_data(kh,kv)
+            if r[0] is not None and len(Q)>=2:
+                P,_,_=path_points(Q,bool(p.get("smooth")),n_min=400); h,v=self._path_proj(P); r[0].set_data(h,v)
+            self.cvb.draw_idle()
+    def _path_release(self,ev):
+        if self._path_drag is None: return
+        self._path_drag=None; self._path_changed()
+    def _path_new(self):
+        p=dict(name=f"path {len(self.paths)+1}",pts=[],smooth=bool(self.path_smooth.get())); self.paths.append(p)
+        self.path_sel.set(p["name"]); self._path_names(); self._path_changed()
+    def _path_clear(self):
+        p=self._path_get()
+        if p is not None: p["pts"]=[]; self._path_changed()
+    def _path_delete(self):
+        p=self._path_get()
+        if p is None: return
+        self.paths.remove(p); self.path_sel.set(self.paths[0]["name"] if self.paths else ""); self._path_names()
+        self._path_changed()
+    def _path_pick(self,_=None):
+        p=self._path_get()
+        if p is not None: self.path_smooth.set(bool(p.get("smooth",True)))
+        self._path_changed()
+    def _path_smooth_set(self):
+        p=self._path_get(create=True); p["smooth"]=bool(self.path_smooth.get()); self._path_changed()
+    def _path_rename(self):
+        p=self._path_get()
+        if p is None: return
+        from tkinter import simpledialog
+        nm=simpledialog.askstring("Rename path","New name:",initialvalue=p["name"],parent=self)
+        if nm and nm.strip() and nm.strip() not in [q["name"] for q in self.paths if q is not p]:
+            p["name"]=nm.strip(); self.path_sel.set(p["name"]); self._path_names()
+    def _path_points_win(self):
+        """Type the points of the path in use: one 'x, y, z' (nm) per line."""
+        p=self._path_get(create=True)
+        top=tk.Toplevel(self); top.title(f"Points of '{p['name']}'"); top.configure(bg=C["panel"])
+        tk.Label(top,text="One point per line: x, y, z (nm; y = depth). The path runs through them in order.",
+                 bg=C["panel"],fg=C["text"],font=self.F["ui"],justify="left").pack(anchor="w",padx=8,pady=(8,2))
+        tx=tk.Text(top,width=48,height=14,bg=C["field"],fg=C["text"],insertbackground=C["text"],font=self.F["mono"])
+        tx.pack(fill=tk.BOTH,expand=True,padx=8,pady=4)
+        tx.insert("1.0","\n".join(f"{a:g}, {b:g}, {c:g}" for a,b,c in p["pts"]))
+        def ok():
+            pts=[]
+            for ln in tx.get("1.0","end").splitlines():
+                ln=ln.strip()
+                if not ln or ln.startswith("#"): continue
+                try:
+                    v=[float(u) for u in re.split(r"[,;\s]+",ln) if u]
+                    if len(v)!=3: raise ValueError
+                except ValueError:
+                    messagebox.showerror("Path points",f"Not three numbers: {ln}",parent=top); return
+                pts.append(v)
+            p["pts"]=pts; top.destroy(); self._path_changed()
+        bf=tk.Frame(top,bg=C["panel"]); bf.pack(fill=tk.X,padx=8,pady=(0,8))
+        self._btn(bf,"OK",ok).pack(side=tk.RIGHT,padx=4)
+        self._btn(bf,"Cancel",top.destroy,bg=C["border"]).pack(side=tk.RIGHT,padx=4)
+    def _cut_lbl(self,an,av):
+        if an=="path": return f"path '{av}'"
+        if an=="length": return f"length {av:.4g} nm"
+        if an=="map": return f"map plane {av}"
+        return f"{an} = {av:.1f} nm"
+    def _cut_title(self,A,c1,c2):
+        if A=="Path":
+            p=self._path_get(); return f"along path '{p['name'] if p else '-'}'"
+        return f"along {A} ({c1[0]} = {c1[1]:.1f}, {c2[0]} = {c2[1]:.1f} nm)"
+    def _cut_xlabel(self,A):
+        if A=="Path": return "distance along the path (nm)"
+        return f"{'depth y' if A=='Y' else A.lower()} (nm)"
+    def _no_path(self,ax):
+        ax.text(0.5,0.5,"No path yet: Bands tab → Path, then click on its path map\n(or Points… to type the points)",
+                transform=ax.transAxes,ha="center",va="center",fontsize=9,color=C["sub"])
+
+    @staticmethod
+    def _edge_bar(ax,h0,h1,v0,v1,hc,vc,col,vertical,lw=4.):
+        """A face contact seen edge-on on a map: a bar along the device's edge,
+        moved inwards by half its width so all of it lies inside the plot, and
+        clipped with the plot - zoomed away from that edge it is not drawn.
+        (Up to 0.3.0 it was drawn unclipped, so after a zoom it floated over or
+        under the neighbouring plots.)  Call after the limits are set."""
+        from matplotlib.transforms import ScaledTranslation
+        p0=ax.transData.transform((0.5*(h0+h1),0.5*(v0+v1)))
+        pc=ax.transData.transform((0.5*(hc[0]+hc[-1]),0.5*(vc[0]+vc[-1])))
+        d=pc-p0; s=0.5*lw/72.
+        dx,dy=(np.sign(d[0])*s,0.) if vertical else (0.,np.sign(d[1])*s)
+        off=ScaledTranslation(dx,dy,ax.figure.dpi_scale_trans)
+        return ax.plot([h0,h1],[v0,v1],color=col,lw=lw,solid_capstyle="butt",zorder=6,clip_on=True,
+                       transform=ax.transData+off)[0]
 
     def _flush_labels(self,fig):
         """Place the pending region labels of every map in fig (call after
@@ -16679,55 +17554,79 @@ class App(tk.Tk):
     # ─── BANDS ─────────────────────────────────────────────────
     def _plot_band(self):
         s=self.sol; fig=self.fb; fig.clear()
+        self._path_ax=None; self._path_art=None
+        self._hmaps={k:v for k,v in getattr(self,"_hmaps",{}).items() if k.figure is not fig}
         if s is None: self.cvb.draw_idle(); return
+        A,p1,p2=self.bd_axis.get(),self.bd_p1.get(),self.bd_p2.get()
         vis=self._vis("tb")
+        if A!="Path" and "path" in vis: vis.remove("path")      # the path map: Path cuts only
         if not vis: self._no_panels(fig,self.cvb); return
-        axs=row_axes(fig,[(k,1.6 if k=="band" else 1.,"3d" if k=="ribbon" else None) for k in vis])
+        W={"path":1.25,"band":1.6,"ribbon":1.}
+        axs=row_axes(fig,[(k,W[k],"3d" if k=="ribbon" else None) for k in vis])
         ax=axs.get("band") or Figure().add_subplot()       # hidden: drawn off screen
         ax3=axs.get("ribbon")
         ax.set_facecolor(C["bg"])
         if ax3 is not None: ax3.set_facecolor(C["bg"])
-        A,p1,p2=self.bd_axis.get(),self.bd_p1.get(),self.bd_p2.get()
+        if A=="Path":
+            self.path_pos.set(int(p1))
+            if "path" in axs: self._path_map(axs["path"],s)
         x,Ec,(an1,av1),(an2,av2)=self._line_cut_at(s["Ec"],A,p1,p2)
         Ev=self._line_cut_at(s["Ev"],A,p1,p2)[1]; Efn=self._line_cut_at(s["Efn"],A,p1,p2)[1]
         Efp=self._line_cut_at(s["Efp"],A,p1,p2)[1]; n=self._line_cut_at(s["n"],A,p1,p2)[1]
         p=self._line_cut_at(s["p"],A,p1,p2)[1]
-        self.bd_lbl1.configure(text=f"{an1} = {av1:.1f} nm"); self.bd_lbl2.configure(text=f"{an2} = {av2:.1f} nm")
-        xl=f"{'depth y' if A=='Y' else A.lower()} (nm)"
+        if A=="Path":
+            _,_,_,_,_,_,ovax,ovpos=self._plane_of(s,self.path_plane.get(),p1)
+            self.bd_lbl1.configure(text=f"map: {ovax[2]} = {ovpos:.1f} nm"); self.bd_lbl2.configure(text="-")
+        else:
+            self.bd_lbl1.configure(text=self._cut_lbl(an1,av1)); self.bd_lbl2.configure(text=self._cut_lbl(an2,av2))
+        xl=self._cut_xlabel(A)
         own=self._owner(s); regs=(s.get("dev") or {}).get("regs",[])
         ownl=self._line_cut_at(own,A,p1,p2)[1] if own is not None else None
-        ax.plot(x,Ec,color=C["Ec"],lw=2.2,label="Ec"); ax.plot(x,Ev,color=C["Ev"],lw=2.2,label="Ev")
-        ax.fill_between(x,Ev,Ec,color=C["accent"],alpha=0.05)
-        if self.show_efnp.get():
-            ax.plot(x,Efn,color=C["Efn"],lw=1.6,ls="--",label="Efn"); ax.plot(x,Efp,color=C["Efp"],lw=1.6,ls="--",label="Efp")
-        if self.show_ef.get():
-            wn=n/(n+p+1e-30); ax.plot(x,wn*Efn+(1.-wn)*Efp,color=C["yellow"],lw=2.0,ls="-.",label="Ef (combined)")
-        if s.get("models",0)&M_QC and "Lqn" in s:
-            Lqn=self._line_cut_at(s["Lqn"],A,p1,p2)[1]; Lqp=self._line_cut_at(s["Lqp"],A,p1,p2)[1]
-            if np.nanmax(np.abs(np.nan_to_num(Lqn)))>1e-4 or np.nanmax(np.abs(np.nan_to_num(Lqp)))>1e-4:
-                ax.plot(x,Ec+Lqn,color=C["Ec"],lw=1.1,ls=(0,(1,1)),label="Ec + Λn (quantum)")
-                ax.plot(x,Ev-Lqp,color=C["Ev"],lw=1.1,ls=(0,(1,1)),label="Ev − Λp (quantum)")
-        ax.legend(loc="best",fontsize=7,framealpha=0.85)
-        sax(ax,xl,"Energy (eV)",f"Band diagram along {A}  ({an1} = {av1:.1f}, {an2} = {av2:.1f} nm)")
-        self._ov_line(ax,x,ownl,regs)
-        if self.show_carriers.get():
-            a2=ax.twinx()
-            a2.semilogy(x,n,color=C["Ec"],lw=1.2,ls=":",alpha=0.85,label="n")
-            a2.semilogy(x,p,color=C["Ev"],lw=1.2,ls=":",alpha=0.85,label="p")
-            a2.set_ylabel("n, p (cm⁻³)",fontsize=8,color=C["sub"]); a2.tick_params(labelsize=7,colors=C["sub"])
-        for d in {"X":self.dense_x,"Y":self.dense_y,"Z":self.dense_z}[A]:
-            ax.axvline(d,color=C["yellow"],lw=0.8,ls=":",alpha=0.35)
-        if ax3 is not None:
-            Y=np.linspace(0,0.5,5); X2,Y2=np.meshgrid(x,Y)
-            ax3.plot_surface(X2,Y2,np.tile(Ec,(5,1)),color=C["Ec"],alpha=0.7,linewidth=0)
-            ax3.plot_surface(X2,Y2,np.tile(Ev,(5,1)),color=C["Ev"],alpha=0.7,linewidth=0)
+        if A=="Path" and self._path_cut(s) is None:
+            self._no_path(ax); sax(ax,xl,"Energy (eV)","Band diagram along a path")
+        else:
+            ax.plot(x,Ec,color=C["Ec"],lw=2.2,label="Ec"); ax.plot(x,Ev,color=C["Ev"],lw=2.2,label="Ev")
+            ax.fill_between(x,Ev,Ec,color=C["accent"],alpha=0.05)
             if self.show_efnp.get():
-                ax3.plot(x,np.full_like(x,.25),Efn,color=C["Efn"],lw=2,ls="--")
-                ax3.plot(x,np.full_like(x,.25),Efp,color=C["Efp"],lw=2,ls="--")
-            sax3(ax3,xl,"","E (eV)",f"Band ribbon along {A}"); ax3.set_yticks([])
+                ax.plot(x,Efn,color=C["Efn"],lw=1.6,ls="--",label="Efn"); ax.plot(x,Efp,color=C["Efp"],lw=1.6,ls="--",label="Efp")
+            if self.show_ef.get():
+                wn=n/(n+p+1e-30); ax.plot(x,wn*Efn+(1.-wn)*Efp,color=C["yellow"],lw=2.0,ls="-.",label="Ef (combined)")
+            if s.get("models",0)&M_QC and "Lqn" in s:
+                Lqn=self._line_cut_at(s["Lqn"],A,p1,p2)[1]; Lqp=self._line_cut_at(s["Lqp"],A,p1,p2)[1]
+                if np.nanmax(np.abs(np.nan_to_num(Lqn)))>1e-4 or np.nanmax(np.abs(np.nan_to_num(Lqp)))>1e-4:
+                    ax.plot(x,Ec+Lqn,color=C["Ec"],lw=1.1,ls=(0,(1,1)),label="Ec + Λn (quantum)")
+                    ax.plot(x,Ev-Lqp,color=C["Ev"],lw=1.1,ls=(0,(1,1)),label="Ev − Λp (quantum)")
+            ax.legend(loc="best",fontsize=7,framealpha=0.85)
+            sax(ax,xl,"Energy (eV)",f"Band diagram {self._cut_title(A,(an1,av1),(an2,av2))}")
+            self._ov_line(ax,x,ownl,regs)
+            kl=self._line_cut_at(np.asarray(s["kind"],float),A,p1,p2)[1]
+            self._ov_line_marks(ax,x,self._line_cut_at(s["Nnet"],A,p1,p2)[1],n,p,kl)
+            if A=="Path":
+                pc=self._path_cut(s)
+                for k_,sk in enumerate(pc["knots"]):
+                    ax.axvline(sk,color=C["yellow"],lw=0.7,ls=":",alpha=0.6)
+                    ax.annotate(str(k_+1),xy=(sk,0.0),xycoords=ax.get_xaxis_transform(),xytext=(2,10),
+                                textcoords="offset points",fontsize=6.5,color=C["yellow"])
+            if self.show_carriers.get():
+                a2=ax.twinx()
+                a2.semilogy(x,n,color=C["Ec"],lw=1.2,ls=":",alpha=0.85,label="n")
+                a2.semilogy(x,p,color=C["Ev"],lw=1.2,ls=":",alpha=0.85,label="p")
+                a2.set_ylabel("n, p (cm⁻³)",fontsize=8,color=C["sub"]); a2.tick_params(labelsize=7,colors=C["sub"])
+            if A!="Path":
+                for d in {"X":self.dense_x,"Y":self.dense_y,"Z":self.dense_z}[A]:
+                    ax.axvline(d,color=C["yellow"],lw=0.8,ls=":",alpha=0.35)
+        if ax3 is not None:
+            if np.isfinite(Ec).any():
+                Y=np.linspace(0,0.5,5); X2,Y2=np.meshgrid(x,Y)
+                ax3.plot_surface(X2,Y2,np.tile(Ec,(5,1)),color=C["Ec"],alpha=0.7,linewidth=0)
+                ax3.plot_surface(X2,Y2,np.tile(Ev,(5,1)),color=C["Ev"],alpha=0.7,linewidth=0)
+                if self.show_efnp.get():
+                    ax3.plot(x,np.full_like(x,.25),Efn,color=C["Efn"],lw=2,ls="--")
+                    ax3.plot(x,np.full_like(x,.25),Efp,color=C["Efp"],lw=2,ls="--")
+            sax3(ax3,xl,"","E (eV)","Band ribbon along the path" if A=="Path" else f"Band ribbon along {A}"); ax3.set_yticks([])
         try: fig.tight_layout(pad=1.)
         except Exception: pass
-        self._nc_mark(fig)
+        self._flush_labels(fig); self._nc_mark(fig)
         self.cvb.draw_idle()
 
     # ─── CURRENT ───────────────────────────────────────────────
@@ -16752,42 +17651,52 @@ class App(tk.Tk):
         cx,Jx,(an1,av1),(an2,av2)=self._line_cut_at(FX,A,p1,p2)
         Jy=self._line_cut_at(FY,A,p1,p2)[1]; Jz=self._line_cut_at(FZ,A,p1,p2)[1]
         Rt=self._line_cut_at(s["R"],A,p1,p2)[1]
-        self.cur_lbl1.configure(text=f"{an1} = {av1:.1f} nm"); self.cur_lbl2.configure(text=f"{an2} = {av2:.1f} nm")
-        xl=f"{'depth y' if A=='Y' else A.lower()} (nm)"
+        if A=="Path":
+            self.path_pos.set(int(p1))
+            _,_,_,_,_,_,ovx_,ovp_=self._plane_of(s,self.path_plane.get(),p1)
+            self.cur_lbl1.configure(text=f"map: {ovx_[2]} = {ovp_:.1f} nm"); self.cur_lbl2.configure(text="-")
+        else:
+            self.cur_lbl1.configure(text=self._cut_lbl(an1,av1)); self.cur_lbl2.configure(text=self._cut_lbl(an2,av2))
+        xl=self._cut_xlabel(A)
+        nopath=A=="Path" and self._path_cut(s) is None
         own=self._owner(s); dev=s.get("dev") or {}; regs=dev.get("regs",[])
         ownl=self._line_cut_at(own,A,p1,p2)[1] if own is not None else None
+        if not nopath:
+            kl=self._line_cut_at(np.asarray(s["kind"],float),A,p1,p2)[1]
+            Nl=self._line_cut_at(s["Nnet"],A,p1,p2)[1]
+            nl_=self._line_cut_at(s["n"],A,p1,p2)[1]; pl_=self._line_cut_at(s["p"],A,p1,p2)[1]
         cl=(lambda c:f"J{c}") if sym=="J" else (lambda c:f"{sym},{c}")
         mag=f"|{sym.lstrip('-')}|"
         if aJ is not None:
-            aJ.plot(cx,Jx,color="#34d399",lw=1.6,label=cl("x")); aJ.plot(cx,Jy,color="#fbbf24",lw=1.6,label=cl("y"))
-            aJ.plot(cx,Jz,color="#f87171",lw=1.6,label=cl("z"))
-            aJ.plot(cx,np.sqrt(Jx**2+Jy**2+Jz**2),color=C["green"],lw=2.2,ls="--",label=mag)
-            aJ.axhline(0,color=C["border"],lw=0.5); aJ.legend(fontsize=7,framealpha=0.85)
+            if nopath: self._no_path(aJ)
+            else:
+                aJ.plot(cx,Jx,color="#34d399",lw=1.6,label=cl("x")); aJ.plot(cx,Jy,color="#fbbf24",lw=1.6,label=cl("y"))
+                aJ.plot(cx,Jz,color="#f87171",lw=1.6,label=cl("z"))
+                aJ.plot(cx,np.sqrt(Jx**2+Jy**2+Jz**2),color=C["green"],lw=2.2,ls="--",label=mag)
+                if A=="Path":
+                    T=self._path_cut(s)["t"]
+                    aJ.plot(cx,Jx*T[:,0]+Jy*T[:,1]+Jz*T[:,2],color=C["yellow"],lw=1.8,ls="-.",
+                            label=cl("∥")+" (along the path)")
+                aJ.axhline(0,color=C["border"],lw=0.5); aJ.legend(fontsize=7,framealpha=0.85)
             what="Current density" if sym=="J" else f"{fname.capitalize()} ({sym})"
-            sax(aJ,xl,f"{sym} (A/cm²)",f"{what} along {A} ({an1} = {av1:.1f}, {an2} = {av2:.1f} nm)")
-            self._ov_line(aJ,cx,ownl,regs)
+            sax(aJ,xl,f"{sym} (A/cm²)",f"{what} {self._cut_title(A,(an1,av1),(an2,av2))}")
+            if not nopath: self._ov_line(aJ,cx,ownl,regs); self._ov_line_marks(aJ,cx,Nl,nl_,pl_,kl)
         if aR is not None:
-            if np.any(np.abs(np.nan_to_num(Rt))>1e-30):
+            if nopath: self._no_path(aR)
+            elif np.any(np.abs(np.nan_to_num(Rt))>1e-30):
                 aR.plot(cx,Rt,color=C["red"],lw=2.,label="R net"); aR.legend(fontsize=7)
             else:
                 aR.text(0.5,0.5,"R ≈ 0 (near equilibrium)",transform=aR.transAxes,ha="center",va="center",fontsize=10,color=C["sub"])
-            sax(aR,xl,"R (cm⁻³s⁻¹)",f"Net recombination along {A}")
-            self._ov_line(aR,cx,ownl,regs)
+            sax(aR,xl,"R (cm⁻³s⁻¹)","Net recombination "+("along the path" if A=="Path" else f"along {A}"))
+            if not nopath: self._ov_line(aR,cx,ownl,regs); self._ov_line_marks(aR,cx,Nl,nl_,pl_,kl)
         if aP is not None: self._plot_prof(aP,s,pkey)
-        Nz_,Ny_,Nx_=s["Jx"].shape
-        # in-plane map: the plane that CONTAINS the cut line
-        if A in ("X","Y"):
-            l=max(0,min(int(p2),Nz_-1))
-            U=FX[l,:,:]; Vq=FY[l,:,:]; hx,vy=s["x"],s["y"]; xlab,ylab="x (nm)","depth y (nm)"
-            ttl=f"XY plane @ z = {s['z'][l]:.1f} nm"; invert=True
-            cut=("h",s["y"][max(0,min(int(p1),Ny_-1))]) if A=="X" else ("v",s["x"][max(0,min(int(p1),Nx_-1))])
-            own2=own[l,:,:] if own is not None else None; ovax=("x","y","z"); ovpos=s["z"][l]
-        else:
-            i=max(0,min(int(p1),Nx_-1))
-            U=FZ[:,:,i].T; Vq=FY[:,:,i].T; hx,vy=s["z"],s["y"]; xlab,ylab="z (nm)","depth y (nm)"
-            ttl=f"YZ plane @ x = {s['x'][i]:.1f} nm"; invert=True
-            cut=("h",s["y"][max(0,min(int(p2),Ny_-1))])
-            own2=own[:,:,i].T if own is not None else None; ovax=("z","y","x"); ovpos=s["x"][i]
+        # in-plane map: the plane that CONTAINS the cut line (the path's plane for a path)
+        hx,vy,cutf,ttl,invert,own2,ovax,ovpos,plane,cut=self._map_plane(s,A,p1,p2)
+        comps={"x":FX,"y":FY,"z":FZ}
+        U=cutf(comps[ovax[0]]); Vq=cutf(comps[ovax[1]])
+        xlab,ylab=f"{ovax[0]} (nm)",("depth y" if ovax[1]=="y" else ovax[1])+" (nm)"
+        kpl=int(np.argmin(np.abs(np.asarray(s[ovax[2]],float)-ovpos)))
+        faces=None if plane=="XZ" else self._plane_faces(s,plane=="XY",kpl)
         M=np.sqrt(U**2+Vq**2)
         n2,n3=self._arrow_n()
         bg=self.cur_bg.get(); sa=max(0.,min(1.,float(self.cur_sa.get())))
@@ -16807,7 +17716,7 @@ class App(tk.Tk):
                 self._anim_cax=fig.colorbar(pc,ax=aQ,label=f"{mag} (A/cm²)",shrink=0.85,pad=0.02).ax
             if bg!="|J|": self._struct_plane(aQ,hx,vy,own2,regs,sa)
             if self.cur_lines.get():
-                self._flowlines(aQ,U,Vq,hx,vy,M,thr,self._plane_faces(s,A in ("X","Y"),l if A in ("X","Y") else i))
+                self._flowlines(aQ,U,Vq,hx,vy,M,thr,faces)
             if self._anim_on: self._anim_build(aQ,U,Vq,hx,vy,thr)
             if self.cur_show_arrows2d.get():
                 # n2 arrows across, rows spaced alike on screen; J interpolated to the
@@ -16835,12 +17744,15 @@ class App(tk.Tk):
             aQ.text(0.5,0.5,f"{sym} ≈ 0 (no {fname} in this plane)",transform=aQ.transAxes,ha="center",va="center",
                     fontsize=10,color=C["sub"])
         if aQ is not None:
-            if cut[0]=="h": aQ.axhline(cut[1],color=C["yellow"],lw=0.9,ls="--",alpha=0.8)
+            if cut is None: pass
+            elif cut[0]=="h": aQ.axhline(cut[1],color=C["yellow"],lw=0.9,ls="--",alpha=0.8)
             else: aQ.axvline(cut[1],color=C["yellow"],lw=0.9,ls="--",alpha=0.8)
             aQ.set_xlim(hx[0],hx[-1]); aQ.set_ylim(vy[0],vy[-1])
             if invert: aQ.invert_yaxis()
-            self._ov_plane(aQ,hx,vy,own2,regs,dev.get("cons"),ovax,ovpos,dev.get("L"),[cut])
-            sax(aQ,xlab,ylab,ttl+"  (dashed: the line cut)")
+            self._ov_plane(aQ,hx,vy,own2,regs,dev.get("cons"),ovax,ovpos,dev.get("L"),[cut] if cut else [])
+            self._ov_lines(aQ,s,hx,vy,cutf,M)
+            if A=="Path": self._draw_path(aQ,plane)
+            sax(aQ,xlab,ylab,ttl+("  (dashed: the line cut)" if cut else ""))
             self._reg_hover(aQ,hx,vy,M,f"{mag} (A/cm²)",ovax,ovpos)
         if aQ3 is not None and self.cur_st3.get() and regs:      # the structure, see-through, under the arrows
             L3d=dev.get("L") or (float(s["x"][-1]),float(s["y"][-1]),float(s["z"][-1]))
@@ -17150,40 +18062,151 @@ class App(tk.Tk):
                 bbox=dict(boxstyle="round,pad=0.35",facecolor=C["panel"],edgecolor=C["border"],alpha=0.9))
 
     # ─── FIELD & MOBILITY ──────────────────────────────────────
+    def _map_plane(self,s,A,p1,p2):
+        """The in-plane map of a line-cut tab: the plane that contains the cut
+        (XY at the cut's z for cuts along X or Y, YZ at its x for Z, the path's
+        plane for a path).  (hc, vc, cut, title, invert, own2, ovax, ovpos,
+        plane, cut line ('h'|'v', position) or None)."""
+        Nz,Ny,Nx=s["Nz"],s["Ny"],s["Nx"]
+        if A=="Path":
+            pl=self.path_plane.get(); r=self._plane_of(s,pl,self.path_pos.get()); return r+(pl,None)
+        if A in ("X","Y"):
+            r=self._plane_of(s,"XY",p2)
+            line=("h",s["y"][max(0,min(int(p1),Ny-1))]) if A=="X" else ("v",s["x"][max(0,min(int(p1),Nx-1))])
+            return r+("XY",line)
+        r=self._plane_of(s,"YZ",p1)
+        return r+("YZ",("h",s["y"][max(0,min(int(p2),Ny-1))]))
+
     def _plot_fi(self):
         s=self.sol; fig=self.ff; fig.clear()
+        self._hmaps={k:v for k,v in getattr(self,"_hmaps",{}).items() if k.figure is not fig}
+        if getattr(self,"fi_hover",None) is not None: self.fi_hover.config(text="")
         if s is None: self.cvf.draw_idle(); return
         vis=self._vis("tf")
         if not vis: self._no_panels(fig,self.cvf); return
-        axs=row_axes(fig,[(k,1.,None) for k in vis],wspace=0.38)
+        axs=row_axes(fig,[(k,1.3 if k=="map" else 1.,None) for k in vis],wspace=0.38)
         aE=axs.get("E") or Figure().add_subplot(); aM=axs.get("mu") or Figure().add_subplot()   # hidden: off screen
+        aQ=axs.get("map")
         aE.set_facecolor(C["bg"]); aM.set_facecolor(C["bg"])
         A,p1,p2=self.fi_axis.get(),self.fi_p1.get(),self.fi_p2.get()
-        cx,phi,(an1,av1),(an2,av2)=self._line_cut_at(s["phi"],A,p1,p2)
+        if A=="Path": self.path_pos.set(int(p1))
+        Ex,Ey,Ez=efield(s); Em=np.sqrt(Ex**2+Ey**2+Ez**2)
+        cx,Eml,(an1,av1),(an2,av2)=self._line_cut_at(Em,A,p1,p2)
         mn=self._line_cut_at(s["mn"],A,p1,p2)[1]; mp=self._line_cut_at(s["mp"],A,p1,p2)[1]
-        self.fi_lbl1.configure(text=f"{an1} = {av1:.1f} nm"); self.fi_lbl2.configure(text=f"{an2} = {av2:.1f} nm")
-        xl=f"{'depth y' if A=='Y' else A.lower()} (nm)"
-        own=self._owner(s); regs=(s.get("dev") or {}).get("regs",[])
+        if A=="Path":
+            _,_,_,_,_,_,ovax,ovpos=self._plane_of(s,self.path_plane.get(),p1)
+            self.fi_lbl1.configure(text=f"map: {ovax[2]} = {ovpos:.1f} nm"); self.fi_lbl2.configure(text="-")
+        else:
+            self.fi_lbl1.configure(text=self._cut_lbl(an1,av1)); self.fi_lbl2.configure(text=self._cut_lbl(an2,av2))
+        xl=self._cut_xlabel(A)
+        own=self._owner(s); dev=s.get("dev") or {}; regs=dev.get("regs",[])
         ownl=self._line_cut_at(own,A,p1,p2)[1] if own is not None else None
-        E=-np.gradient(phi)/(np.gradient(cx)*1e-7)
-        if self.fi_show_field.get():
-            aE.plot(cx,E,color=C["accent"],lw=2,label=f"E{A.lower()}")
+        nopath=A=="Path" and self._path_cut(s) is None
+        kl=self._line_cut_at(np.asarray(s["kind"],float),A,p1,p2)[1]
+        Nl=self._line_cut_at(s["Nnet"],A,p1,p2)[1]
+        nl_=self._line_cut_at(s["n"],A,p1,p2)[1]; pl_=self._line_cut_at(s["p"],A,p1,p2)[1]
+        if nopath: self._no_path(aE)
+        elif self.fi_show_field.get():
+            aE.plot(cx,Eml,color=C["accent"],lw=2.2,label="|E|")
+            aE.fill_between(cx,np.nan_to_num(Eml),0,color=C["accent"],alpha=0.10)
+            if self.fi_comp.get():
+                cs=[self._line_cut_at(F,A,p1,p2)[1] for F in (Ex,Ey,Ez)]
+                if A=="Path":
+                    T=self._path_cut(s)["t"]; Ep=cs[0]*T[:,0]+cs[1]*T[:,1]+cs[2]*T[:,2]
+                    aE.plot(cx,Ep,color=C["yellow"],lw=1.5,ls="--",label="E∥ (along the path)")
+                for F,col,lab in zip(cs,("#34d399","#fbbf24","#f87171"),("Ex","Ey","Ez")):
+                    if np.nanmax(np.abs(np.nan_to_num(F)))>1e-9*max(np.nanmax(np.nan_to_num(Eml)),1e-30):
+                        aE.plot(cx,F,color=col,lw=1.1,alpha=0.9,label=lab)
             aE.axhline(0,color=C["border"],lw=0.5)
-            aE.fill_between(cx,E,0,where=E>0,color=C["accent"],alpha=0.15)
-            aE.fill_between(cx,E,0,where=E<0,color=C["red"],alpha=0.15); aE.legend(fontsize=8)
+            if self.fi_crit.get():
+                Ecl=self._line_cut_at(crit_map(s,float(s.get("T",300.) or 300.)),A,p1,p2)[1]
+                if np.isfinite(Ecl).any():
+                    aE.plot(cx,Ecl,color=C["red"],lw=1.3,ls="--",label="critical field (local doping)")
+                    with np.errstate(all="ignore"): rr=np.nan_to_num(Eml/Ecl)
+                    if rr.size and np.max(rr)>0:
+                        k=int(np.argmax(rr))
+                        aE.annotate(f"{100*rr[k]:.0f} % of critical",xy=(cx[k],Eml[k]),xytext=(6,6),
+                                    textcoords="offset points",fontsize=7,color=C["red"])
+                    top=float(np.nanmax(np.abs(np.nan_to_num(Eml))))
+                    if top>0 and np.nanmin(Ecl)>3.*top:      # far below breakdown: keep the field readable,
+                        lo_=aE.get_ylim()[0]                  # the critical field named at the top
+                        aE.set_ylim(lo_,1.35*top)
+                        aE.text(0.99,0.97,f"critical field {np.nanmin(Ecl):.3g}-{np.nanmax(Ecl):.3g} V/cm (above the plot)",
+                                transform=aE.transAxes,ha="right",va="top",fontsize=7,color=C["red"])
+            aE.legend(fontsize=7,framealpha=0.85)
         else:
             aE.text(0.5,0.5,"E-field hidden",transform=aE.transAxes,ha="center",va="center",fontsize=10,color=C["sub"])
-        sax(aE,xl,"E (V/cm)",f"Electric field along {A} ({an1} = {av1:.1f}, {an2} = {av2:.1f} nm)")
-        if self.fi_show_mob.get():
+        sax(aE,xl,"E (V/cm)",f"Electric field {self._cut_title(A,(an1,av1),(an2,av2))}")
+        if nopath: self._no_path(aM)
+        elif self.fi_show_mob.get():
             aM.plot(cx,mn,color=C["Ec"],lw=2,label="µn"); aM.plot(cx,mp,color=C["Ev"],lw=2,label="µp"); aM.legend(fontsize=8)
         else:
             aM.text(0.5,0.5,"Mobility hidden",transform=aM.transAxes,ha="center",va="center",fontsize=10,color=C["sub"])
-        sax(aM,xl,"µ (cm²/Vs)",f"Carrier mobility along {A}")
-        self._ov_line(aE,cx,ownl,regs); self._ov_line(aM,cx,ownl,regs)
+        sax(aM,xl,"µ (cm²/Vs)","Carrier mobility "+("along the path" if A=="Path" else f"along {A}"))
+        if not nopath:
+            self._ov_line(aE,cx,ownl,regs); self._ov_line(aM,cx,ownl,regs)
+            self._ov_line_marks(aE,cx,Nl,nl_,pl_,kl); self._ov_line_marks(aM,cx,Nl,nl_,pl_,kl)
+        if aQ is not None: self._fi_map(aQ,s,A,p1,p2,Ex,Ey,Ez,Em)
         try: fig.tight_layout(pad=1.)
         except Exception: pass
-        self._nc_mark(fig)
+        self._flush_labels(fig); self._nc_mark(fig)
         self.cvf.draw_idle()
+
+    def _fi_map(self,ax,s,A,p1,p2,Ex,Ey,Ez,Em):
+        """The Field tab's in-plane map: |E|, log |E|, E / E_crit or a mobility,
+        with the in-plane field as arrows and field lines, the contour lines
+        (Lines ▾), regions and contacts, and the cut (or path) on it."""
+        ax.set_facecolor(C["bg"])
+        hc,vc,cut,ttl,invert,own2,ovax,ovpos,plane,line=self._map_plane(s,A,p1,p2)
+        dev=s.get("dev") or {}; regs=dev.get("regs",[])
+        q=self.fi_map.get()
+        with np.errstate(all="ignore"):
+            if q=="|E|": Z=cut(Em); cm,lb,norm=cmap_for("E"),"|E| (V/cm)",None
+            elif q=="log10|E|":
+                Z=np.log10(np.where(cut(Em)>0,cut(Em),np.nan)); cm,lb,norm=cmap_for("E"),"log₁₀|E| (V/cm)",None
+            elif q=="E / E_crit":
+                Z=cut(Em/crit_map(s,float(s.get("T",300.) or 300.))); cm,lb=cmap_for("gen"),"|E| / E_crit (1 = breakdown field)"
+                norm=plt.Normalize(0.,max(1.,float(np.nanmax(Z)) if np.isfinite(Z).any() else 1.))
+            elif q=="µn": Z=cut(s["mn"]); cm,lb,norm=cmap_for("mob"),"µn (cm²/Vs)",None
+            else: Z=cut(s["mp"]); cm,lb,norm=cmap_for("mob"),"µp (cm²/Vs)",None
+        if np.isfinite(Z).any():
+            pc=ax.pcolormesh(hc,vc,np.ma.masked_invalid(Z),cmap=cm,norm=norm,shading="nearest")
+            ax.figure.colorbar(pc,ax=ax,label=lb,shrink=0.85,pad=0.02)
+        comps={"x":Ex,"y":Ey,"z":Ez}
+        U=cut(comps[ovax[0]]); V=cut(comps[ovax[1]])
+        M=np.sqrt(np.nan_to_num(U)**2+np.nan_to_num(V)**2); Mmax=float(np.nanmax(M)) if M.size else 0.
+        if Mmax>0 and (self.fi_arrows.get() or self.fi_flines.get()):
+            n2=18; ny2=max(3,int(round(n2*min(max((vc[-1]-vc[0])/max(hc[-1]-hc[0],1e-12),0.15),6.))))
+            ex,ey=(hc[-1]-hc[0])/(2.*n2),(vc[-1]-vc[0])/(2.*ny2)
+            gx=np.linspace(hc[0]+ex,hc[-1]-ex,n2); gy=np.linspace(vc[0]+ey,vc[-1]-ey,ny2)
+            if self.fi_flines.get():
+                G=160; fx=np.linspace(hc[0],hc[-1],G); fy=np.linspace(vc[0],vc[-1],G)
+                Us=_lin_axis(_lin_axis(np.nan_to_num(U),hc,fx,1),vc,fy,0); Vs=_lin_axis(_lin_axis(np.nan_to_num(V),hc,fx,1),vc,fy,0)
+                k2=np.hypot(Us,Vs)>1e-3*Mmax
+                try:
+                    ax.streamplot(fx,fy,np.ma.masked_where(~k2,Us),np.ma.masked_where(~k2,Vs),density=1.1,color="white",
+                                  linewidth=0.6,arrowsize=0.7,zorder=5)
+                except Exception: pass
+            if self.fi_arrows.get():
+                Us=_lin_axis(_lin_axis(np.nan_to_num(U),hc,gx,1),vc,gy,0); Vs=_lin_axis(_lin_axis(np.nan_to_num(V),hc,gx,1),vc,gy,0)
+                ms=np.hypot(Us,Vs); okm=ms>1e-3*Mmax
+                ln=np.log10(np.where(okm,ms,1e-300)); lo,hi=(ln[okm].min(),ln[okm].max()) if okm.any() else (0.,0.)
+                sc=np.where(okm,0.3+0.7*(ln-lo)/(hi-lo+1e-30),0.)
+                Gx,Gy=np.meshgrid(gx,gy)
+                ax.quiver(Gx,Gy,np.where(okm,Us/np.where(okm,ms,1),0)*sc,
+                          np.where(okm,Vs/np.where(okm,ms,1),0)*sc*(-1 if invert else 1),
+                          color="white",scale=25.,width=0.004,headwidth=4,headlength=5,alpha=0.85,pivot="mid",zorder=6)
+        ax.set_xlim(hc[0],hc[-1]); ax.set_ylim(vc[0],vc[-1])
+        if invert: ax.invert_yaxis()
+        if line is not None:
+            if line[0]=="h": ax.axhline(line[1],color=C["yellow"],lw=0.9,ls="--",alpha=0.8)
+            else: ax.axvline(line[1],color=C["yellow"],lw=0.9,ls="--",alpha=0.8)
+        self._ov_plane(ax,hc,vc,own2,regs,dev.get("cons"),ovax,ovpos,dev.get("L"),[line] if line else [])
+        self._ov_lines(ax,s,hc,vc,cut,Z)
+        if A=="Path": self._draw_path(ax,plane)
+        sax(ax,f"{ovax[0]} (nm)",("depth y" if ovax[1]=="y" else ovax[1])+" (nm)",
+            ttl+("  (dashed: the line cut)" if line else ""))
+        self._reg_hover(ax,hc,vc,Z,lb,ovax,ovpos)
 
     # ─── 3-D SLICER ────────────────────────────────────────────
     def _upd_slice(self,*_):
@@ -17206,6 +18229,14 @@ class App(tk.Tk):
             if qty=="log10|J|":
                 return (np.where(semi,np.log10(np.sqrt(s["Jx"]**2+s["Jy"]**2+s["Jz"]**2)+1e-30),np.nan),
                         cmap_for("J"),"log₁₀|J| (A/cm²)")
+            if qty in EQTY:
+                Em=emag(s)
+                with np.errstate(all="ignore"):
+                    if qty=="|E|": return Em,cmap_for("E"),"|E| (V/cm)"
+                    if qty=="log10|E|": return np.log10(np.where(Em>0,Em,np.nan)),cmap_for("E"),"log₁₀|E| (V/cm)"
+                    if qty=="E / E_crit":
+                        return Em/crit_map(s,float(s.get("T",300.) or 300.)),cmap_for("gen"),"|E| / E_crit (1 = breakdown field)"
+                    k="xyz".index(qty[1]); return efield(s)[k],cmap_for("phi"),f"{qty} (V/cm)"
             if qty=="mobility µn": return s["mn"],cmap_for("mob"),"µn (cm²/Vs)"
             if qty=="net doping":
                 Nn=s["Nnet"]; return np.where(semi,np.sign(Nn)*np.log10(1.+np.abs(Nn)),np.nan),cmap_for("dop"),"±log₁₀|Nd−Na| (n > 0)"
@@ -17244,7 +18275,7 @@ class App(tk.Tk):
             return np.where(semi,np.where(np.abs(Rt)>1e-30,np.log10(np.abs(Rt)+1e-30),np.nan),np.nan),cmap_for("R"),"log₁₀|R| (cm⁻³s⁻¹)"
         Q3,cmap,lbl=qcalc(s,s["semi"])
         pm=s.get("prism") if s.get("mesh")=="tri" else None
-        Qr=qcalc(s["raw"],s["raw"]["semi"])[0] if (pm is not None and "raw" in s) else None
+        Qr=qcalc(s["raw"],s["raw"]["semi"])[0] if (pm is not None and "raw" in s and qty not in EQTY) else None
         x,y,z=s["x"],s["y"],s["z"]
         sx,sy,sz=Nx//2,Ny//2,Nz//2
         if axis=="X": sx=pos
@@ -17256,6 +18287,9 @@ class App(tk.Tk):
         fin=Q3[np.isfinite(Q3)]
         vmin,vmax=(float(fin.min()),float(fin.max())) if fin.size else (0.,1.)
         if qty in ("log10|J gate|","log10 G avalanche","log10 G light"): vmin=max(vmin,vmax-8.)   # the top 8 decades
+        if qty in ("Ex","Ey","Ez"): vmax=max(abs(vmin),abs(vmax)); vmin=-vmax          # signed: white = 0
+        if qty=="E / E_crit": vmin,vmax=0.,max(1.,vmax)
+        if qty=="log10|E|": vmin=max(vmin,vmax-6.)
         if vmin==vmax: vmax=vmin+1e-10
         norm=plt.Normalize(vmin,vmax); sm=plt.cm.ScalarMappable(norm=norm,cmap=cmap)
         fig=self.fsl; fig.clear()
@@ -17294,7 +18328,7 @@ class App(tk.Tk):
                                                             # label there runs into wide panels' axis labels on the right)
         else: fig.colorbar(sm,ax=list(A2.values()),shrink=0.8,pad=0.03,label=lbl)
         own=self._owner(s); dev=s.get("dev") or {}; regs=dev.get("regs",[])
-        def pmap(ax,hc,vc,Z,title,xl,yl,hl=None,vl=None,inv=False,o2=None,ovax=None,ovpos=None):
+        def pmap(ax,hc,vc,Z,title,xl,yl,hl=None,vl=None,inv=False,o2=None,ovax=None,ovpos=None,cutf=None):
             cuts=[("v",hl),("h",vl)]
             tri_sec=Qr is not None and ovax is not None and ovax[2]=="xyz"[pm.ax]
             if tri_sec:
@@ -17324,6 +18358,7 @@ class App(tk.Tk):
                 if inv: ax.invert_yaxis()
                 if o2 is not None:
                     self._ov_plane(ax,hc,vc,o2,regs,dev.get("cons"),ovax,ovpos,dev.get("L"),cuts)
+            if cutf is not None: self._ov_lines(ax,s,hc,vc,cutf,Z)
             if hl is not None: ax.axvline(hl,color=C["yellow"],lw=0.9,ls="--",alpha=0.8)
             if vl is not None: ax.axhline(vl,color=C["green"],lw=0.9,ls="--",alpha=0.8)
             ax.set_title(title,fontsize=8,color=C["text"])
@@ -17332,13 +18367,13 @@ class App(tk.Tk):
             if ovax is not None: self._reg_hover(ax,hc,vc,Z,lbl,ovax,ovpos)
         if axy is not None:
             pmap(axy,x,y,Zxy,f"XY @ z = {z[sz]:.1f} nm","x (nm)","depth y (nm)",x[sx],y[sy],True,
-                 own[sz,:,:] if own is not None else None,("x","y","z"),z[sz])
+                 own[sz,:,:] if own is not None else None,("x","y","z"),z[sz],lambda F:np.asarray(F)[sz,:,:])
         if ayz is not None:
             pmap(ayz,z,y,Zyz.T,f"YZ @ x = {x[sx]:.1f} nm","z (nm)","depth y (nm)",z[sz],y[sy],True,
-                 own[:,:,sx].T if own is not None else None,("z","y","x"),x[sx])
+                 own[:,:,sx].T if own is not None else None,("z","y","x"),x[sx],lambda F:np.asarray(F)[:,:,sx].T)
         if axz is not None:
             pmap(axz,x,z,Zxz,f"XZ @ y = {y[sy]:.1f} nm","x (nm)","z (nm)",x[sx],z[sz],False,
-                 own[:,sy,:] if own is not None else None,("x","z","y"),y[sy])
+                 own[:,sy,:] if own is not None else None,("x","z","y"),y[sy],lambda F:np.asarray(F)[:,sy,:])
         self._flush_labels(fig); self._nc_mark(fig)
         self.cvsl.draw_idle()
 
@@ -18261,6 +19296,9 @@ class App(tk.Tk):
                    meta=self.tmeta,regs=[obj_dict(r) for r in self.regs],cons=[obj_dict(c) for c in self.cons],
                    sheets=[obj_dict(s) for s in self.sheets],defects=[d.to_dict() for d in self.defects],
                    **({"implants":[obj_dict(im) for im in self.implants]} if self.implants else {}),
+                   **({"paths":[dict(name=str(q["name"]),pts=[[float(c) for c in pt] for pt in q.get("pts") or []],
+                                     smooth=bool(q.get("smooth",True))) for q in self.paths],
+                       "path_plane":self.path_plane.get()} if self.paths else {}),
                    mesh=dict(type=self.mesh_type.get(),prism_axis=self.prism_ax.get(),amr=self.amr_nodes or {}),
                    sweep=dict(tgt=self._gmap.get(self.iv_tgt.get()),flt=self._gmap.get(self.iv_flt.get()),
                               out=self._gmap.get(self.iv_out.get()),Vs=self.ivS.get(),Ve=self.ivE.get(),
@@ -19804,6 +20842,7 @@ class App(tk.Tk):
         self.regs,self.cons,self.sheets,self.defects=regs,cons,sheets,defects
         self._light_set(d.get("light"))
         self.implants=[Implant(**x) for x in (d.get("implants") or [])]
+        self._paths_load(d.get("paths"),d.get("path_plane"))
         sw=d.get("sweep",{})
         self.ivS.set(sw.get("Vs",0.)); self.ivE.set(sw.get("Ve",1.)); self.ivN.set(sw.get("N",11)); self.bv_thr.set(sw.get("bv",0.))
         self.iv_cap.set(bool(sw.get("cap",False))); self.iv_capf.set(str(sw.get("capf","0") or "0"))
